@@ -1404,36 +1404,68 @@ export function isUnderOpenspec(inputPath: string, cwd: string): boolean {
 	}
 }
 
-export function openspecBoundaryOpen(cwd: string, role = process.env.NOGG_SESSION_ROLE ?? "execution"): boolean {
+// The planning lock's owner (t3-foundation Decision 1), the same table as
+// scripts/lib/openspec_guard.py: the Nogging session, else the T3 thread, else the
+// terminal. An environment value is a claim, not proof.
+export function callerOwner(env: NodeJS.ProcessEnv = process.env): [string, string | null] {
+	if (env.NOGG_SESSION_NAME) return ["session", env.NOGG_SESSION_NAME];
+	const thread = (env.T3CODE_THREAD_ID ?? "").trim();
+	return thread ? ["t3-thread", thread] : ["terminal", null];
+}
+
+export function lockOwner(lock: any): [string, string] | null {
+	if (!lock || typeof lock !== "object" || Array.isArray(lock)) return null;
+	const { owner_kind: kind, owner_id: owner, session_name: session } = lock;
+	const named = (value: unknown): value is string => typeof value === "string" && value.length > 0;
+	if (kind === undefined || kind === null) return named(session) ? ["session", session] : null;
+	if (kind === "session") {
+		return named(session) && (owner === undefined || owner === null || owner === session) ? ["session", session] : null;
+	}
+	if ((kind === "t3-thread" || kind === "terminal") && !session && typeof owner === "string" && owner.trim()) return [kind, owner];
+	return null;
+}
+
+// The write decision for `target` (default: the caller checkout's openspec/). The
+// execution role, the sentinels and the lock's validity and age come first, then the
+// owner table; a lock without an owner admits nobody.
+export function openspecWriteVerdict(cwd: string, target?: string, role = process.env.NOGG_SESSION_ROLE ?? "",
+	env: NodeJS.ProcessEnv = process.env): { allowed: boolean; reason?: string } {
 	// Reuse the CLI's canonical Git/worktree resolver. An absent local locks
 	// directory must never hide a closed boundary in the main checkout.
-	if (role !== "planning") return false;
+	const no = (reason: string) => ({ allowed: false, reason });
+	if (role && role !== "planning") return no(`a ${role} session never writes openspec/`);
 	try {
 		const state = repositoryState(cwd);
-		if (typeof state.locks_dir !== "string" || typeof state.config_path !== "string") return false;
+		if (typeof state.locks_dir !== "string" || typeof state.config_path !== "string") return no("the repository state is unreadable");
 		for (const sentinel of new Set([resolve(state.locks_dir, "openspec.readonly"),
 			resolve(cwd, ".nogging/locks/openspec.readonly")])) {
 			try {
 				lstatSync(sentinel);
-				return false;
+				return no("the read-only sentinel closes openspec/ (no planning lock is open)");
 			} catch (error) {
-				if (!error || typeof error !== "object" || !("code" in error) || error.code !== "ENOENT") return false;
+				if (!error || typeof error !== "object" || !("code" in error) || error.code !== "ENOENT") return no("the sentinel is unreadable");
 			}
 		}
 		const config = JSON.parse(readFileSync(state.config_path, "utf8"));
-		if (!config || typeof config !== "object" || Array.isArray(config)) return false;
+		if (!config || typeof config !== "object" || Array.isArray(config)) return no("the configuration is unreadable");
 		const ttl = config.planning_lock_ttl_seconds === undefined ? 7200 : config.planning_lock_ttl_seconds;
-		if (typeof ttl !== "number" || !Number.isFinite(ttl) || ttl <= 0) return false;
+		if (typeof ttl !== "number" || !Number.isFinite(ttl) || ttl <= 0) return no("the planning lock lifetime is not configured validly");
 		const lock = JSON.parse(readFileSync(resolve(state.locks_dir, "planning.lock"), "utf8"));
 		if (!lock || typeof lock !== "object" || Array.isArray(lock)
 			|| !Number.isInteger(lock.pid) || lock.pid <= 0
 			|| typeof lock.host !== "string" || !lock.host.trim()
 			|| typeof lock.created_at !== "string"
-			|| !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(lock.created_at)) return false;
+			|| !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(lock.created_at)) return no("the planning lock is malformed");
+		const created = Date.parse(lock.created_at);
+		const age = Date.now() - created;
+		if (!(Number.isFinite(created) && age >= 0 && age < ttl * 1000)) return no("the planning lock is stale and confers nothing");
+		const owner = lockOwner(lock);
+		const held = `the planning lock is held by ${owner ? owner.join(" ") : "no owner"} in ${lock.checkout ?? "an unnamed checkout"}`;
 		if (lock.session_name !== undefined) {
-			if (lock.session_name !== process.env.NOGG_SESSION_NAME
-				|| lock.session_root !== resolve(process.env.NOGG_SESSION_ROOT ?? state.main_checkout)
-				|| typeof lock.pid_start !== "string") return false;
+			const refused = no(`${held}; only its owning session writes there`);
+			if (lock.session_name !== env.NOGG_SESSION_NAME
+				|| lock.session_root !== resolve(env.NOGG_SESSION_ROOT ?? state.main_checkout)
+				|| typeof lock.pid_start !== "string") return refused;
 			const sessionConfig = JSON.parse(readFileSync(resolve(lock.session_root, ".nogging/config.json"), "utf8"));
 			const session = JSON.parse(readFileSync(resolve(lock.session_root,
 				sessionConfig.session_state_dir ?? ".nogging/state/sessions", lock.session_name + ".json"), "utf8"));
@@ -1441,16 +1473,29 @@ export function openspecBoundaryOpen(cwd: string, role = process.env.NOGG_SESSIO
 				|| session.name !== lock.session_name || session.role !== "planning"
 				|| !["starting", "running", "idle"].includes(session.state)
 				|| session.session_pid !== lock.pid || session.session_pid_start !== lock.pid_start
-				|| resolve(session.working_dir) !== resolve(state.checkout_root)) return false;
+				|| resolve(session.working_dir) !== resolve(state.checkout_root)) return refused;
 			const stat = readFileSync(`/proc/${lock.pid}/stat`, "utf8");
-			if (stat.slice(stat.lastIndexOf(")") + 2).trim().split(/\s+/)[19] !== lock.pid_start) return false;
-		} else if (process.env.NOGG_SESSION_NAME) return false;
-		const created = Date.parse(lock.created_at);
-		const age = Date.now() - created;
-		return Number.isFinite(created) && age >= 0 && age < ttl * 1000;
+			if (stat.slice(stat.lastIndexOf(")") + 2).trim().split(/\s+/)[19] !== lock.pid_start) return refused;
+			return { allowed: true };
+		}
+		if (env.NOGG_SESSION_NAME) return no(`${held}; only that owner writes openspec/`);
+		if (!owner) return no("the planning lock names no owner (an older plan-begin took it); run plan-end, then plan-begin");
+		if (owner[0] === "session") return no(`${held}; only that session writes openspec/`);
+		const caller = callerOwner(env);
+		if (caller[0] !== owner[0] || (owner[0] === "t3-thread" && caller[1] !== owner[1])) return no(`${held}; only its owner writes openspec/`);
+		if (lock.host !== hostname()) return no(`${held} on host ${lock.host}, not this host`);
+		if (typeof lock.checkout !== "string" || !lock.checkout) return no(`${held}, but the lock names no checkout; run plan-end, then plan-begin`);
+		const scope = physicalPath(resolve(lock.checkout, "openspec"));
+		const aimed = physicalPath(resolve(cwd, target ?? resolve(state.checkout_root, "openspec")));
+		if (aimed !== scope && !aimed.startsWith(scope + sep)) return no(`${held}; its owner writes only that checkout's openspec/`);
+		return { allowed: true };
 	} catch {
-		return false;
+		return no("the planning ownership cannot be established");
 	}
+}
+
+export function openspecBoundaryOpen(cwd: string, role = process.env.NOGG_SESSION_ROLE ?? "", target?: string): boolean {
+	return openspecWriteVerdict(cwd, target, role).allowed;
 }
 
 // The Console state directory (`.nogging/state/console/`) holds the Console secret,
@@ -1662,7 +1707,8 @@ async function decide(event: any, ctx: any): Promise<{ block: true; reason: stri
 			if (ctx.hasUI) ctx.ui.notify(`Nogging specialist role blocked a write to Git's or Beads' own files: ${path}`, "warning");
 			return { block: true, reason: specialistRefusal("a write to Git's or Beads' own files") };
 		}
-		let allowed = openspecBoundaryOpen(ctx.cwd);
+		const verdict = openspecWriteVerdict(ctx.cwd, path);
+		let allowed = verdict.allowed;
 		if (allowed && process.env.NOGG_SESSION_NAME) {
 			try {
 				const state = repositoryState(ctx.cwd);
@@ -1673,7 +1719,7 @@ async function decide(event: any, ctx: any): Promise<{ block: true; reason: stri
 		}
 		if (isUnderOpenspec(path, ctx.cwd) && !allowed) {
 			if (ctx.hasUI) ctx.ui.notify(`Blocked ${event.toolName} under openspec/: ${path}`, "warning");
-			return { block: true, reason: "Nogging write boundary: openspec/ is read-only outside a planning session; allowed instead: record a discovery note on your Bead" };
+			return { block: true, reason: `Nogging write boundary: openspec/ opens only for the planning lock owner${verdict.reason ? ` (${verdict.reason})` : ""}; allowed instead: record a discovery note on your Bead` };
 		}
 		return undefined;
 	}

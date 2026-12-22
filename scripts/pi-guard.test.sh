@@ -2,7 +2,8 @@
 # Exercises .pi/extensions/nogging-guard.ts's matching logic directly,
 # without a live `pi` process: every Nogging command-floor pattern gets
 # a BLOCK example and, where a near miss matters, an ALLOW example. The
-# openspec/ write-boundary predicates are owned by pi-planning-boundary.test.sh.
+# openspec/ write-boundary predicates are owned by pi-planning-boundary.test.sh;
+# the owner-table parity with the shared guard is checked at the end.
 #
 # Node is required to load a TypeScript ESM module, and needs sufficiently
 # modern type-stripping support (Node 22.6+ default-on, 22.18+ stable) to do
@@ -678,6 +679,80 @@ echo "$out"
 if [[ $rc -ne 0 ]]; then
   cat "$work/stderr" >&2
   echo "pi-guard checks failed" >&2
+  exit 1
+fi
+
+# The owner table (t3-foundation Decision 1): the Pi guard and the shared guard
+# (scripts/lib/openspec_guard.py) give the same decision on the same rows.
+parity="$work/pi-owner-parity.mjs"
+cat > "$parity" <<'NODE'
+import { pathToFileURL } from "node:url";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
+import { join } from "node:path";
+
+const [guardPath, module, work] = process.argv.slice(2);
+const { openspecWriteVerdict } = await import(pathToFileURL(guardPath).href);
+const main = join(work, "owner main"), w = join(work, "owner w"), v = join(work, "owner v");
+const git = (...args) => execFileSync("git", args, { stdio: "ignore" });
+git("init", "-q", main);
+git("-C", main, "-c", "user.name=F", "-c", "user.email=f@example.invalid", "commit", "--allow-empty", "-qm", "seed");
+git("-C", main, "worktree", "add", "-q", "--detach", w);
+git("-C", main, "worktree", "add", "-q", "--detach", v);
+mkdirSync(join(main, ".nogging/locks"), { recursive: true });
+writeFileSync(join(main, ".nogging/config.json"), "{}");
+const lockPath = join(main, ".nogging/locks/planning.lock"), sentinel = join(main, ".nogging/locks/openspec.readonly");
+const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(NOGG_|NOGGING_|T3CODE_)/.test(k)));
+const lock = (extra = {}) => ({ pid: process.pid, host: hostname(), created_at: new Date().toISOString(),
+  checkout: w, owner_kind: "t3-thread", owner_id: "A", ...extra });
+const thread = (id) => ({ T3CODE_THREAD_ID: id });
+const rows = [
+  ["the owning thread", lock(), thread("A"), w, true],
+  ["another thread", lock(), thread("B"), w, false],
+  ["a terminal caller", lock(), {}, w, false],
+  ["the owning thread in another checkout", lock(), thread("A"), v, false],
+  ["the owning thread in the main checkout", lock(), thread("A"), main, false],
+  ["an execution role first", lock(), { ...thread("A"), NOGG_SESSION_ROLE: "lead" }, w, false],
+  ["the sentinel first", lock(), thread("A"), w, false, true],
+  ["a stale lock", lock({ created_at: "2000-01-01T00:00:00Z" }), thread("A"), w, false],
+  ["a lock on another host", lock({ host: "elsewhere.invalid" }), thread("A"), w, false],
+  ["a lock without an owner", lock({ owner_kind: undefined, owner_id: undefined }), {}, w, false],
+  ["a lock without an owner, thread caller", lock({ owner_kind: undefined, owner_id: undefined }), thread("A"), w, false],
+  ["a terminal lock, terminal caller", lock({ owner_kind: "terminal", owner_id: "jonas" }), {}, w, true],
+  ["a terminal lock, thread caller", lock({ owner_kind: "terminal", owner_id: "jonas" }), thread("A"), w, false],
+  ["a terminal lock, blank thread id", lock({ owner_kind: "terminal", owner_id: "jonas" }), thread("  "), w, true],
+  ["a terminal lock, session caller", lock({ owner_kind: "terminal", owner_id: "jonas" }), { NOGG_SESSION_NAME: "s", NOGG_SESSION_ROLE: "planning" }, w, false],
+];
+const python = `
+import json, os, sys, types
+m = types.ModuleType("openspec_guard"); m.__file__ = sys.argv[1]
+exec(compile(open(sys.argv[1], "rb").read(), sys.argv[1], "exec"), m.__dict__)
+print(json.dumps(m.openspec_tool_decision(sys.argv[2], sys.argv[3])[1]))
+`;
+let fail = 0;
+for (const [label, record, env, where, expected, closed] of rows) {
+  writeFileSync(lockPath, JSON.stringify(record));
+  if (closed) writeFileSync(sentinel, "closed");
+  const target = join(where, "openspec/spec.md");
+  const shared = JSON.parse(execFileSync("python3", ["-I", "-B", "-c", python, module, where, target],
+    { encoding: "utf8", env: { ...base, ...env } }));
+  const pi = openspecWriteVerdict(where, target, env.NOGG_SESSION_ROLE ?? "", { ...base, ...env }).allowed;
+  rmSync(sentinel, { force: true });
+  const ok = shared === expected && pi === expected;
+  console.log(`${ok ? "ok  " : "FAIL"} - owner table, ${label}: shared ${shared}, Pi ${pi}, expected ${expected}`);
+  if (!ok) fail = 1;
+}
+process.exit(fail);
+NODE
+set +e
+out=$(node "$parity" "$guard" "$root/scripts/lib/openspec_guard.py" "$work" 2>"$work/parity-stderr")
+rc=$?
+set -e
+echo "$out"
+if [[ $rc -ne 0 ]]; then
+  cat "$work/parity-stderr" >&2
+  echo "pi-guard owner-table parity failed" >&2
   exit 1
 fi
 
