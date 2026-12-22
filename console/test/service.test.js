@@ -229,6 +229,8 @@ if [ "$1" = serve ] && [ -e "$dir/no-https" ]; then echo 'HTTPS setup failed; au
 case "$*" in *" off") rm -f "$dir/console"; exit 0 ;; esac
 if [ "$1" = serve ] && [ "$2" = --bg ]; then
   touch "$dir/console"
+  # Change only Funnel status, leaving the Serve mapping valid for verification.
+  if [ -e "$dir/public-after-serve" ]; then cp "$dir/public-after-serve" "$dir/funnel-port"; fi
   if [ -e "$dir/fail-verification" ]; then touch "$dir/attempted"; fi
   exit 0
 fi
@@ -556,6 +558,40 @@ test('Tailscale Serve refuses a public Funnel endpoint for the Console host', as
     h.remove();
   }
 });
+
+for (const existed of [false, true]) {
+  test(`Funnel turns public after Serve starts: ${existed ? 'preserve the existing' : 'remove the new'} Console mapping`, async () => {
+    const h = host(OPERATOR);
+    try {
+      assert.equal(await main(['service', 'enable', '--bind', '127.0.0.1'], io(h)), 0);
+      const previous = readRecord(h.stateDir);
+      const start = h.systemctlCalls().length;
+      const dir = h.env.STUB_TAILSCALE_DIR;
+      writeFileSync(join(dir, 'foreign-443'), '');
+      if (existed) writeFileSync(join(dir, 'console'), '');
+      writeFileSync(join(dir, 'public-after-serve'), '8443');
+
+      const refused = io(h);
+      assert.equal(await main(['service', 'tailscale', 'enable'], refused), 1);
+      assert.match(refused.lines.err.join('\n'), /public Funnel exposure/);
+      const calls = h.tailscaleCalls();
+      assert.deepEqual(calls.filter(call => call === 'funnel status' || call.startsWith('serve --bg')), [
+        'funnel status',
+        'serve --bg --https=8443 --set-path=/ http://127.0.0.1:7480',
+        'funnel status',
+      ]);
+      assert.deepEqual(calls.filter(call => call.endsWith(' off') || call.startsWith('serve reset')),
+        existed ? [] : ['serve --https=8443 --set-path=/ off']);
+      assert.equal(existsSync(join(dir, 'console')), existed);
+      assert.deepEqual(readRecord(h.stateDir), previous);
+      assert.deepEqual(h.systemctlCalls().slice(start).filter(call => call.includes(' restart ')), [
+        `--user restart ${h.unit}`, `--user restart ${h.unit}`,
+      ]);
+    } finally {
+      h.remove();
+    }
+  });
+}
 
 test('Tailscale Serve refuses the real pre-existing foreign root mapping without changing it', async () => {
   const h = host(OPERATOR);
