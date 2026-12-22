@@ -46,6 +46,23 @@ set the commit identity `worktree plan` or `worktree implement` would set.
 - **WHEN** `worktree adopt` names the main checkout or a worktree of another repository
 - **THEN** it refuses and writes no record
 
+### Requirement: A worktree adopted inside a T3 thread is origin t3
+
+A T3 started with another base directory keeps its worktrees outside `/.t3/worktrees/`.
+`worktree adopt` SHALL therefore record origin `t3` whenever `T3CODE_THREAD_ID` is set and
+not blank in the adopting environment, whatever the path. Choosing `t3` only keeps a
+directory; choosing `git` would let cleanup delete T3's own.
+
+#### Scenario: A T3 worktree under another base directory is still origin t3
+
+- **WHEN** `worktree adopt` runs with `T3CODE_THREAD_ID` set on a worktree under `<base>/worktrees/` where `<base>` is not `.t3`
+- **THEN** the record has origin `t3` and a later `worktree cleanup` keeps the directory
+
+#### Scenario: A plain Git worktree outside a thread is origin git
+
+- **WHEN** `worktree adopt` runs without `T3CODE_THREAD_ID` (or with a blank one) on a worktree outside `/.t3/worktrees/`
+- **THEN** the record has origin `git`
+
 ### Requirement: An adopted worktree gets a conventional branch
 
 `worktree adopt` SHALL give the branch the conventional name

@@ -201,6 +201,29 @@ child with the hand-off, `task-done`, the return checked, cleanup. The report
 `docs/acceptance/<date>-t3-foundation.md` records pass, fail, skipped or unknown per
 step with an empty `Signed-off-by:` line; the Product Owner signs.
 
+### Decision 8: Fixes from the first live run
+
+The first live run in T3 0.1.17 (SPEC-loutv, report in PR #1383) failed three steps and
+found two more defects. Bug fixes only; nothing here adds a feature.
+
+- **Import step.** T3 0.1.17 reads `t3.json` scripts only after a person uses "Import from
+  t3.json" in the project settings (its stored project scripts stay empty until then).
+  Nogging does not write T3's data to do it. It states the one-time step in `init`'s next
+  steps, in the `doctor` line and in `docs/using-with-t3.md`; the flow stays safe without
+  it because an agent runs `./scripts/nogg t3 setup` by hand in a new worktree.
+- **Origin of an adopted worktree.** `worktree_origin` knew T3 only by `/.t3/worktrees/`;
+  a T3 with another base directory puts worktrees in `<base>/worktrees/` and cleanup removed
+  them. An agent shell in a T3 thread has `T3CODE_THREAD_ID` but not `T3CODE_WORKTREE_PATH`,
+  so the thread variable is the fail-safe: adopt from inside a thread records origin `t3`.
+  Wrongly choosing `t3` only keeps a directory; wrongly choosing `git` deletes T3's.
+- **Hand-off wording.** A model read "Commits: SHAs" as allowing prose. The line becomes
+  "commit SHAs only, nothing else on this line", and the text says where `bead return` runs
+  (the main checkout or the Bead's worktree; a planning worktree is refused).
+- **First install commit.** The `openspec/` scaffold of a fresh `init` cannot pass the hook,
+  and `--no-verify` is not an answer. A narrow `install` writer admits exactly the addition
+  of the two scaffold files while `HEAD` has no `openspec/`; it admits nothing once
+  `openspec/` exists, so the boundary is no weaker afterwards.
+
 ## Later stages (not planned here)
 
 Order as recommended to the Product Owner, not yet confirmed. Each is its own change.
