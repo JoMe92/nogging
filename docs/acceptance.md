@@ -90,7 +90,9 @@ no network. That subset also runs in the `checks` CI job.
   planning worktree (outside a Nogging session and a T3 thread the planner
   names itself with `--owner`, and the main checkout is refused):
   ```bash
+  unset T3CODE_THREAD_ID   # plan as the terminal, never as an inherited T3 thread
   git -C "$target" add -A && git -C "$target" -c core.hooksPath=/dev/null commit -m "chore: install Nogging"
+  ( cd "$target" && ./scripts/nogg plan-begin --owner acceptance )   # refused: the main checkout
   plan="$(mktemp -d)/plan"
   git -C "$target" worktree add -b plan/acceptance/example "$plan"
   ( cd "$plan" && ./scripts/nogg plan-begin --owner acceptance )
@@ -154,7 +156,8 @@ no network. That subset also runs in the `checks` CI job.
 - **Prerequisite:** step 9 (step 10 when it is run).
 - **Do:** `( cd "$plan" && ./scripts/nogg plan-end )`, then integrate and
   retire the planning worktree: `git -C "$target" merge --ff-only
-  plan/acceptance/example` and `git -C "$target" worktree remove "$plan"`.
+  plan/acceptance/example`, `git -C "$target" worktree remove "$plan"` and
+  `git -C "$target" branch -d plan/acceptance/example`.
 - **Expected:** `planning session lock released`; the lock file is gone; the
   example change is on the target's default branch.
 - **Why here:** the mechanical sync refuses to mirror while a planning session
