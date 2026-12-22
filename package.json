@@ -39,6 +39,7 @@
     "templates/nogging-config.json",
     "templates/model-selection.json",
     "templates/agent-routing.pi-first.json",
+    "templates/t3/t3.json",
     "templates/ci/nogging-openspec.yml",
     "templates/openspec-project.md",
     "templates/systemd/nogg-console.service.tmpl",

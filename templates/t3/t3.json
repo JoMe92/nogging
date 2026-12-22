@@ -1,0 +1,10 @@
+{
+  "scripts": [
+    {
+      "name": "Nogging worktree setup",
+      "command": "./scripts/nogg t3 setup",
+      "runOnWorktreeCreate": true,
+      "async": false
+    }
+  ]
+}

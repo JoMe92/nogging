@@ -152,6 +152,23 @@ function removeAntigravityHooks(ctx) {
   ctx.log.add('remove', 'Nogging Antigravity hooks', ctx.dryRun ? 'dry-run' : undefined);
 }
 
+function removeT3(ctx) {
+  const rel = 't3.json';
+  const full = path.join(ctx.targetRoot, rel);
+  const data = readJson(full);
+  if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.scripts)) return;
+  const scripts = data.scripts.filter(script => script?.name !== 'Nogging worktree setup');
+  if (scripts.length === data.scripts.length) return;
+  if (scripts.length) data.scripts = scripts;
+  else delete data.scripts;
+  if (!Object.keys(data).length) {
+    removeFile(ctx, rel);
+  } else {
+    if (!ctx.dryRun) fs.writeFileSync(full, JSON.stringify(data, null, 2) + '\n');
+    ctx.log.add('remove', 't3.json Nogging worktree setup', ctx.dryRun ? 'dry-run' : undefined);
+  }
+}
+
 function removeInstallation(ctx) {
   ctx.log.setClass('tools');
   for (const rel of manifest.verbatim) removeManagedFile(ctx, rel);
@@ -183,9 +200,10 @@ function removeInstallation(ctx) {
   removeMarkerBlock(ctx, 'CLAUDE.md');
   removeMarkerBlock(ctx, 'AGENTS.md');
   removeClaudeGuard(ctx);
+  removeT3(ctx);
   removeCodexHooks(ctx);
   removeAntigravityHooks(ctx);
   ctx.notes.push('Target-owned OpenSpec, Beads, .nogging configuration/state, and unrelated settings were preserved.');
 }
 
-module.exports = { removeInstallation };
+module.exports = { removeInstallation, removeT3 };
