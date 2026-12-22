@@ -22,7 +22,7 @@ source = Path(sys.argv[1])
 golden = source / "scripts/fixtures/commit-checks-golden"
 update = os.environ.get("UPDATE_GOLDEN") == "1"
 base_env = {k: v for k, v in os.environ.items()
-            if not k.startswith(("NOGG_", "HERDR_", "GIT_", "NOGGING_", "SPECFORGE_", "CODEX_")) and k != "TMUX"}
+            if not k.startswith(("NOGG_", "HERDR_", "GIT_", "NOGGING_", "SPECFORGE_", "CODEX_", "T3CODE_")) and k != "TMUX"}
 base_env.update({"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
                  "GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.invalid",
                  "PYTHONDONTWRITEBYTECODE": "1"})
@@ -132,7 +132,8 @@ with tempfile.TemporaryDirectory(prefix="nogg commit checks ") as tmp:
 
     # writer-check planning: missing, live, stale and foreign locks, the sentinel and a role.
     check("planning-missing-lock", work, nogg(main, "writer-check", "planning"))
-    live = {"host": socket.gethostname(), "pid": os.getpid(), "checkout": str(main.resolve()), "created_at": NOW()}
+    live = {"host": socket.gethostname(), "pid": os.getpid(), "checkout": str(main.resolve()), "created_at": NOW(),
+            "owner_kind": "terminal", "owner_id": "fixture"}
     lock.write_text(json.dumps(live))
     check("planning-live-lock", work, nogg(main, "writer-check", "planning"))
     check("planning-lead-role", work, nogg(main, "writer-check", "planning", env={"NOGG_SESSION_ROLE": "lead"}))

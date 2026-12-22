@@ -14,7 +14,7 @@ import datetime as dt, hashlib, json, os, socket, subprocess, sys
 from pathlib import Path
 
 import writer_authority
-from openspec_guard import (canonical_repository_state, planning_lock_live, planning_lock_owned,
+from openspec_guard import (canonical_repository_state, owner_refusal, planning_lock_live, planning_lock_owned,
                             planning_session_context, process_start)
 from plan_records import mapping
 from task_tick import (TASK_TICK_GIT, TaskTickRefusal, _TASK_TICK_HOOK_INDEX, _git_out, _now,
@@ -149,7 +149,9 @@ def _planning_writer_refusal(root):
         return "cannot prove a planning lock taken on another host"
     if recorded is None:
         return "holds a planning lock that names no checkout (an older plan-begin took it: run plan-end, then plan-begin here)"
-    return None
+    # The owner table (t3-foundation Decision 1): a T3-thread or terminal lock admits its owner only.
+    reason = owner_refusal(record, checkout / "openspec")
+    return f"is not the planning lock's owner here: {reason}" if reason else None
 
 
 def _closed_mappings(root, cfg):

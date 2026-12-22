@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (main / '.nogging/state/console/grants').mkdir(parents=True)
     console_alias = linked / 'console-alias'
     console_alias.symlink_to(main / '.nogging/state/console', target_is_directory=True)
-    env = {k:v for k,v in os.environ.items() if not k.startswith(('NOGG_', 'NOGGING_'))}
+    env = {k:v for k,v in os.environ.items() if not k.startswith(('NOGG_', 'NOGGING_', 'T3CODE_'))}
     env['NOGG_SESSION_WORKING_DIR'] = str(linked)
     def run(name, args, expected, raw=None):
         payload = raw if raw is not None else json.dumps({'toolCall': {'name':name, 'args':args}})
@@ -102,10 +102,16 @@ with tempfile.TemporaryDirectory() as tmp:
     target = {'TargetFile':str(linked / 'openspec/new')}
     env['NOGG_SESSION_ROLE'] = 'planning'
     run('write_to_file', target, 'deny')  # missing canonical lock
-    lock = {'pid':os.getpid(), 'host':socket.gethostname(), 'created_at':dt.datetime.now(dt.timezone.utc).isoformat()}
+    legacy = {'pid':os.getpid(), 'host':socket.gethostname(), 'created_at':dt.datetime.now(dt.timezone.utc).isoformat()}
     lockpath = locks / 'planning.lock'
+    lockpath.write_text(json.dumps(legacy))
+    run('write_to_file', target, 'deny')  # a lock without an owner admits nobody (shared owner table)
+    lock = dict(legacy, owner_kind='terminal', owner_id='fixture', checkout=str(linked.resolve()))
     lockpath.write_text(json.dumps(lock))
     run('write_to_file', target, 'allow')
+    env['T3CODE_THREAD_ID'] = 'B'
+    run('write_to_file', target, 'deny')  # a terminal lock refuses a thread
+    del env['T3CODE_THREAD_ID']
     env['NOGG_SESSION_ROLE'] = 'lead'
     run('write_to_file', target, 'deny')  # another planner cannot authorize execution
     env['NOGG_SESSION_ROLE'] = 'planning'

@@ -139,6 +139,117 @@ class GuardModuleTest(unittest.TestCase):
         self.assertEqual(context["session_root"], str(self.fx.main.resolve()))
 
 
+class OwnerTableTest(unittest.TestCase):
+    """t3-foundation Decision 1: the owner table in the shared guard and in writer-check."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.fx = Fixture(self.tmp.name)
+        self.w = (Path(self.tmp.name) / "w").resolve()
+        self.v = (Path(self.tmp.name) / "v").resolve()
+        for path in (self.w, self.v):
+            git("-C", str(self.fx.main), "worktree", "add", "-q", "--detach", str(path))
+            (path / "openspec").mkdir(exist_ok=True)
+        self.guard = load(MODULE, "openspec_guard_owner")
+        if str(LIB) not in sys.path:
+            sys.path.insert(0, str(LIB))
+        sys.modules.pop("openspec_guard", None)
+        self.writer = load(LIB / "writer_check.py", "writer_check_owner")
+        clean = {k: v for k, v in os.environ.items() if not k.startswith(("NOGG_", "NOGGING_", "T3CODE_"))}
+        patcher = mock.patch.dict(os.environ, clean, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def owned(self, kind, owner, checkout=None, **extra):
+        self.fx.lock(owner_kind=kind, owner_id=owner, checkout=str(checkout or self.w), **extra)
+
+    def decide(self, env, target_root=None, cwd=None):
+        with mock.patch.dict(os.environ, env):
+            protected, allowed, reason = self.guard.openspec_tool_verdict(
+                str(cwd or self.w), str((target_root or self.w) / "openspec/spec.md"))
+        self.assertTrue(protected)
+        return allowed, reason
+
+    def writer_refusal(self, env, root=None):
+        with mock.patch.dict(os.environ, env):
+            return self.writer._planning_writer_refusal(root or self.w)
+
+    def test_thread_lock_admits_only_its_thread_in_its_checkout(self):
+        self.owned("t3-thread", "A")
+        self.assertEqual(self.decide({"T3CODE_THREAD_ID": "A"}), (True, None))
+        self.assertIsNone(self.writer_refusal({"T3CODE_THREAD_ID": "A"}))
+        for env in ({"T3CODE_THREAD_ID": "B"}, {}, {"T3CODE_THREAD_ID": "  "}):
+            allowed, reason = self.decide(env)
+            self.assertFalse(allowed, env)
+            self.assertIn(f"t3-thread A in {self.w}", reason)
+            self.assertIn("only its owner", self.writer_refusal(env))
+        allowed, reason = self.decide({"T3CODE_THREAD_ID": "A"}, target_root=self.v, cwd=self.v)
+        self.assertFalse(allowed)
+        self.assertIn("only that checkout", reason)
+        self.assertIn("but the planning lock opened", self.writer_refusal({"T3CODE_THREAD_ID": "A"}, self.v))
+        self.assertFalse(self.decide({"T3CODE_THREAD_ID": "A"}, target_root=self.fx.main.resolve())[0])
+
+    def test_terminal_lock_refuses_threads_and_sessions(self):
+        self.owned("terminal", "jonas")
+        self.assertEqual(self.decide({}), (True, None))
+        self.assertIsNone(self.writer_refusal({}))
+        self.assertFalse(self.decide({"T3CODE_THREAD_ID": "A"})[0])
+        self.assertIn("only its owner", self.writer_refusal({"T3CODE_THREAD_ID": "A"}))
+        env = {"NOGG_SESSION_NAME": "s", "NOGG_SESSION_ROLE": "planning"}
+        self.fx.session("s", self.w)
+        self.assertFalse(self.decide(env)[0])
+        self.assertIn("not the planning session", self.writer_refusal(env))
+
+    def test_lock_without_an_owner_admits_nobody(self):
+        self.fx.lock(checkout=str(self.w))
+        for env in ({}, {"T3CODE_THREAD_ID": "A"}):
+            allowed, reason = self.decide(env)
+            self.assertFalse(allowed)
+            self.assertIn("run plan-end, then plan-begin", reason)
+            self.assertIn("run plan-end, then plan-begin", self.writer_refusal(env))
+        for record in ({"owner_kind": "t3-thread"}, {"owner_kind": "pirate", "owner_id": "x"},
+                       {"owner_kind": "terminal", "owner_id": "x", "session_name": "s"},
+                       {"owner_kind": "session", "owner_id": "s"}):
+            self.fx.lock(checkout=str(self.w), **record)
+            self.assertFalse(self.decide({})[0], record)
+
+    def test_role_sentinel_staleness_and_host_refuse_first(self):
+        self.owned("t3-thread", "A")
+        allowed, reason = self.decide({"T3CODE_THREAD_ID": "A", "NOGG_SESSION_ROLE": "lead"})
+        self.assertFalse(allowed)
+        self.assertIn("lead session", reason)
+        self.assertIn("lead session", self.writer_refusal({"T3CODE_THREAD_ID": "A", "NOGG_SESSION_ROLE": "lead"}))
+        (self.fx.locks / "openspec.readonly").write_text("")
+        self.assertIn("sentinel", self.decide({"T3CODE_THREAD_ID": "A"})[1])
+        self.assertIn("sentinel", self.writer_refusal({"T3CODE_THREAD_ID": "A"}))
+        (self.fx.locks / "openspec.readonly").unlink()
+        self.owned("t3-thread", "A", age=10**6)
+        self.assertIn("stale", self.decide({"T3CODE_THREAD_ID": "A"})[1])
+        self.assertIn("stale", self.writer_refusal({"T3CODE_THREAD_ID": "A"}))
+        self.owned("t3-thread", "A", host="elsewhere")
+        self.assertFalse(self.decide({"T3CODE_THREAD_ID": "A"})[0])
+        self.assertIn("another host", self.writer_refusal({"T3CODE_THREAD_ID": "A"}))
+
+    def test_owner_helpers(self):
+        g = self.guard
+        self.assertEqual(g.caller_owner({"NOGG_SESSION_NAME": "s", "T3CODE_THREAD_ID": "A"}), ("session", "s"))
+        self.assertEqual(g.caller_owner({"T3CODE_THREAD_ID": " A "}), ("t3-thread", "A"))
+        self.assertEqual(g.caller_owner({"T3CODE_THREAD_ID": ""}), ("terminal", None))
+        self.assertEqual(g.lock_owner({"session_name": "s"}), ("session", "s"))
+        self.assertIsNone(g.lock_owner({"pid": 1}))
+        for label, valid in (("jonas", True), ("night-planner-2", True), ("a" * 64, True), ("a" * 65, False),
+                             ("Jonas", False), ("-x", False), ("x--y", False), ("x y", False), ("", False)):
+            self.assertEqual(g.owner_label_valid(label), valid, label)
+        host = socket.gethostname()
+        thread = {"owner_kind": "t3-thread", "owner_id": "A", "host": host}
+        self.assertEqual(g.release_command(thread, True, {"T3CODE_THREAD_ID": "A"}), "nogg plan-end")
+        self.assertIn("only once the lock is stale", g.release_command(thread, True, {"T3CODE_THREAD_ID": "B"}))
+        self.assertEqual(g.release_command(thread, False, {}), "nogg plan-end --force")
+        self.assertEqual(g.release_command({}, True, {}), "nogg plan-end, then nogg plan-begin")
+        self.assertIn("session stop s", g.release_command({"session_name": "s"}, False, {}))
+
+
 REAL_GIT = subprocess.run(["sh", "-c", "command -v git"], capture_output=True, text=True).stdout.strip()
 
 

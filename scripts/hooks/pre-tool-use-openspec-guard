@@ -15,10 +15,10 @@ try:
     import types
     bridge=types.ModuleType("openspec_guard"); bridge.__file__=sys.argv[1]
     with open(sys.argv[1],"rb") as source: exec(compile(source.read(),sys.argv[1],"exec"),bridge.__dict__)
-    protected,allowed=bridge.openspec_tool_decision(sys.argv[2],target)
+    protected,allowed,reason=bridge.openspec_tool_verdict(sys.argv[2],target)
     if not protected or allowed: sys.exit(0)
 except Exception:
-    pass
-print("Nogging write boundary: openspec/ opens only in your own active planning session (a boundary sentinel, or a missing, stale, or foreign planning session lock, blocked this write). Allowed instead: record the need as a discovery note on your Bead (bd update <id> --add-label discovery --append-notes \"<prose>\"); a planning session makes the change.",file=sys.stderr)
+    reason=None
+print("Nogging write boundary: openspec/ opens only for the planning lock owner (a boundary sentinel, or a missing, stale, or foreign planning lock, blocked this write"+(": "+reason if reason else "")+"). Allowed instead: record the need as a discovery note on your Bead (bd update <id> --add-label discovery --append-notes \"<prose>\"); a planning session makes the change.",file=sys.stderr)
 sys.exit(2)
 ' "$helper" "$root"

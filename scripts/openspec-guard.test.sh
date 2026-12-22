@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory() as tmp:
     locks.mkdir(parents=True)
     (main / '.nogging/state/sessions').mkdir(parents=True)
     (main / '.nogging/config.json').write_text('{}')
-    base = {k: v for k, v in os.environ.items() if not k.startswith(('NOGG_', 'NOGGING_', 'CLAUDE_'))}
+    base = {k: v for k, v in os.environ.items() if not k.startswith(('NOGG_', 'NOGGING_', 'CLAUDE_', 'T3CODE_'))}
 
     def claude(scripts, cwd, target, env=None):
         payload = json.dumps({'tool_input': {'file_path': str(target)}})
@@ -83,14 +83,31 @@ with tempfile.TemporaryDirectory() as tmp:
         lock(**session('mine', linked))
         row('own live lock', linked, linked / 'openspec/a.md', planner)
         row('own lock, other checkout', linked, main / 'openspec/a.md', planner)
+        # The owner table (t3-foundation Decision 1); the planning role lets the Antigravity guard
+        # reach the shared module, which then decides as it does for Claude.
+        thread = lambda tid: {'NOGG_SESSION_ROLE': 'planning', 'T3CODE_THREAD_ID': tid}
+        lock(owner_kind='t3-thread', owner_id='A', checkout=str(linked))
+        row('thread lock, owning thread', linked, linked / 'openspec/a.md', thread('A'))
+        row('thread lock, other thread', linked, linked / 'openspec/a.md', thread('B'))
+        row('thread lock, terminal caller', linked, linked / 'openspec/a.md', {'NOGG_SESSION_ROLE': 'planning'})
+        row('thread lock, other checkout', linked, main / 'openspec/a.md', thread('A'))
+        lock(checkout=str(linked))
+        row('lock without an owner', linked, linked / 'openspec/a.md', {'NOGG_SESSION_ROLE': 'planning'})
         return rows
     rows = matrix()
     expected = {'outside openspec': (0, 'allow'), 'no lock': (2, 'deny'), 'sentinel': (2, 'deny'),
                 'stale lock': (2, 'deny'), 'foreign lock': (2, 'deny'), 'own live lock': (0, 'allow'),
-                'own lock, other checkout': (2, 'deny')}
+                'own lock, other checkout': (2, 'deny'), 'thread lock, owning thread': (0, 'allow'),
+                'thread lock, other thread': (2, 'deny'), 'thread lock, terminal caller': (2, 'deny'),
+                'thread lock, other checkout': (2, 'deny'), 'lock without an owner': (2, 'deny')}
     for label, result in rows.items():
         check(result['real'] == result['poisoned'] == expected[label],
               f'{label}: a copy whose scripts/nogg exits 99 decides as the real copy {result}')
+    lock(owner_kind='t3-thread', owner_id='A', checkout=str(linked))
+    code, message = claude(copies['real'], linked, linked / 'openspec/a.md', {'T3CODE_THREAD_ID': 'B'})
+    check(code == 2 and f't3-thread A in {linked}' in message,
+          f'the refusal names the owner kind, id and checkout: {message!r}')
+    (locks / 'planning.lock').unlink()
     moved = tmp / 'moved'
     git('-C', str(main), 'worktree', 'move', str(linked), str(moved))
     for name, scripts in copies.items():

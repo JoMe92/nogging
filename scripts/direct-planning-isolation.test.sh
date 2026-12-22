@@ -123,8 +123,10 @@ fixture_root="$work/denial_fixture"
 mkdir -p "$fixture_root/openspec/changes/demo" "$fixture_root/.nogging/locks"
 git -C "$fixture_root" init -q
 printf '{"planning_lock_ttl_seconds":7200}\n' >"$fixture_root/.nogging/config.json"
-printf '{"pid":1,"host":"h","created_at":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" \
-  >"$fixture_root/.nogging/locks/planning.lock"
+# A terminal owner's lock (t3-foundation Decision 1): a lock without an owner admits nobody.
+python3 -c 'import json, socket, sys, datetime as d; print(json.dumps({"pid": 1, "host": socket.gethostname(),
+    "created_at": d.datetime.now(d.timezone.utc).isoformat(), "owner_kind": "terminal", "owner_id": "fixture",
+    "checkout": sys.argv[1]}))' "$(cd "$fixture_root" && pwd -P)" >"$fixture_root/.nogging/locks/planning.lock"
 
 denial_rc=0
 denial_out=$(

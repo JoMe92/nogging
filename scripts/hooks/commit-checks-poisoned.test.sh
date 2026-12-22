@@ -27,7 +27,7 @@ import tempfile
 
 source = Path(sys.argv[1])
 base_env = {k: v for k, v in os.environ.items()
-            if not k.startswith(("NOGG_", "HERDR_", "GIT_", "NOGGING_", "SPECFORGE_", "CODEX_")) and k != "TMUX"}
+            if not k.startswith(("NOGG_", "HERDR_", "GIT_", "NOGGING_", "SPECFORGE_", "CODEX_", "T3CODE_")) and k != "TMUX"}
 base_env.update({"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
                  "GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.invalid"})
 base_env.pop("PYTHONDONTWRITEBYTECODE", None)
@@ -135,7 +135,7 @@ def scenario(main, env, bd_log):
     (locks / "openspec.readonly").unlink()
     (locks / "planning.lock").write_text(json.dumps({
         "host": socket.gethostname(), "pid": os.getpid(), "checkout": str(main.resolve()),
-        "created_at": dt.datetime.now(dt.timezone.utc).isoformat()}))
+        "owner_kind": "terminal", "owner_id": "fixture", "created_at": dt.datetime.now(dt.timezone.utc).isoformat()}))
     design.write_text("# Design\nrevised\n"); git(main, "add", "-A")
     record("planning with a live lock", commit(main, "docs(openspec): revise", planning))
     (locks / "planning.lock").unlink()
