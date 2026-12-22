@@ -10,7 +10,7 @@
 
 ## 3. The Tailscale Serve gate's refusals have tests
 
-- [ ] TASK-ARD-003 [standard] [security] [~0 loc: tests only] The Tailscale Serve gate refuses four unrecognized status documents, an unreachable CLI, an operator without a terminal and a Console off loopback before any change; an unreadable Funnel state counts as public; Decision 3. Tests: small. Check: `console/test/tailscale-serve-refusals.test.js`, `console/test/tailscale-serve.test.js`, `console/test/service.test.js`.
+- [x] TASK-ARD-003 [standard] [security] [~0 loc: tests only] The Tailscale Serve gate refuses four unrecognized status documents, an unreachable CLI, an operator without a terminal and a Console off loopback before any change; an unreadable Funnel state counts as public; Decision 3. Tests: small. Check: `console/test/tailscale-serve-refusals.test.js`, `console/test/tailscale-serve.test.js`, `console/test/service.test.js`.
 
 ## 4. Four routes fail closed under test
 
