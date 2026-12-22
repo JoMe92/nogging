@@ -9,6 +9,18 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.67.0] - 2026-12-22
+
+### Changed
+
+- Console Settings and usage pages now render update times from structured values without changing the displayed text. (AIU-004)
+- New browser tests verify that chat never sends the original photo if decoding fails or the browser returns the wrong image format. (AIU-003)
+
+### Fixed
+
+- Cloud startup now downloads each Dolt and `bd` installer in full before running it. If a download fails, startup stops and names the affected tool. (AIU-001)
+- The Console no longer submits notification changes or dismisses “Wartet auf dich” items if the CSRF token request fails or returns no usable token. (AIU-002)
+
 ## [3.66.0] - 2026-12-22
 
 ### Changed
