@@ -6,7 +6,7 @@
 
 ## 2. One freshness line
 
-- [ ] TASK-AKB-002 [standard] [~90 loc: below the range] Ten pages and models build "Updated N ago · the last refresh failed" with one function in `console/web/format.js`; Settings now says "Updated 5 min ago" like the rest; design Decision 2. Tests: small, red first for Settings, in new freshness.test.js. Check: `freshness.test.js`, `cockpit.test.js`, `agents-page.test.js`, `overview.test.js`, `messages.test.js` in `console/test`.
+- [x] TASK-AKB-002 [standard] [~90 loc: below the range] Ten pages and models build "Updated N ago · the last refresh failed" with one function in `console/web/format.js`; Settings now says "Updated 5 min ago" like the rest; design Decision 2. Tests: small, red first for Settings, in new freshness.test.js. Check: `freshness.test.js`, `cockpit.test.js`, `agents-page.test.js`, `overview.test.js`, `messages.test.js` in `console/test`.
 
 ## 3. Pages and browser modules without a test
 

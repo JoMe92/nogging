@@ -16,7 +16,7 @@ import {
   unavailableText, unavailableWords,
 } from '../cockpit-model.js';
 import { USAGE_POLL_MS, harnessViews, tokenRows, topBeadRows, tokensUnavailableText } from '../usage-model.js';
-import { formatAge } from '../format.js';
+import { formatAge, formatFreshness } from '../format.js';
 import { healthLines, healthSummary } from '../health-model.js';
 import { expandedKey, visibleRows, waitingRows } from '../waiting-model.js';
 import { dismissals } from '../waiting-dismiss.js';
@@ -31,6 +31,13 @@ import { readQuestion } from '../worker-answer.js';
 import { createQuestionSlots } from '../question-card.js';
 import { createApprovalPanel, searchFeed } from '../pi-search-approvals.js';
 import { message, relativeAgeText } from '../messages.js';
+
+function attentionFreshness(reply, nowMs, failure) {
+  const { text, stale } = formatFreshness(reply, nowMs, {
+    updated: 'cockpit.updated', notRead: 'cockpit.notRead', stale: 'cockpit.stale', failure,
+  });
+  return el('p', { class: stale ? 'freshness freshness-stale' : 'freshness', role: 'status' }, text);
+}
 
 function rowCells(row, nowMs) {
   return [
@@ -54,13 +61,10 @@ export function needsYouNodes(state, nowMs) {
     })];
   }
   const data = reply.data;
-  const age = formatAge(reply.fetched_at, nowMs);
-  const freshness = [age ? message('cockpit.updated', { age: relativeAgeText(age) }) : message('cockpit.notRead')];
-  if (reply.stale || state.failure) freshness.push(message('cockpit.stale'));
   const rows = attentionRows(data, nowMs);
   const missing = unavailableText(data);
   return [
-    el('p', { class: reply.stale || state.failure ? 'freshness freshness-stale' : 'freshness', role: 'status' }, freshness.join(' · ')),
+    attentionFreshness(reply, nowMs, state.failure),
     missing ? notice({ kind: 'warning' }, missing) : null,
     panel({ title: message('cockpit.needs'), id: 'cockpit-needs-you' },
       el('p', { class: 'cockpit-summary' }, summaryText(data)),
@@ -96,9 +100,6 @@ export function waitingNodes(state, delivery, store, nowMs, view = {}) {
       hint: 'nogg api attention', loggedOut: state.loggedOut, onRetry: state.retry,
     })];
   }
-  const age = formatAge(reply.fetched_at, nowMs);
-  const freshness = [age ? message('cockpit.updated', { age: relativeAgeText(age) }) : message('cockpit.notRead')];
-  if (reply.stale || state.failure) freshness.push(message('cockpit.stale'));
   const all = waitingRows(reply.data, delivery?.reply?.data ?? null, nowMs, view.tickets?.reply?.data ?? null);
   const rows = visibleRows(all, store.current(), nowMs);
   const hidden = all.length - rows.length;
@@ -141,7 +142,7 @@ export function waitingNodes(state, delivery, store, nowMs, view = {}) {
       : null;
   const failed = store.failure?.();
   return [
-    el('p', { class: reply.stale || state.failure ? 'freshness freshness-stale' : 'freshness', role: 'status' }, freshness.join(' · ')),
+    attentionFreshness(reply, nowMs, state.failure),
     missing ? notice({ kind: 'warning' }, missing) : null,
     failed ? notice({ kind: 'warning' }, message('waiting.saveFailed', { reason: failed })) : null,
     panel({ title: message('nav.attention'), id: 'cockpit-needs-you' },
@@ -212,13 +213,12 @@ export function healthNodes(state, nowMs, timeZone) {
     })];
   }
   const lines = healthLines(reply.data, nowMs, timeZone);
-  const age = formatAge(reply.fetched_at, nowMs);
-  const stale = reply.stale || state.failure;
-  const freshness = [age ? message('delivery.healthRead', { age: relativeAgeText(age) }) : message('delivery.notRead')];
-  if (stale) freshness.push(message('delivery.staleHealth'));
+  const { text, stale } = formatFreshness(reply, nowMs, {
+    updated: 'delivery.healthRead', notRead: 'delivery.notRead', stale: 'delivery.staleHealth', failure: state.failure,
+  });
   return [
     panel({ title: message('delivery.health'), id: 'cockpit-health' },
-      el('p', { class: stale ? 'freshness freshness-stale' : 'freshness', role: 'status' }, freshness.join(' · ')),
+      el('p', { class: stale ? 'freshness freshness-stale' : 'freshness', role: 'status' }, text),
       el('p', { class: 'cockpit-summary' }, healthSummary(lines)),
       table({
         caption: message('delivery.healthCaption'),
@@ -301,14 +301,14 @@ export function usageNodes(state, nowMs) {
     })];
   }
   const data = reply.data;
-  const age = formatAge(reply.fetched_at, nowMs);
-  const stale = Boolean(reply.stale || state.failure);
+  const { text, stale } = formatFreshness(reply, nowMs, {
+    updated: 'usage.updated', notRead: 'delivery.notRead', stale: 'delivery.stale', failure: state.failure,
+  });
   const missing = tokensUnavailableText(data);
   const beads = topBeadRows(data);
   return [
     statusRow([
-      age ? message('usage.updated', { age: relativeAgeText(age) }) : message('delivery.notRead'),
-      stale ? message('delivery.stale') : null,
+      ...text.split(' · '),
       message('usage.readsEvery', { seconds: USAGE_POLL_MS / 1000 }),
     ], { stale }),
     panel({ title: message('usage.quota'), id: 'usage-quota' },
