@@ -9,6 +9,18 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.64.0] - 2026-12-22
+
+### Changed
+
+- The CLI, planning and release tools, and Console share ID validation rules. Six Console routes now use the same parser for optional JSON bodies. (AOC-002, AOC-003, AIQ-001)
+- Dedicated modules now handle token usage, orchestrator commands, Happier integration and recovery scans. The Console separates ticket and roadmap readers from evidence and roadmap updates. (AOC-004–012, AIQ-003–007)
+
+### Fixed
+
+- Seven CLI command loaders now preserve import errors inside a module instead of reporting the module itself as missing. (AIB-002)
+- The orchestrator rejects noncanonical conversation IDs before looking them up in storage. (AIB-003)
+
 ## [3.63.0] - 2026-12-21
 
 ### Changed
