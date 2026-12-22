@@ -136,9 +136,22 @@ file is left alone and reported. `remove` removes only the Nogging entry. `docto
 reports `t3` on `PATH` and its version against the tested 0.1.17, whether `t3.json`
 parses and carries the entry, and the result of the existing Claude hook check.
 
+Two facts from the T3 0.1.17 source (`ThreadLaunchService.ts`, `TaskFolders.ts`,
+`docs/user/t3-json.md`): with `async: false` a setup script that exits non-zero fails the
+thread launch (T3 reports "Setup script exited with N"), so `nogg t3 setup` exits non-zero
+only for a failure that should stop the thread; and T3 skips `runOnWorktreeCreate` scripts
+for a worktree an agent creates unless that thread is in Full access with the default
+interaction mode, so docs (TASK-T3F-006) tell an agent to run `./scripts/nogg t3 setup` by
+hand in such a worktree.
+
 Check in the task: the top-level shape of `t3.json` (`scripts`, `ignoreRepositories`,
-`worktreeSparsePatternsPath` were read) against T3 0.1.17's own parser, by opening the
-project in T3 once.
+`worktreeSparsePatternsPath` were read) and the `async: false` behaviour are checked
+against the public source and docs of T3 0.1.17 and recorded on the Bead; no agent starts
+a T3 thread. The live confirmation (T3 accepts the file shape; the script runs on worktree
+creation and is awaited with `async: false`) is a step of TASK-T3F-007, and a failure
+there blocks acceptance. The source read is a shallow clone of T3's `main` whose
+`package.json` versions say 0.1.17; it carries no release tag, so it is evidence for
+0.1.17 but not proof of the exact release commit.
 
 ### Decision 5: Hand-off and return for `delegate_task`; schedule templates
 
