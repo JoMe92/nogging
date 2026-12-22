@@ -5,6 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { CSRF_HEADER, csrfToken } from '../server/csrf.js';
+import images from '../server/routes/chat-images.js';
+import send from '../server/routes/chat-send.js';
+import control from '../server/routes/session-control.js';
+import model from '../server/routes/orchestrator-model.js';
 import { ownerOf } from '../server/owner-gate.js';
 import { createOwners } from '../server/planner/owner.js';
 import { openPlannerState } from '../server/planner/store.js';
@@ -67,6 +71,34 @@ test('only a single enrolled owner passes, without a response', async (t) => {
   headers.cookie = `nogg-owner-8000=${key}`;
   assert.deepEqual(ownerOf(ctx, assert.fail, policy), { owner, device });
 });
+
+for (const [route, need, only, unavailable] of [
+  [images, 'an image', 'only an enrolled device sends an image; enrol or pair this device first', 'images_unavailable'],
+  [send, 'a message', 'only an enrolled device sends a message; enrol or pair this device first', 'send_unavailable'],
+  [control, 'an action', 'only an enrolled device starts or stops a session; enrol or pair this device first', 'actions_unavailable'],
+  [model, 'a model switch', 'only an enrolled device switches the orchestrator model', 'model_unavailable'],
+]) {
+  test(`${route.name} retains its refusal messages and codes`, async (t) => {
+    const ctx = context(t);
+    async function check(status, code, message) {
+      const answers = [];
+      ctx.sendJson = (s, body, headers) => answers.push([s, body, headers]);
+      await route.handle(ctx);
+      assert.deepEqual(answers, [[status, { error: { code, message } }, { 'Cache-Control': 'no-store' }]]);
+    }
+    const { headers } = ctx.req;
+    const token = headers[CSRF_HEADER];
+    delete headers[CSRF_HEADER];
+    await check(403, 'csrf_required', `${need} needs this session's X-Nogg-Csrf token`);
+    headers[CSRF_HEADER] = token;
+    headers.origin = 'http://other';
+    await check(403, 'wrong_origin', `${need} needs a request from this Console's own origin`);
+    headers.origin = `http://${headers.host}`;
+    await check(403, 'owner_required', only);
+    Object.defineProperty(ctx.deps, 'root', { get() { throw new Error('unreadable'); } });
+    await check(503, unavailable, 'the enrolled devices cannot be read');
+  });
+}
 
 test('planner failures retain their own code and explanation', (t) => {
   const ctx = context(t);
