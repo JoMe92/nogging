@@ -2,7 +2,7 @@
 
 ## 1. A rebase check that fails is reported and the journal is replaced whole
 
-- [ ] TASK-ARD-001 [standard] [~25 loc: below the range, one bug fix] A `nogg worktree rebase --continue` whose post-rebase check fails reports it and leaves the journal at `verification-failed` instead of crashing on an unset variable; every journal write replaces the file whole; Decision 1. Tests: medium (red first), small. Check: `scripts/worktree-rebase-conflict.test.sh`, `scripts/worktree-rebase.test.sh`, `scripts/lib/worktree_cli_test.py`.
+- [x] TASK-ARD-001 [standard] [~25 loc: below the range, one bug fix] A `nogg worktree rebase --continue` whose post-rebase check fails reports it and leaves the journal at `verification-failed` instead of crashing on an unset variable; every journal write replaces the file whole; Decision 1. Tests: medium (red first), small. Check: `scripts/worktree-rebase-conflict.test.sh`, `scripts/worktree-rebase.test.sh`, `scripts/lib/worktree_cli_test.py`.
 
 ## 2. The four ticket reads share one handler
 
