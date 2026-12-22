@@ -293,6 +293,15 @@ def cleanup_worktree(h, record_name):
         h.run("git", "branch", "-D", allocated)
     path.unlink()
     print(f"worktree retired: {target} ({branch})")
+def _write_rebase_journal(journal, data):
+    tmp = journal.with_suffix(".json.tmp")
+    try:
+        tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+        os.replace(tmp, journal)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def worktree_rebase(h, record_name=None, mode="start", allow_live_session=False):
     """Rebase one clean implementation worktree onto the current origin/develop.
 
@@ -448,9 +457,7 @@ def worktree_rebase(h, record_name=None, mode="start", allow_live_session=False)
         journal_data = {"branch": branch, "before": before, "onto": onto_sha,
                     "requester": os.environ.get("NOGG_SESSION_NAME"),
                     "started_at": h.now(), "phase": "running", "backup_ref": backup_ref}
-        tmp = journal.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(journal_data, indent=2, sort_keys=True) + "\n")
-        os.replace(tmp, journal)
+        _write_rebase_journal(journal, journal_data)
         backup = h.run("git", "-C", str(target), "update-ref", backup_ref, before, check=False)
         if backup.returncode:
             journal.unlink(missing_ok=True)
@@ -477,17 +484,17 @@ def worktree_rebase(h, record_name=None, mode="start", allow_live_session=False)
             original_tip = journal_data["before"]
             if clean.returncode or clean.stdout.strip() or current.stdout.strip() != original_tip:
                 journal_data["phase"] = "recovery-required"
-                journal.write_text(json.dumps(journal_data, indent=2, sort_keys=True) + "\n")
+                _write_rebase_journal(journal, journal_data)
                 raise RuntimeError(f"OpenSpec conflict abort could not restore {original_tip}; inspect {journal}")
             journal.unlink(missing_ok=True)
             raise RuntimeError("OpenSpec rebase conflict; aborted and restored " + original_tip + "; paths: " + ", ".join(conflicts))
         if conflicts and all(p != "openspec" and not p.startswith("openspec/") for p in conflicts):
             journal_data["phase"] = "paused"
-            journal.write_text(json.dumps(journal_data, indent=2, sort_keys=True) + "\n")
+            _write_rebase_journal(journal, journal_data)
             raise SystemExit("code rebase conflict paused; resolve and stage paths, then run worktree rebase --continue (or --abort); paths: " + ", ".join(conflicts))
         if mode == "continue":
             journal_data["phase"] = "paused"
-            journal.write_text(json.dumps(journal_data, indent=2, sort_keys=True) + "\n")
+            _write_rebase_journal(journal, journal_data)
             raise SystemExit("rebase remains paused; resolve and stage conflicts, then retry --continue")
         abort = h.run("git", "-C", str(target), "rebase", "--abort", check=False, env=env)
         clean = h.run("git", "-C", str(target), "status", "--porcelain", check=False)
@@ -495,8 +502,7 @@ def worktree_rebase(h, record_name=None, mode="start", allow_live_session=False)
         still_in_progress = any(path.exists() for path in operation_paths)
         if clean.returncode or clean.stdout.strip() or current.stdout.strip() != before or still_in_progress:
             journal_data["phase"] = "recovery-required"
-            tmp.write_text(json.dumps(journal_data, indent=2, sort_keys=True) + "\n")
-            os.replace(tmp, journal)
+            _write_rebase_journal(journal, journal_data)
             raise RuntimeError(f"rebase failed and automatic abort could not restore {before}; backup {journal_data['backup_ref']}")
         journal.unlink(missing_ok=True)
         reason = "conflict" if "CONFLICT" in (rebased.stdout + rebased.stderr).upper() else "failure"
@@ -510,8 +516,7 @@ def worktree_rebase(h, record_name=None, mode="start", allow_live_session=False)
     if (tip.returncode or rebased_branch.returncode or rebased_branch.stdout.strip() != branch
             or ancestor.returncode or clean.returncode or clean.stdout.strip() or operation):
         journal_data["phase"] = "verification-failed"
-        tmp.write_text(json.dumps(journal_data, indent=2, sort_keys=True) + "\n")
-        os.replace(tmp, journal)
+        _write_rebase_journal(journal, journal_data)
         raise RuntimeError(f"post-rebase verification failed; inspect {journal} and backup {journal_data['backup_ref']}")
     journal.unlink(missing_ok=True)
     print(f"rebased {branch} onto origin/develop: {tip.stdout.strip()}")
