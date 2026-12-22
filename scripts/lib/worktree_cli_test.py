@@ -63,10 +63,16 @@ class AdoptTest(unittest.TestCase):
             IMPLEMENT_BRANCH_RE=re.compile(r"^(feat|fix|chore|docs|refactor|perf|test)/[a-z0-9]+(?:-[a-z0-9]+)*$"),
             ROOT=Path("/nonexistent"), labels=lambda issue: issue.get("labels") or [],
             ceremony_module=lambda: ceremony, ceremony_mode=lambda: mode,
-            require_kebab=lambda value, label: value if re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", value)
-            else (_ for _ in ()).throw(RuntimeError(f"{label} must be a non-empty kebab-case value")),
+            require_kebab=self.require_kebab,
             _worktree_cli=lambda: SimpleNamespace(fast_lane_branch_gate=lambda *a: None,
                                                   task_branch_gate=lambda *a: None))
+
+    @staticmethod
+    def require_kebab(value, label):
+        import spec_ids
+        if not spec_ids.KEBAB_NAME.fullmatch(value or ""):
+            raise RuntimeError(f"{label} must be a non-empty kebab-case value")
+        return value
 
     def test_origin_is_t3_only_under_a_t3_worktrees_directory(self):
         self.assertEqual(worktree_adopt.worktree_origin("/home/u/.t3/worktrees/repo/t3-1"), "t3")
@@ -125,7 +131,7 @@ class AdoptTest(unittest.TestCase):
         self.assertEqual(lines[0], "plan--a--b.json: adopted (t3) plan/a/b at /w/.t3/worktrees/r/t3-1")
         self.assertEqual(len(lines), 2, lines)
         self.assertIn("unrecorded worktree /w/loose dir on (detached) (git)", lines[1])
-        self.assertIn("worktree adopt '/w/loose dir' --plan", lines[1])
+        self.assertIn("adopt it with: ./scripts/nogg worktree adopt '/w/loose dir' (--plan", lines[1])
 
 
 class HostTest(unittest.TestCase):

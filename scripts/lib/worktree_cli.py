@@ -270,7 +270,11 @@ def cleanup_worktree(h, record_name):
     target = Path(location)
     if record.get("kind") == "implementation" and record.get("state") == "allocating":
         return retire_orphan_reservation(h, path, record)
+    import worktree_adopt
+    t3_managed = record.get("origin") == "t3" or worktree_adopt.worktree_origin(target) == "t3"
     if str(target) not in h.git_worktree_paths() or not target.is_dir():
+        if t3_managed and not target.exists():
+            return retire_gone_t3_record(h, path, target, branch)
         raise RuntimeError(f"recorded worktree is not available for safe cleanup: {target}")
     if h.run("git", "-C", str(target), "status", "--porcelain", check=False).stdout.strip():
         raise RuntimeError(f"refusing to clean dirty worktree: {target}")
@@ -280,7 +284,7 @@ def cleanup_worktree(h, record_name):
     develop = h.resolve_ref("develop") or h.resolve_ref("origin/develop")
     if develop is None or h.run("git", "merge-base", "--is-ancestor", branch, develop, check=False).returncode:
         raise RuntimeError(f"refusing to clean branch not integrated into develop: {branch}")
-    if record.get("origin") == "t3":
+    if t3_managed:   # never remove a directory under .t3/worktrees/, whatever the record says
         return retire_t3_record(h, path, target, branch)
     h.refuse_in_use_worktree(target)
     h.run("git", "worktree", "remove", str(target))
@@ -307,6 +311,20 @@ def retire_t3_record(h, path, target, branch):
     detail = f"branch {branch} kept: a worktree has it checked out" if kept else f"branch {branch} deleted"
     print(f"worktree record retired: {target} ({detail}); the directory is kept, "
           "T3 removes it with the thread")
+def retire_gone_t3_record(h, path, target, branch):
+    """T3 already removed the directory with its thread: retire the record when its branch
+    is gone or reached develop; delete the branch only when no worktree has it checked out."""
+    import worktree_adopt
+    develop = h.resolve_ref("develop") or h.resolve_ref("origin/develop")
+    if h.branch_exists(branch):
+        if develop is None or h.run("git", "merge-base", "--is-ancestor", branch, develop, check=False).returncode:
+            raise RuntimeError(f"refusing to retire {path.name}: T3 removed {target}, but its branch {branch} "
+                               "is not integrated into develop; integrate or inspect the branch first")
+        if branch not in worktree_adopt.checked_out_branches(h):
+            h.run("git", "branch", "-D", branch)
+    path.unlink()
+    print(f"worktree record retired: {target} is already gone (T3 removed it with the thread); "
+          f"branch {branch} is integrated or gone")
 def adopt_worktree(h, path=None, plan=None, bead_id=None, keep_branch=False):
     import worktree_adopt
     return worktree_adopt.adopt_worktree(h, path, plan, bead_id, keep_branch)

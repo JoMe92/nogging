@@ -175,8 +175,8 @@ class RecoverTest(unittest.TestCase):
             sections, attention = self.cli.recover_scan()
         self.assertEqual(dict(sections)['Worktrees'], [
             'plan--a--b.json: adopted (t3) plan/a/b at /w/.t3/worktrees/r/t3-1',
-            "NOTE: unrecorded worktree /w/loose on t3/x (git); adopt it with './scripts/nogg worktree adopt "
-            "/w/loose --plan <planning-id> <description>' or '--bead <id>'"])
+            'NOTE: unrecorded worktree /w/loose on t3/x (git); adopt it with: ./scripts/nogg worktree adopt '
+            '/w/loose (--plan <planning-id> <description> | --bead <id>)'])
         self.assertEqual(attention, [])
 
     def test_recover_names_the_planning_lock_owner(self):

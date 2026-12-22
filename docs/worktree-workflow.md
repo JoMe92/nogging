@@ -87,10 +87,12 @@ commit identity, as `worktree plan` or `worktree implement` would. It renames a
 branch that does not follow the convention to `plan/<planning-id>/<description>`
 or the Bead's task branch (`feat/task-<area>-<number>`; a fast-lane Bead takes
 `fix/fast-<bead-id>`, an unmapped one `chore/<bead-id>`). A T3 thread follows
-its worktree after the rename. With `--keep-branch` the branch stays and adopt
-prints `git push origin HEAD:<conventional>` instead. Adopt refuses the main
-checkout, a worktree of another repository, a bare repository, a detached or
-protected branch and a path that already has a record.
+its worktree after the rename. With `--keep-branch`, or when the branch already
+tracks an upstream or exists on `origin`, the branch stays and adopt prints
+`git push origin HEAD:<conventional>` instead. Adopt refuses the main checkout,
+a worktree of another repository, a bare repository, a path Git does not list
+as a worktree, a detached or protected branch, an existing conventional branch
+and a path that already has a record.
 
 After adoption `plan-begin`, `plan-end`, `task-done` and the pre-commit tick
 check work there as in a worktree Nogging allocated. `recover` lists each
@@ -100,9 +102,10 @@ its branch and the adopt command.
 `worktree cleanup <record>` keeps its refusals for a dirty or unintegrated
 worktree. For the origin `git` it is the normal cleanup. For the origin `t3` it
 retires the record and deletes the branch only when no worktree has it checked
-out; it never removes the directory, because T3 manages it and removes it with
-the thread (T3 0.1.17 does that only through its worktree cleanup settings,
-never on archive alone).
+out; it never removes a directory under `.t3/worktrees/`, because T3 manages it
+and removes it with the thread (T3 0.1.17 does that only through its worktree
+cleanup settings, never on archive alone). When T3 already removed the
+directory, cleanup retires the record once the branch is integrated or gone.
 
 ## Review changes
 

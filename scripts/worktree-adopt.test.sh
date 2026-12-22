@@ -103,6 +103,48 @@ with tempfile.TemporaryDirectory(prefix="nogg adopt ") as tmp:
         ok(refused.returncode != 0 and phrase in refused.stderr, f"adopt refuses {desc}", refused.stderr)
         ok(records(main) == [], f"refusing {desc} writes no record", str(records(main)))
 
+    # A branch adopt cannot use is refused.
+    detached = work / "detached"
+    git(main, "worktree", "add", "-q", "--detach", str(detached))
+    protected = work / "protected"
+    git(main, "worktree", "add", "-q", "-b", "main", str(protected))
+    taken = work / "taken"
+    git(main, "worktree", "add", "-q", "-b", "scratch/taken", str(taken))
+    git(main, "branch", "plan/t3c/taken")
+    for desc, target, args, phrase in (
+            ("a detached HEAD", detached, ("--plan", "t3c", "detached"), "detached HEAD"),
+            ("a protected branch", protected, ("--plan", "t3c", "protected"), "protected branch main"),
+            ("an existing conventional branch", taken, ("--plan", "t3c", "taken"), "already exists"),
+            ("a planning id that is not kebab-case", taken, ("--plan", "T3C", "taken"), "kebab-case")):
+        refused = nogg(main, "worktree", "adopt", str(target), *args)
+        ok(refused.returncode != 0 and phrase in refused.stderr, f"adopt refuses {desc}", refused.stderr)
+        ok(records(main) == [], f"refusing {desc} writes no record", str(records(main)))
+    for target in (detached, protected, taken):
+        git(main, "worktree", "remove", str(target))
+    git(main, "branch", "-D", "main", "scratch/taken", "plan/t3c/taken")
+
+    # --keep-branch, and a branch already on origin, keep the name and print the refspec.
+    kept_tree = work / "kept"
+    kept_record = main / ".nogging/state/worktrees/plan--t3k--kept.json"
+    git(main, "worktree", "add", "-q", "-b", "t3/kept", str(kept_tree))
+    keep = nogg(main, "worktree", "adopt", str(kept_tree), "--plan", "t3k", "kept", "--keep-branch")
+    ok(keep.returncode == 0 and "HEAD:plan/t3k/kept" in keep.stdout,
+       "--keep-branch prints the refspec to the conventional name", keep.stdout + keep.stderr)
+    record = json.loads(kept_record.read_text())
+    ok((record["branch"], record["push_branch"]) == ("t3/kept", "plan/t3k/kept")
+       and git(kept_tree, "branch", "--show-current").stdout.strip() == "t3/kept",
+       "the kept branch and its conventional name are recorded", str(record))
+    kept_record.unlink()
+    git(main, "update-ref", "refs/remotes/origin/t3/kept", "HEAD")
+    published = nogg(main, "worktree", "adopt", str(kept_tree), "--plan", "t3k", "kept")
+    ok(published.returncode == 0 and "HEAD:plan/t3k/kept" in published.stdout
+       and git(kept_tree, "branch", "--show-current").stdout.strip() == "t3/kept",
+       "a branch already on origin is kept, not renamed", published.stdout + published.stderr)
+    kept_record.unlink()
+    git(main, "worktree", "remove", str(kept_tree))
+    git(main, "branch", "-D", "t3/kept")
+    git(main, "update-ref", "-d", "refs/remotes/origin/t3/kept")
+
     # A plain Git worktree adopted with --bead completes its task.
     adopted = nogg(main, "worktree", "adopt", str(plain), "--bead", "SPEC-one")
     ok(adopted.returncode == 0, "adopt --bead records a git worktree", adopted.stderr)
@@ -182,6 +224,17 @@ with tempfile.TemporaryDirectory(prefix="nogg adopt ") as tmp:
     ok(removed.returncode == 0 and not plain.exists(), "cleanup removes an adopted git worktree", removed.stderr)
     ok(not git(main, "branch", "--list", "feat/task-fix-001").stdout.strip(), "its branch is deleted")
     ok(records(main) == [], "every adopted record is retired", str(records(main)))
+
+    # T3 removed its directory before cleanup: the record of an integrated branch is retired.
+    gone = work / "home/.t3/worktrees/main/t3-0002"
+    git(main, "worktree", "add", "-q", "-b", "t3/gone", str(gone))
+    adopted = nogg(main, "worktree", "adopt", str(gone), "--plan", "t3g", "gone")
+    ok(adopted.returncode == 0, "a second t3 worktree is adopted", adopted.stderr)
+    git(main, "worktree", "remove", str(gone))
+    retired = nogg(main, "worktree", "cleanup", "plan--t3g--gone.json")
+    ok(retired.returncode == 0 and "already gone" in retired.stdout and records(main) == []
+       and not git(main, "branch", "--list", "plan/t3g/gone").stdout.strip(),
+       "a gone t3 worktree's record and integrated branch are retired", retired.stdout + retired.stderr)
 
 print(f"ok   - worktree adopt: adoption, refusals, task-done, planning, recover and cleanup; {checks} checks")
 PY

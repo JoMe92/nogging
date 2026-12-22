@@ -1207,12 +1207,13 @@ the main checkout, another repository, a bare repository and a path that
 already has a record.
 
 ```bash
-./scripts/nogg worktree adopt [<path>] --plan <planning-id> <description>
+./scripts/nogg worktree adopt [<path>] --plan <planning-id> <description> [--keep-branch]
 ./scripts/nogg worktree adopt [<path>] --bead <bead-id> [--keep-branch]
 ```
 
 `--keep-branch` keeps a non-conforming branch and prints the push refspec to
-the conventional name instead of renaming.
+the conventional name instead of renaming; a branch that already tracks an
+upstream or exists on `origin` is always kept that way.
 
 **Used by.** A planner or Lead working in a T3 thread or a worktree it created
 itself. See [Worktree workflow](worktree-workflow.md#worktrees-created-by-t3-or-plain-git).
