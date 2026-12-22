@@ -10,7 +10,7 @@
 
 ## 3. The photo re-encode refusals
 
-- [ ] TASK-AIU-003 [standard] [security] [~0 loc: tests only, a fix only if a test finds a defect] A photo the browser cannot decode, and a re-encode that answers another format, are refused and never pass the original on; design Decision 3. Tests: small (decode that rejects, canvas answering the wrong type) in `console/test/chat-image-browser.test.js`. Check: that file and `chat-images.test.js`.
+- [x] TASK-AIU-003 [standard] [security] [~0 loc: tests only, a fix only if a test finds a defect] A photo the browser cannot decode, and a re-encode that answers another format, are refused and never pass the original on; design Decision 3. Tests: small (decode that rejects, canvas answering the wrong type) in `console/test/chat-image-browser.test.js`. Check: that file and `chat-images.test.js`.
 
 ## 4. The freshness parts
 
