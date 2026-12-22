@@ -9,6 +9,17 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.65.0] - 2026-12-22
+
+### Changed
+
+- Four Console planner routes now share an owner check, and twelve snapshot routes share a read handler. (ACN-001, ACN-002)
+
+### Fixed
+
+- The orchestrator now replaces its stop record atomically so an interrupted write leaves the previous record intact. (ASE-001)
+- The Console localizes usage counts and the pending Bead heading. The work record now explains that retries happen automatically instead of pointing to a missing button. (ACN-004)
+
 ## [3.64.0] - 2026-12-22
 
 ### Changed

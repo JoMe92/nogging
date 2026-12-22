@@ -261,12 +261,11 @@ def happier_stop(host, rec, terminate_local):
     if verdict.complete:
         path.unlink(missing_ok=True)
         return verdict
-    host.data_dir(path.parent)
-    path.write_text(json.dumps({
+    host.atomic_json_state(path, {
         "at": host.now(), "outcome": verdict.outcome, "reasons": list(verdict.reasons),
         "session_name": rec.get("name"), "remote_session_id": remote_id,
         "remote_stop": remote_stop, "remote_after": remote_after,
-        "identities": [{"pid": pid, "start": start} for pid, start in identities]}, indent=2) + "\n")
+        "identities": [{"pid": pid, "start": start} for pid, start in identities]})
     raise RuntimeError(f"the orchestrator stop is {verdict.outcome}, not verified: "
                        f"{'; '.join(verdict.reasons)}. Its record, lock and evidence ({path}) were kept, "
                        f"and a new start refuses until it is reconciled: check the remote session "
