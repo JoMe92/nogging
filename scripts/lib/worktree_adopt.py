@@ -25,7 +25,11 @@ ORIGINS = ("t3", "git")
 
 
 def worktree_origin(path):
-    """`t3` when `path` lies under a `.t3/worktrees/` directory, else `git`."""
+    """`t3` when `path` lies under a `.t3/worktrees/` directory or `T3CODE_THREAD_ID` is set and
+    not blank (a T3 with another base directory keeps worktrees elsewhere, so the thread variable
+    is the fail-safe: a wrong `t3` only keeps a directory, a wrong `git` deletes T3's), else `git`."""
+    if os.environ.get("T3CODE_THREAD_ID", "").strip():
+        return "t3"
     for candidate in {Path(path), Path(os.path.realpath(path))}:
         parts = candidate.parts
         for at in range(len(parts) - 2):
