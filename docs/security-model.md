@@ -404,7 +404,7 @@ ref, and fails closed on a `HEAD` it cannot read (unborn means only a branch tha
 exist); `scripts/check-openspec-writes` also requires the range's base tree to hold no
 `openspec/`. It refuses a modification, a deletion, any other path and every later commit, so it grants
 nothing once `openspec/` exists. `--no-verify` is not part of the flow
-([installation](installation.md#the-first-install-commit)).
+([installation guide](https://github.com/JoMe92/nogging/blob/develop/docs/installation.md#the-first-install-commit)).
 
 The Claude guard and the Antigravity guard (both through
 `scripts/lib/openspec_guard.py`), the Pi guard and `writer-check` admit by the
