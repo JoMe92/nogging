@@ -14,7 +14,7 @@
 
 ## 4. Four routes fail closed under test
 
-- [ ] TASK-ARD-004 [standard] [security] [~0 loc: tests only] The CSRF route without a secret, the unread route without a source or with one that throws, send and session-control without a state directory, and a throwing capability read each refuse or report not ready, with no side effect; Decision 4. Tests: small. Check: `console/test/route-unavailable.test.js`, `console/test/chat-send.test.js`, `console/test/session-control.test.js`.
+- [x] TASK-ARD-004 [standard] [security] [~0 loc: tests only] The CSRF route without a secret, the unread route without a source or with one that throws, send and session-control without a state directory, and a throwing capability read each refuse or report not ready, with no side effect; Decision 4. Tests: small. Check: `console/test/route-unavailable.test.js`, `console/test/chat-send.test.js`, `console/test/session-control.test.js`.
 
 ## Dependencies
 
