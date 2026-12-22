@@ -301,14 +301,14 @@ export function usageNodes(state, nowMs) {
     })];
   }
   const data = reply.data;
-  const { text, stale } = formatFreshness(reply, nowMs, {
+  const { parts, stale } = formatFreshness(reply, nowMs, {
     updated: 'usage.updated', notRead: 'delivery.notRead', stale: 'delivery.stale', failure: state.failure,
   });
   const missing = tokensUnavailableText(data);
   const beads = topBeadRows(data);
   return [
     statusRow([
-      ...text.split(' · '),
+      ...parts,
       message('usage.readsEvery', { seconds: USAGE_POLL_MS / 1000 }),
     ], { stale }),
     panel({ title: message('usage.quota'), id: 'usage-quota' },

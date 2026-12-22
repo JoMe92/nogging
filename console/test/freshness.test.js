@@ -34,6 +34,13 @@ for (const source of ['stale reply', 'failed read']) {
   });
 }
 
+test('Settings keeps a separator inside a translated stale note in one item', () => {
+  const reply = { data: {}, stale: true, ...read(300) };
+  const [status] = settingsNodes('models', reply, now, null, null, { ...keys, stale: 'design.staleBeads' });
+  assert.equal(status.children.length, 3);
+  assert.equal(textOf(status.children[1]), 'Veraltet · Beads');
+});
+
 test('Settings reports a relative age, not a bare duration', () => {
   const [status] = settingsNodes('models', { data: {}, ...read(300) }, now);
   assert.match(textOf(status), /^Aktualisiert: vor 5 min/);
