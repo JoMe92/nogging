@@ -3,7 +3,7 @@
 ## 1. One gate, one snapshot route
 
 - [x] TASK-ACN-001 [standard] [security] [~110 loc: below the range, standing order 50-200] Message send, session start/stop and model switch check CSRF, own origin and device through one shared gate, refusals unchanged; design Decision 1. Tests: small (order, per-route sentence and code, bad owner) in new owner-gate.test.js. Check: `owner-gate.test.js`, `chat-send.test.js`, `session-control.test.js`, `orchestrator-model.test.js`, `chat-images.test.js` in `console/test`.
-- [ ] TASK-ACN-002 [standard] [~140 loc: below the range, standing order 50-200] The twelve read routes (attention to usage) are built by one helper and answer exactly as before; design Decision 2. Tests: small (per route: own path, 503 sentence, HEAD without a fresh read, GET awaits, fallback sentence) in new snapshot-routes.test.js. Check: `console/test/snapshot-routes.test.js`, `console/test/cockpit-server.test.js`, `console/test/server.test.js`.
+- [x] TASK-ACN-002 [standard] [~140 loc: below the range, standing order 50-200] The twelve read routes (attention to usage) are built by one helper and answer exactly as before; design Decision 2. Tests: small (per route: own path, 503 sentence, HEAD without a fresh read, GET awaits, fallback sentence) in new snapshot-routes.test.js. Check: `console/test/snapshot-routes.test.js`, `console/test/cockpit-server.test.js`, `console/test/server.test.js`.
 
 ## 2. Dead code and the message table
 
