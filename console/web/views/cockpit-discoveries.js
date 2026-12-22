@@ -9,8 +9,8 @@ import {
   DEFAULT_FILTERS, NOTHING_MATCHES, NO_CHANGE, TRIAGE_TEXT, discoveryRows, filterOptions, pruneFilters,
   summaryText, unavailableText,
 } from '../discoveries-model.js';
-import { formatAge } from '../format.js';
-import { message, relativeAgeText } from '../messages.js';
+import { formatFreshness } from '../format.js';
+import { message } from '../messages.js';
 
 function rowCells(row, nowMs) {
   return [
@@ -54,9 +54,9 @@ export function discoveriesNodes(state, nowMs, chosen = DEFAULT_FILTERS, onFilte
     })];
   }
   const data = reply.data;
-  const age = formatAge(reply.fetched_at, nowMs);
-  const freshness = [age ? message('discoveries.updated', { age: age === 'now' ? message('discoveries.ageNow') : relativeAgeText(age) }) : message('discoveries.notRead')];
-  if (reply.stale || state.failure) freshness.push(message('discoveries.stale'));
+  const { text, stale } = formatFreshness(reply, nowMs, {
+    updated: 'discoveries.updated', notRead: 'discoveries.notRead', stale: 'discoveries.stale', failure: state.failure,
+  });
   const missing = unavailableText(data);
   const filters = pruneFilters(chosen, data);
   const rows = discoveryRows(data, nowMs, filters);
@@ -72,7 +72,7 @@ export function discoveriesNodes(state, nowMs, chosen = DEFAULT_FILTERS, onFilte
           : table({ caption: message('discoveries.caption'), head: ['discoveries.table.group', 'discoveries.table.discovery', 'discoveries.table.change', 'discoveries.table.waiting'].map((key) => message(key)), rows: rows.map((row) => rowCells(row, nowMs)) }),
       ];
   return [
-    el('p', { class: reply.stale || state.failure ? 'freshness freshness-stale' : 'freshness', role: 'status' }, freshness.join(' · ')),
+    el('p', { class: stale ? 'freshness freshness-stale' : 'freshness', role: 'status' }, text),
     missing ? notice({ kind: 'warning' }, missing) : null,
     panel({ title: message('discoveries.title'), id: 'cockpit-discoveries' },
       el('p', { class: 'cockpit-summary' }, missing ? message('discoveries.countUnknown') : summaryText(data)),

@@ -6,8 +6,8 @@
 import { el } from '../dom.js';
 import { chip, emptyState, readFailedState, loadingState, notice, panel, table } from '../components.js';
 import { ACCEPTANCE_WORDS, acceptanceRows, changelogLines, checks, summaryText } from '../release-model.js';
-import { formatAge } from '../format.js';
-import { message, relativeAgeText } from '../messages.js';
+import { formatFreshness } from '../format.js';
+import { message } from '../messages.js';
 
 /** The page for one answer of /api/v1/release, or the state of not having one. */
 export function releaseNodes(state, nowMs) {
@@ -22,14 +22,13 @@ export function releaseNodes(state, nowMs) {
   }
   const data = reply.data;
   const list = checks(data, nowMs);
-  const age = formatAge(reply.fetched_at, nowMs);
-  const freshness = [age ? message('release.updated', { age: age === 'now' ? message('common.now') : relativeAgeText(age) }) : message('release.notRead')];
-  const stale = reply.stale || state.failure;
-  if (stale) freshness.push(message('release.stale'));
+  const { text, stale } = formatFreshness(reply, nowMs, {
+    updated: 'release.updated', notRead: 'release.notRead', stale: 'release.stale', failure: state.failure,
+  });
   const lines = changelogLines(data);
   const reports = acceptanceRows(data);
   return [
-    el('p', { class: stale ? 'freshness freshness-stale' : 'freshness', role: 'status' }, freshness.join(' · ')),
+    el('p', { class: stale ? 'freshness freshness-stale' : 'freshness', role: 'status' }, text),
     panel({ title: message('release.checklist'), id: 'release-checks' },
       el('p', { class: 'cockpit-summary' }, summaryText(list)),
       el('p', { class: 'cockpit-detail' }, message('release.factsOnly')),
