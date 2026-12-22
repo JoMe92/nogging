@@ -9,6 +9,10 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+### Added
+
+- Document planning and delegated Bead work in T3 threads without a Nogging session.
+
 ## [3.69.0] - 2026-12-22
 
 ### Fixed

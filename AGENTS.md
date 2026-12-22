@@ -122,21 +122,8 @@ Bead evidence notes and `progress:` breadcrumbs. Only the planning lock's owner 
 
 For session records, routing and supervision see `docs/operating-model.md`.
 
-If you are running inside such a session:
-
-- Being launched is not permission to start a Bead. Do not run `bd ready` and self-assign work;
-  claim only the Bead the operator names, only when they direct it in this session.
-- You have a restricted authority level (no `git push`, no remote Dolt sync, no destructive shell).
-  Do not work around it.
-- Never echo a credential or token value and never pass one on a command line.
-
-A session the operator launches with `--full-access` (the `trusted` profile + the `autonomous`
-prompt) *is* authorised to commit, push its branch, and fast-forward-merge to `develop` — but only
-for the single named change it was started for. Every other hard rule still holds: no `openspec/`
-edits, no touching another change's Beads, discoveries recorded, commit-and-note before closing a
-Bead. A short command floor (`rm -rf`, `sudo`, `dd`, `mkfs`, `shutdown`, `reboot`, fork bomb) is
-denied under every profile and every agent — with the **single exception** of the Orchestration
-Agent (below).
+Claim only work explicitly authorized for the session; obey its authority level and command floor.
+Never echo credentials or pass them on a command line.
 
 ## The Orchestration Agent
 

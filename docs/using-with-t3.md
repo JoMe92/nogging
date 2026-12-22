@@ -1,0 +1,68 @@
+# Nogging with T3
+
+T3 can host planning and implementation threads without starting a Nogging session.
+The same OpenSpec, Beads and Git boundaries apply. This integration is based on T3
+0.1.17; the live acceptance run remains separate from the source-based checks.
+
+## Install and set up
+
+Install Nogging in the repository as described in [Installation](installation.md),
+then run `./scripts/nogg doctor`. `init` and `update` create or refresh the
+Nogging worktree setup entry in `t3.json`, preserving other entries. An invalid
+file is reported and left untouched. The entry runs `./scripts/nogg t3 setup`
+synchronously on worktree creation: it checks the linked worktree, Beads access
+and Git hooks, then prints the next commands. It never starts or restarts Dolt.
+
+T3 skips setup scripts for a worktree an agent creates unless the thread is in
+Full access with the default interaction mode. In that case run
+`./scripts/nogg t3 setup` by hand in the new worktree before proceeding.
+Investigate any failure rather than bypassing it.
+
+## Adopt and plan
+
+In the linked worktree, adopt it before work:
+
+```sh
+./scripts/nogg worktree adopt --plan <planning-id> <description>
+./scripts/nogg plan-begin
+```
+
+A Nogging session owns the lock if present; otherwise the T3 thread identified
+by `T3CODE_THREAD_ID` owns it. If the provider's shell does not supply that
+variable, use a terminal owner instead: `./scripts/nogg plan-begin --owner
+<label>` with a kebab-case label. Do not pass `--owner` in a session or T3
+thread. Planning outside a session requires a linked worktree, not the main
+checkout. Only the owner in that checkout may write and commit the plan or end
+its lock. Validate and commit the plan as planning writer before materializing
+Beads, then run `./scripts/nogg plan-end`; see [Planning](operating-model.md#planning-only).
+
+A thread ID is an environment claim, not proof against a hostile process running
+as the same user. Guards, commit checks and review are backstops, not a sandbox.
+Execution agents never write `openspec/`, including by shell. See the
+[security model](security-model.md).
+
+## Delegate a Lead
+
+For an authorized, ready Bead, have the parent run `./scripts/nogg bead delegate
+<id>` and pass its complete text to `delegate_task` with `isolation:"worktree"`.
+The child claims the Bead itself and adopts its worktree with `./scripts/nogg
+worktree adopt --bead <id>`. It follows the handed-off task and staged test,
+commit, evidence, close and task-done rules; it does not edit OpenSpec. It returns
+four headings: `Commits:`, `Tests:`, `Open points:` and `PR:`. The final message
+names the PR or the committed branch if not pushed, instead of a session signal.
+The parent validates and records the response with `./scripts/nogg bead return
+<id> --file <path>` (or `--file -` for standard input). Keep progress breadcrumbs
+and evidence notes on the Bead throughout.
+
+## Schedules and cleanup
+
+The four prompts under `templates/t3/schedules/` cover ready work, progress,
+issue triage and security review. Use them with T3 `schedule_task`; they read
+first, report briefly, do not merge or write OpenSpec, and start work only via
+the authorized flow. They do not enable Nogging's loops.
+
+After integration, use `./scripts/nogg worktree cleanup <record>` as described
+in [Worktree workflow](worktree-workflow.md). For a T3 worktree Nogging retires
+the record but does not remove T3's directory; T3 manages it with the thread.
+In 3.x Nogging's session supervision, session signals, session wake and its
+orchestrator remain session-based; a T3 thread does not become a Nogging session.

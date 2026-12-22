@@ -7,6 +7,18 @@ the delivery loop. For the vision see
 [Vision and architecture](https://jome92.github.io/nogging/vision-and-architecture/); for the data contracts
 see [Architecture](architecture.md).
 
+## Supervised session authority
+
+Nogging starts Lead and specialist sessions on the delivery host (tmux or herdr),
+with durable records under `.nogging/state/sessions/` and append-only logs.
+`session launch` uses routing unless `--agent` pins the runtime. A launch alone
+does not authorize work: claim only what the operator directs, not self-assigned
+`bd ready` work. Restricted sessions cannot push, sync Dolt remotely or use
+destructive shell operations. Trusted `--full-access` sessions may commit and
+push only their authorized change; all other boundaries still apply. The command
+floor applies to every profile except the documented Orchestration Agent exception.
+Never echo credentials or pass them on a command line.
+
 ## Roles
 
 - **Product Owner:** describes desired outcomes, decides ambiguities, accepts and archives changes.

@@ -11,7 +11,8 @@ tools. Start with [Using Nogging with Claude Code](using-with-claude-code.md),
 the default agent, or pick the guide for the agent you run. To prefer Pi for Lead and
 specialist work, see [Pi as the primary runtime](pi-primary.md); to compare what each runtime
 enforces, and with which mechanism, and where OS isolation exists, see
-[agent capabilities by runtime](agent-capabilities.md).
+[agent capabilities by runtime](agent-capabilities.md). For threads and delegated work,
+see [Nogging with T3](using-with-t3.md).
 
 The former `nogg dashboard` is retired; its history views are the Console's Dashboard page
 ([what moved where](dashboard.md)).

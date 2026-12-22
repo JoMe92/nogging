@@ -185,6 +185,12 @@ defaults:
       nav_order: 3
       description: Set up and run Nogging with the Pi coding agent - launch Pi sessions, configure models, and work through planned changes.
   - scope:
+      path: "using-with-t3.md"
+    values:
+      parent: Guides
+      nav_order: 3.2
+      description: Plan and delegate Nogging work in T3 threads.
+  - scope:
       path: "pi-primary.md"
     values:
       parent: Guides
