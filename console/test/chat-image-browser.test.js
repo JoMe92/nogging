@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { blobBase64, browserImageTools, prepareImage } from '../web/chat-image-prepare.js';
 
-function browser({ transparent = false, fail = false } = {}) {
+function browser({ transparent = false, fail = false, rejectDecode = false, outputType } = {}) {
   const canvases = [];
   const bitmap = { width: 4096, height: 2048 };
   const reads = [];
   const tools = browserImageTools({
     async createImageBitmap(file, options) {
       reads.push({ file, options });
+      if (rejectDecode) throw new Error('Unsupported photo');
       return bitmap;
     },
     document: {
@@ -35,7 +36,7 @@ function browser({ transparent = false, fail = false } = {}) {
           },
           toBlob(done, type, quality) {
             canvas.encoding = { type, quality };
-            canvas.output = fail ? null : new Blob(['canvas pixels'], { type });
+            canvas.output = fail ? null : new Blob(['canvas pixels'], { type: outputType ?? type });
             done(canvas.output);
           },
         };
@@ -107,6 +108,23 @@ for (const [file, type, quality] of [[jpeg, 'image/jpeg', 0.85], [png, 'image/pn
     assert.notEqual(prepared.blob, file);
   });
 }
+
+test('a rejected bitmap decode refuses the original photo before creating a canvas', async () => {
+  const { tools, reads, canvases } = browser({ rejectDecode: true });
+  assert.deepEqual(await prepareImage(jpeg, tools), { ok: false, code: 'undecodable' });
+  assert.equal(reads[0].file, jpeg);
+  assert.equal(canvases.length, 0);
+});
+
+test('a PNG fallback for JPEG closes the bitmap and returns neither blob', async () => {
+  const { tools, bitmap, canvases } = browser({ outputType: 'image/png' });
+  let closed = false;
+  bitmap.close = () => { closed = true; };
+  assert.deepEqual(await prepareImage(jpeg, tools), { ok: false, code: 'unencodable' });
+  assert.equal(canvases[0].encoding.type, 'image/jpeg');
+  assert.equal(canvases[0].output.type, 'image/png');
+  assert.equal(closed, true);
+});
 
 test('a null toBlob result refuses the photo rather than falling back to the original', async () => {
   const { tools, canvases } = browser({ fail: true });
