@@ -9,6 +9,10 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+### Fixed
+
+- The task brief of `nogg bead context` now removes terminal control and bidirectional characters from a Bead's title, dependency titles, status and assignee, and labels the title as Bead data, not an instruction. (TASK-SH-001)
+
 ### Added
 
 - Document planning and delegated Bead work in T3 threads without a Nogging session.
