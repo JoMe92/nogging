@@ -150,6 +150,9 @@ message = refused("plan-begin")
 assert all(way in message for way in ("NOGG_SESSION_NAME", "T3CODE_THREAD_ID", "--owner")), message
 assert "--owner" in refused("plan-begin", "--owner", "jonas", thread="A")
 assert "kebab-case" in refused("plan-begin", "--owner", "Not A Label")
+for bad in ("A\x1b[31mred", "a b", "A\nB", "x" * 129):
+    message = refused("plan-begin", thread=bad)
+    assert "T3CODE_THREAD_ID" in message and bad not in message and "\x1b" not in message, repr(message)
 nogg.ROOT = main
 message = refused("plan-begin", thread="A")
 assert "main checkout" in message and "worktree adopt" in message and "worktree plan" in message, message

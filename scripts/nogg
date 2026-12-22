@@ -1229,6 +1229,9 @@ def planning_begin_owner(context, label=None):
             raise RuntimeError("plan-begin --owner is refused inside a Nogging session: the session owns the lock")
         return "session", context["session_name"]
     kind, ident = guard.caller_owner()
+    if kind == "t3-thread" and not guard.thread_id_valid(ident):
+        raise RuntimeError("plan-begin refuses this T3CODE_THREAD_ID: a thread id is 1 to 128 characters of "
+                           "A-Z, a-z, 0-9, '.', '_', ':' or '-'; no lock was taken")
     if kind == "t3-thread" and label is not None:
         raise RuntimeError("plan-begin --owner is refused inside a T3 thread (T3CODE_THREAD_ID is set): "
                            "the thread owns the lock; no lock was taken")
