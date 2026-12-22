@@ -6,7 +6,7 @@
 
 ## 2. A write needs a token
 
-- [ ] TASK-AIU-002 [standard] [security] [~25 loc: below the range, one CSRF fix, two files] The notification control and the "Wartet auf dich" dismissals post only with a CSRF token string; an error reply or a reply without a token sends no POST; design Decision 2. Tests: small (fake fetch: 503, no token, empty token), red first, in `notification-api.test.js` and new `waiting-dismiss.test.js`. Check: those two and `notifications`, `cockpit`, `workspace-inbox` tests.
+- [x] TASK-AIU-002 [standard] [security] [~25 loc: below the range, one CSRF fix, two files] The notification control and the "Wartet auf dich" dismissals post only with a CSRF token string; an error reply or a reply without a token sends no POST; design Decision 2. Tests: small (fake fetch: 503, no token, empty token), red first, in `notification-api.test.js` and new `waiting-dismiss.test.js`. Check: those two and `notifications`, `cockpit`, `workspace-inbox` tests.
 
 ## 3. The photo re-encode refusals
 
