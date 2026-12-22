@@ -56,8 +56,10 @@ worktree adopt --bead <id>`. It follows the handed-off task and staged test,
 commit, evidence, close and task-done rules; it does not edit OpenSpec. It returns
 four headings: `Commits:`, `Tests:`, `Open points:` and `PR:`. The final message
 names the PR or the committed branch if not pushed, instead of a session signal.
-The parent validates and records the response with `./scripts/nogg bead return
-<id> --file <path>` (or `--file -` for standard input). Keep progress breadcrumbs
+The `Commits:` line holds the commit SHAs only, nothing else on that line. The
+parent validates and records the response with `./scripts/nogg bead return
+<id> --file <path>` (or `--file -` for standard input), run from the main checkout
+or the Bead's worktree, not from a planning worktree. Keep progress breadcrumbs
 and evidence notes on the Bead throughout.
 
 ## Schedules and cleanup

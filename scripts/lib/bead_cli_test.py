@@ -36,6 +36,8 @@ class DelegateReturnTest(unittest.TestCase):
             with self.assertRaises(bead_writes.Refused):
                 cli.validate_return(text, "SPEC-abc", lambda sha: subject)
         with self.assertRaises(bead_writes.Refused):
+            cli.validate_return(text.replace("Commits: abcdef123", "Commits: abcdef123 (the fix)"), "SPEC-abc", lambda sha: "feat: work [SPEC-abc]")
+        with self.assertRaises(bead_writes.Refused):
             cli.validate_return('{"Commits": "abcdef123"}', "SPEC-abc", lambda sha: "")
 
     def test_delegate_bounded_and_refusals(self):
@@ -58,6 +60,12 @@ class DelegateReturnTest(unittest.TestCase):
             self.assertIn("SPEC-abc", output.getvalue())
             self.assertIn("TASK-DEM-001", output.getvalue())
             self.assertIn("Requirement text.", output.getvalue())
+            self.assertIn("Commits: the commit SHAs only, nothing else on this line", output.getvalue())
+            self.assertIn("main checkout or the Bead's worktree, not from a planning worktree",
+                          " ".join(output.getvalue().split()))
+            for heading in ("Tests:", "Open points:", "PR:"):
+                self.assertIn(heading, output.getvalue())
+            self.assertTrue(output.getvalue().rstrip().endswith("PR: number, or none: branch <name> committed, not pushed"))
             self.assertLessEqual(len(output.getvalue().encode()), context.CAP_BYTES)
             facts.issue["status"] = "closed"
             with self.assertRaisesRegex(RuntimeError, "closed"):
