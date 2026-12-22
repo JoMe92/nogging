@@ -3,7 +3,9 @@ import { el } from '../dom.js';
 import { button, card, chip } from '../components.js';
 import { PROGRESS_SCOPE, plainText, statusLabel, ticketFields, ticketHref } from '../ticket-format.js';
 import { taskNote } from './roadmap.js';
-import { planPanel } from '../ticket-plan.js';
+import { changesHref } from '../diff-reader.js';
+import { resultsPanel } from '../ticket-results.js';
+import { needsNoChange, planPanel } from '../ticket-plan.js';
 import { planHref } from '../plan-reader.js';
 
 export const asArray = (value) => (Array.isArray(value) ? value : []);
@@ -150,5 +152,62 @@ export function planSection(ticket, { onHandToPlanner = null } = {}) {
       ? el('p', { class: 'detail-none' }, message('ticket.noPlanTasks'))
       : el('ul', { class: 'task-list' }, panel.tasks.map(taskItem)));
   }
+  return section;
+}
+
+// The checks of one result (agent-work-context Decision 7): proof, hand-off and decision apart,
+// each with `nogg`'s own reason as text.
+function checksBlock(checks) {
+  if (!checks) return null;
+  return el('div', { class: 'result-checks', 'data-checks': '' },
+    el('ul', { class: 'related-list' }, checks.stages.map((stage) => el('li', { class: 'result-check', 'data-stage': stage.stage },
+      el('span', { class: 'plan-session' }, stage.label), ' ',
+      chip({ kind: 'ci', value: stage.tone, text: stage.status }), ' ',
+      el('span', { class: 'result-check-reason' }, stage.reason)))),
+    checks.scenarios.length
+      ? el('details', { class: 'result-scenarios' }, el('summary', null, message('ticket.scenarios', { count: checks.scenarios.length })),
+        el('ul', null, checks.scenarios.map((name) => el('li', null, name))), el('p', { class: 'detail-none' }, checks.note))
+      : el('p', { class: 'detail-none' }, checks.note),
+    el('p', { class: 'result-handoff' }, chip({ kind: 'ci', value: checks.handoff.complete ? 'passing' : 'pending',
+      text: checks.handoff.label }), ' ', checks.handoff.reason),
+    el('p', { class: 'result-decision' }, message('ticket.humanDecision', { decision: checks.decision })));
+}
+
+function resultRow(row, ticketId) {
+  const pr = row.pr;
+  const changes = changesHref(ticketId, row.beadId);
+  return card({ tag: 'li', nested: true, class: 'task result-bead', 'data-bead': row.beadId },
+    el('p', { class: 'task-head' },
+      el('a', { class: 'task-bead', href: ticketHref(row.beadId) }, row.beadId),
+      pr && pr.url
+        ? el('a', { class: 'result-pr', href: pr.url, target: '_blank', rel: 'noopener noreferrer' }, pr.label)
+        : pr ? el('span', { class: 'result-pr' }, pr.label) : el('span', { class: 'detail-none' }, message('ticket.noPullRequest')),
+      pr && pr.state ? chip({ text: pr.state }) : null,
+      pr ? chip({ kind: 'ci', value: pr.ci, text: pr.ciLabel }) : null,
+      changes ? el('a', { class: 'result-changes', href: changes, 'data-changes-link': '' }, message('changes.link')) : null),
+    row.summary
+      ? el('pre', { class: 'ticket-text result-summary', tabindex: '0', 'aria-label': `Summary of ${row.beadId}` }, row.summary)
+      : el('p', { class: 'detail-none' }, message('ticket.noSummary')),
+    row.screenshots.length
+      ? el('ul', { class: 'result-shots' }, row.screenshots.map((shot) =>
+        el('li', null, el('img', { src: shot.src, alt: shot.alt, loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' }))))
+      : null,
+    checksBlock(row.checks));
+}
+
+/**
+ * The results section of a human ticket (Decision 9): per Bead of its change, the PR link and
+ * CI state, the Lead's summary as text and its screenshots as images from this Console only.
+ */
+export function resultsSection(ticket) {
+  const panel = resultsPanel(ticket);
+  if (!panel.available) return null;
+  const section = el('section', { class: 'detail-section ticket-results', 'aria-labelledby': 'ticket-results', 'data-results': '' },
+    el('h2', { id: 'ticket-results' }, message('ticket.results')));
+  section.append(panel.rows.length === 0
+    ? el('p', { class: 'detail-none' }, needsNoChange(ticket)
+      ? message('ticket.resultsEmptyRoutine')
+      : message('ticket.resultsEmpty'))
+    : el('ul', { class: 'task-list' }, panel.rows.map((row) => resultRow(row, ticket?.id))));
   return section;
 }
