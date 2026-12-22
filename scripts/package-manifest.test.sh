@@ -134,6 +134,7 @@ for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony comm
                                ['scripts/lib/bead_id.py', 'the CLI Bead id rule'],
                                ['scripts/lib/pull_request.py', 'the pull request grammar, lookup and cache'],
                                ['scripts/lib/acceptance_report.py', 'the acceptance report name and signature state'],
+                               ['scripts/lib/task_mapping.py', 'the task-mapping check at a base'],
                                ['scripts/lib/discoveries_cli.py', 'the discoveries command and the acknowledgement ledger'],
                                ['scripts/lib/console_planner_cli.py', 'the Planner host builders and login probes'],
                                ['scripts/lib/orchestrator_cli.py', 'the orchestrator CLI helpers'],

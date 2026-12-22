@@ -685,10 +685,10 @@ def worktree_rebase(record_name=None, mode="start", allow_live_session=False):
 
 def require_task_mapping_at_ref(issue, repo, ref):
     """Refuse a mapped execution session unless its actual base contains that exact task line."""
-    import planner_integration as integration
+    task_mapping = _lib_import("task_mapping")
     try:
-        integration.require_task_mapping_at_ref(issue, repo, ref)
-    except integration.TaskMappingRefused as exc:
+        task_mapping.require_task_mapping_at_ref(issue, repo, ref)
+    except task_mapping.TaskMappingRefused as exc:
         raise RuntimeError(str(exc)) from None
 
 

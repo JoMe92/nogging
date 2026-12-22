@@ -43,36 +43,6 @@ class IntegrationTest(unittest.TestCase):
         self.assertEqual(pi.is_ancestor(self.root, self.plan, plan), (True, None))
         self.assertEqual(pi.is_ancestor(self.root, plan, base), (False, None))
 
-    def test_exact_task_identity_must_match_the_change_and_base(self):
-        bead = {"labels": ["openspec:change:board-filters", "openspec:task:TASK-BRD-001"]}
-        self.assertEqual(pi.verify_task_mapping(bead, "board-filters", {"TASK-BRD-001"}),
-                         (True, "TASK-BRD-001", None))
-        self.assertEqual(pi.verify_task_mapping(bead, "board-filters", {"TASK-BRD-002"}),
-                         (False, "TASK-BRD-001", "mismatched_mapping"))
-        wrong_change = {"labels": ["openspec:change:other", "openspec:task:TASK-BRD-001"]}
-        self.assertEqual(pi.verify_task_mapping(wrong_change, "board-filters", {"TASK-BRD-001"}),
-                         (False, None, "mismatched_mapping"))
-
-    def test_change_label_without_a_task_label_remains_unmapped(self):
-        bead = {"labels": ["openspec:change:archived-work", "openspec:followup"]}
-        # An unmapped Bead does not need a Git ref or an active tasks.md.
-        self.assertIsNone(pi.require_task_mapping_at_ref(bead, self.root, "missing-ref"))
-
-    def test_a_task_label_for_an_archived_change_is_unmapped(self):
-        archived = self.root / "openspec/changes/archive/2026-12-13-board-filters"
-        archived.parent.mkdir(parents=True)
-        self.task_path.parent.rename(archived)
-        git(self.root, "add", "-A")
-        git(self.root, "commit", "-qm", "docs: archive board-filters")
-        bead = {"labels": ["openspec:change:board-filters", "openspec:task:TASK-BRD-001"]}
-        self.assertIsNone(pi.require_task_mapping_at_ref(bead, self.root, "HEAD"))
-
-    def test_task_mapping_parser_rejects_duplicates_and_invalid_change_paths(self):
-        duplicated = "- [ ] TASK-BRD-001 First\n- [x] TASK-BRD-001 Duplicate\n"
-        self.assertIsNone(pi.task_ids(duplicated))
-        self.assertIsNone(pi.task_file("../outside"))
-        self.assertEqual(pi.show_tasks(self.root, self.plan, "../outside"), (None, "invalid_ref"))
-
     def test_local_only_plan_is_missing_until_the_worker_base_contains_it(self):
         git(self.root, "checkout", "-q", "-b", "planning")
         (self.root / "openspec/changes/board-filters/design.md").write_text(
