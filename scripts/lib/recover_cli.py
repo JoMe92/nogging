@@ -143,6 +143,17 @@ def recover(host):
           else "recover: nothing in flight — clear to select work with bd ready")
 
 
+def planning_owner_line(host, info, fresh):
+    """The planning lock's owner kind, id and checkout, and the release command that applies to
+    this caller (t3-foundation Decision 1); shared by `recover` and `doctor`."""
+    guard = host._OPENSPEC_GUARD
+    held = guard.lock_owner(info)
+    kind, ident = held or ("none", "-")
+    checkout = info.get("checkout") or info.get("working_dir") or "unknown"
+    return (f"planning.lock owner: {kind} {ident}, checkout {checkout}; "
+            f"release: {guard.release_command(info, fresh)}")
+
+
 def recover_scan(host):
     """Run the interrupted-run checks (handoff §5.1) and return
     `(sections, attention)` — `sections` a list of `(title, [lines])` with the
@@ -195,6 +206,10 @@ def recover_scan(host):
         state = "held (fresh)" if fresh else "STALE"
         owner = f", owner session {info['session_name']} scope {info.get('planning_id')} worktree {info.get('working_dir')}" if info.get("session_name") else ""
         lock_lines.append(f"{name}.lock: {state}, age {age}s / ttl {ttl}s, {liveness}{owner}")
+        if name == "planning":
+            lock_lines.append(planning_owner_line(host, info, fresh))
+            if fresh and host._OPENSPEC_GUARD.lock_owner(info) is None:
+                attention.append("planning.lock names no owner (run plan-end, then plan-begin)")
         if name == "planning" and info.get("session_name") and not host.planning_lock_live(info):
             owner_name = info["session_name"]
             has_record = any(rec.get("name") == owner_name for _, rec in host.session_records())

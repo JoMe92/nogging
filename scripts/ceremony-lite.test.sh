@@ -99,7 +99,11 @@ check "the refusal names the planning session" has "$out" "no planning session h
 check "the refusal points to plan-begin" has "$out" "plan-begin"
 check "a refused scaffold writes nothing" test ! -e "$change"
 
-out=$(run plan-begin)
+# A terminal owner plans in a linked worktree (t3-foundation Decision 1); the lock is the main checkout's.
+git -C "$repo" -c user.name=F -c user.email=f@example.invalid commit -q --allow-empty -m seed
+git -C "$repo" worktree add -q --detach "$work/planning"
+mkdir -p "$work/planning/.nogging" && cp "$repo/.nogging/config.json" "$work/planning/.nogging/"
+out=$(env -u T3CODE_THREAD_ID NOGGING_ROOT="$work/planning" "$nogg" plan-begin --owner fixture 2>&1)
 check "the fixture's planning lock is acquired" has "$out" "planning session lock acquired"
 rc=0; out=$(OPENSPEC_STUB_VERSION=1.11.2 run lite fix-page-counter) || rc=$?
 check "the scaffold refuses an OpenSpec it cannot support" is "$rc" 1

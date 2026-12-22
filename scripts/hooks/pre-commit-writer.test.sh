@@ -20,7 +20,7 @@ import tempfile
 
 source = Path(sys.argv[1])
 base_env = {k: v for k, v in os.environ.items()
-            if not k.startswith(("NOGG_", "HERDR_", "GIT_", "NOGGING_", "SPECFORGE_")) and k != "TMUX"}
+            if not k.startswith(("NOGG_", "HERDR_", "GIT_", "NOGGING_", "SPECFORGE_", "T3CODE_")) and k != "TMUX"}
 base_env.update({"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
                  "GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.invalid"})
 checks = 0
@@ -122,10 +122,14 @@ with tempfile.TemporaryDirectory(prefix="nogg writer ") as tmp:
     attempt(plan, "no writer claim at all", "no single task-done tick is recorded")
 
     # Medium: direct (unsupervised) planning in the planning worktree.
-    begun = nogg(plan, "plan-begin")
+    begun = nogg(plan, "plan-begin", "--owner", "fixture-planner")
     ok(begun.returncode == 0, "direct plan-begin opens the boundary", begun.stderr)
     record = json.loads(lock_path.read_text())
     ok(record.get("checkout") == str(plan.resolve()), "plan-begin records the checkout it opened", str(record))
+    ok((record.get("owner_kind"), record.get("owner_id")) == ("terminal", "fixture-planner"),
+       "plan-begin records the terminal owner", str(record))
+    attempt(plan, "a planning claim from a T3 thread under a terminal lock", "only its owner writes openspec/",
+            {**planning, "T3CODE_THREAD_ID": "thread-b"})
     attempt(plan, "a planning claim from a lead role", "inside a lead session",
             {**planning, "NOGG_SESSION_ROLE": "lead"})
     stage_plan(lead, "# Design\nlead edit\n")
@@ -170,6 +174,25 @@ with tempfile.TemporaryDirectory(prefix="nogg writer ") as tmp:
     attempt(plan, "a planning claim after plan-end", "the read-only sentinel is present", planning)
     git(plan, "reset", "-q"); git(plan, "checkout", "-q", "--", ".")
 
+    # Medium: a T3 thread owns the lock; another thread can neither commit nor end it.
+    thread_a, thread_b = {"T3CODE_THREAD_ID": "thread-a"}, {"T3CODE_THREAD_ID": "thread-b"}
+    begun = nogg(plan, "plan-begin", env=thread_a)
+    record = json.loads(lock_path.read_text())
+    ok(begun.returncode == 0 and (record.get("owner_kind"), record.get("owner_id")) == ("t3-thread", "thread-a")
+       and record.get("checkout") == str(plan.resolve()) and record.get("host") == socket.gethostname(),
+       "a thread's plan-begin records the thread, its checkout and host", begun.stderr + str(record))
+    stage_plan(plan, "# Design\nthread\n")
+    attempt(plan, "a planning commit from another thread", "held by t3-thread thread-a", {**planning, **thread_b})
+    attempt(plan, "a planning commit from the terminal", "only its owner writes openspec/", planning)
+    before = lock_path.read_text()
+    forced = nogg(plan, "plan-end", "--force", env=thread_b)
+    ok(forced.returncode != 0 and "t3-thread thread-a" in forced.stderr and str(plan.resolve()) in forced.stderr
+       and lock_path.read_text() == before and not (main / ".nogging/locks/openspec.readonly").exists(),
+       "another thread cannot end a fresh thread lock, --force included", forced.stdout + forced.stderr)
+    committed = git(plan, "commit", "-qm", "docs(openspec): thread revision", check=False, env={**planning, **thread_a})
+    ok(committed.returncode == 0, "the owning thread commits its plan change", committed.stderr)
+    ok(nogg(plan, "plan-end", env=thread_a).returncode == 0, "the owning thread ends its planning")
+
     # Medium: supervised planning binds the lock to the session and its worktree.
     sessions = main / ".nogging/state/sessions"
     sessions.mkdir(parents=True, exist_ok=True)
@@ -195,7 +218,8 @@ with tempfile.TemporaryDirectory(prefix="nogg writer ") as tmp:
     committed = git(plan, "commit", "-qm", "docs(openspec): supervised revision", check=False,
                     env={**planning, **owner})
     ok(committed.returncode == 0, "the owning supervised planner commits", committed.stderr)
-    ok(nogg(plan, "plan-end", env=owner).returncode == 0, "supervised plan-end closes the boundary")
+    ended = nogg(plan, "plan-end", env=owner)
+    ok(ended.returncode == 0, "supervised plan-end closes the boundary", ended.stdout + ended.stderr)
 
     # Medium: a real sync commits its generated evidence through the hook.
     git(lead, "reset", "-q", "--hard", "HEAD~1")

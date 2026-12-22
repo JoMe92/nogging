@@ -11,7 +11,7 @@ import contextlib, datetime, importlib.machinery, importlib.util, io, json, os, 
 source_root = pathlib.Path(sys.argv[1]).resolve()
 source = source_root / "scripts/nogg"
 os.environ.pop("NOGG_OPENSPEC_FENCED", None)
-for key in ("NOGG_SESSION_NAME", "NOGG_SESSION_ROLE", "NOGG_SESSION_ROOT"):
+for key in ("NOGG_SESSION_NAME", "NOGG_SESSION_ROLE", "NOGG_SESSION_ROOT", "T3CODE_THREAD_ID"):
     os.environ.pop(key, None)
 loader = importlib.machinery.SourceFileLoader("nogg_lock_root", str(source))
 spec = importlib.util.spec_from_loader(loader.name, loader)
@@ -107,7 +107,7 @@ assert not (locks / "planning.lock").exists(), "the stop releases the fixture's 
 assert json.loads((locks / "openspec.readonly").read_text())["by"] == "plan-end"
 
 # 2. plan-begin from the linked worktree takes the main checkout's lock and opens the boundary.
-run("plan-begin")
+run("plan-begin", "--owner", "lock-root")
 assert (locks / "planning.lock").is_file(), "plan-begin locks the fixture's main checkout"
 assert not (locks / "openspec.readonly").exists(), "plan-begin opens the fixture's boundary"
 assert not (linked / ".nogging/locks/planning.lock").exists()
@@ -117,6 +117,67 @@ run("plan-end")
 assert not (locks / "planning.lock").exists()
 assert json.loads((locks / "openspec.readonly").read_text())["by"] == "plan-end"
 assert not (linked / ".nogging/locks/openspec.readonly").exists()
+
+# 3b. The planning lock's owner (t3-foundation Decision 1): plan-begin records exactly one,
+#     only the owning thread writes and ends a fresh lock, and a stale one yields to --force.
+def refused(*argv, thread=None):
+    lock_before = (locks / "planning.lock").read_text() if (locks / "planning.lock").exists() else None
+    sentinel_before = (locks / "openspec.readonly").exists()
+    if thread is None:
+        os.environ.pop("T3CODE_THREAD_ID", None)
+    else:
+        os.environ["T3CODE_THREAD_ID"] = thread
+    try:
+        run(*argv)
+    except RuntimeError as exc:
+        message = str(exc)
+    else:
+        raise AssertionError(f"{argv} as {thread!r} was not refused")
+    finally:
+        os.environ.pop("T3CODE_THREAD_ID", None)
+    after = (locks / "planning.lock").read_text() if (locks / "planning.lock").exists() else None
+    assert after == lock_before and (locks / "openspec.readonly").exists() == sentinel_before, argv
+    return message
+def as_thread(thread, *argv):
+    os.environ["T3CODE_THREAD_ID"] = thread
+    try:
+        run(*argv)
+    finally:
+        os.environ.pop("T3CODE_THREAD_ID", None)
+message = refused("plan-begin")
+assert all(way in message for way in ("NOGG_SESSION_NAME", "T3CODE_THREAD_ID", "--owner")), message
+assert "--owner" in refused("plan-begin", "--owner", "jonas", thread="A")
+assert "kebab-case" in refused("plan-begin", "--owner", "Not A Label")
+nogg.ROOT = main
+message = refused("plan-begin", thread="A")
+assert "main checkout" in message and "worktree adopt" in message and "worktree plan" in message, message
+message = refused("plan-begin", "--owner", "jonas")
+assert "main checkout" in message, message
+nogg.ROOT = linked
+as_thread("A", "plan-begin")
+held = json.loads((locks / "planning.lock").read_text())
+assert (held["owner_kind"], held["owner_id"], held["checkout"], held["host"]) == (
+    "t3-thread", "A", str(linked), __import__("socket").gethostname()), held
+os.environ["T3CODE_THREAD_ID"] = "B"
+assert nogg.openspec_tool_decision(str(linked), "openspec/a.md") == (True, False), "thread B may not edit"
+os.environ["T3CODE_THREAD_ID"] = "A"
+assert nogg.openspec_tool_decision(str(linked), "openspec/a.md") == (True, True), "thread A edits its checkout"
+assert nogg.openspec_tool_decision(str(linked), str(main / "openspec/a.md")) == (True, False)
+os.environ.pop("T3CODE_THREAD_ID")
+assert "t3-thread A" in nogg.boundary_state_line(), nogg.boundary_state_line()
+message = refused("plan-end", "--force", thread="B")
+assert "t3-thread A" in message and str(linked) in message, message
+assert "t3-thread A" in refused("plan-begin", "--force", thread="B")
+assert "t3-thread A" in refused("plan-end", "--force"), "a terminal caller cannot end a fresh thread lock"
+held["created_at"] = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=8000)).isoformat()
+(locks / "planning.lock").write_text(json.dumps(held))
+assert "plan-end --force" in refused("plan-end", thread="B")
+as_thread("B", "plan-end", "--force")
+assert not (locks / "planning.lock").exists(), "a stale thread lock is released by force"
+assert json.loads((locks / "openspec.readonly").read_text())["by"] == "plan-end"
+as_thread("A", "plan-begin")
+as_thread("A", "plan-end")
+assert not (locks / "planning.lock").exists(), "the owning thread ends its fresh lock"
 
 # 4. doctor's bootstrap writes the fixture's sentinel when nothing toggled it yet.
 (locks / "openspec.readonly").unlink()
