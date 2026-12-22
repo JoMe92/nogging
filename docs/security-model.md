@@ -376,7 +376,7 @@ with a Bead token in the subject. The check names rejected commits and paths.
 It is a visibility and review aid, not proof of authority: anyone can type a
 trailer, and reviewers must decide whether the change is legitimate. Merge
 commits are not inspected. Consumer installation and workflow setup are covered
-in [Installation](installation.md).
+in the [installation guide](https://github.com/JoMe92/nogging/blob/develop/docs/installation.md).
 
 ### The planning lock's owner
 
