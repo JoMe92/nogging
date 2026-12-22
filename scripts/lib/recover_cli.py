@@ -7,6 +7,22 @@ import subprocess
 import sys
 
 
+def adoption_lines(host):
+    """Adopted worktrees, and a NOTE with the adopt command for each linked worktree without a
+    record (t3-foundation Decision 2). Informational: neither raises attention. A copy of
+    `nogg` without scripts/lib/worktree_adopt.py lists nothing."""
+    try:
+        if host.worktree_module_cli() is None:
+            return []
+        module = host._lib_import("worktree_adopt")
+    except ImportError:
+        return []
+    try:
+        return module.adoption_lines(host.WORKTREE_HOST)
+    except (OSError, RuntimeError, ValueError) as exc:
+        return [f"unrecorded worktrees could not be listed: {exc}"]
+
+
 def recover_base_branch(host):
     """The branch a run's LIMBO / commits-since-fork scan is measured against.
     `recover_base_branch` config key wins; otherwise the first protected branch
@@ -344,6 +360,7 @@ def recover_scan(host):
         worktree_lines, worktree_attention = host.recorded_worktree_lines()
         attention.extend(worktree_attention)
         integrity_lines, integrity_attention = host.worktree_integrity_diagnostics()
+        worktree_lines.extend(adoption_lines(host))
     worktree_lines.extend(integrity_lines)
     attention.extend(integrity_attention)
     section("Worktrees", worktree_lines)

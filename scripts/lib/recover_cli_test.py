@@ -88,7 +88,7 @@ class RecoverTest(unittest.TestCase):
             validate=lambda fallback_ref: (None, None, [], None),
             recorded_worktree_lines=lambda: ([], []),
             worktree_integrity_diagnostics=lambda: ([], []),
-            run=lambda *args, **kwargs: SimpleNamespace(stdout=''),
+            run=lambda *args, **kwargs: SimpleNamespace(stdout='', returncode=0),
             git_dir=lambda: None,
             read_last_success=lambda: {},
             FAILURE_RECORD=root / 'failure',
@@ -136,7 +136,7 @@ class RecoverTest(unittest.TestCase):
             worktree_integrity_diagnostics=lambda: (['dirty checkout'], ['dirty']),
             tmux_sessions=lambda: set(),
             session_records=lambda: [(None, session)],
-            run=lambda *args, **kwargs: SimpleNamespace(stdout=' M file\n'),
+            run=lambda *args, **kwargs: SimpleNamespace(stdout=' M file\n', returncode=0),
             read_last_success=lambda: {'at': 'then', 'branch': 'develop'},
             humanize_age=lambda at: '2h',
             orchestrator_live_session=lambda: True,
@@ -159,6 +159,25 @@ class RecoverTest(unittest.TestCase):
             'sync.lock unreadable', 'materialize journal for demo', 'orphan Bead',
             'missing', 'dirty', 'crashed session',
         ])
+
+    def test_worktrees_lists_adopted_and_unrecorded_linked_worktrees(self):
+        root = self.scan_fixture()
+        state = root / '.nogging/state/worktrees'
+        state.mkdir(parents=True)
+        (state / 'plan--a--b.json').write_text(json.dumps(
+            {'origin': 't3', 'kind': 'planning', 'branch': 'plan/a/b', 'path': '/w/.t3/worktrees/r/t3-1'}))
+        listing = ('worktree /w/main\nbranch refs/heads/develop\n\n'
+                   'worktree /w/.t3/worktrees/r/t3-1\nbranch refs/heads/plan/a/b\n\n'
+                   'worktree /w/loose\nbranch refs/heads/t3/x\n')
+        with patch.multiple(self.cli, WORKTREE_STATE=state, ORCHESTRATOR_HOME=root,
+                            run=lambda *args, **kwargs: SimpleNamespace(
+                                stdout=listing if args[:3] == ('git', 'worktree', 'list') else '', returncode=0)):
+            sections, attention = self.cli.recover_scan()
+        self.assertEqual(dict(sections)['Worktrees'], [
+            'plan--a--b.json: adopted (t3) plan/a/b at /w/.t3/worktrees/r/t3-1',
+            "NOTE: unrecorded worktree /w/loose on t3/x (git); adopt it with './scripts/nogg worktree adopt "
+            "/w/loose --plan <planning-id> <description>' or '--bead <id>'"])
+        self.assertEqual(attention, [])
 
     def test_recover_names_the_planning_lock_owner(self):
         import datetime, socket
