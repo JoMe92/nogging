@@ -12,6 +12,8 @@ WARN  git hooks: Git does not run Nogging's pre-commit, commit-msg, pre-push, pr
 WARN  uncommitted openspec/ changes in worktree <ROOT>
 NOTE  openspec write boundary: LOCKED
 NOTE  compatibility baseline: Node 22+, Python 3.9-3.13, Git 2.30+, Bash 4.4+, OpenSpec 1.11.x, Beads 1.2.x, Dolt 2.3.x (docs/nogging/compatibility.md)
+NOTE  t3 not on PATH (optional; tested version 0.1.17)
+NOTE  t3.json missing; run update to install Nogging worktree setup
 NOTE  dispatcher: no orchestrator session, so 0 item(s) are held; start one with `nogg orchestrator run`; `session_dispatch.enabled: false` switches dispatch off
 NOTE  dispatcher: nothing fires a pass automatically, because nogg-loops-repo.timer is unavailable; enable it (docs/nogging/scheduled-loops.md) or run `nogg session dispatch --once` meanwhile; `session_dispatch.enabled: false` switches dispatch off
 NOTE  last complete sync: none recorded
