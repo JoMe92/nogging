@@ -366,6 +366,22 @@ runs `plan-end` from its planning worktree, and only then retires its clean,
 integrated worktree from the surviving canonical checkout (`plan-end` always
 precedes worktree retirement).
 
+### OpenSpec history backstop
+
+Shell writes can bypass file-tool guards. CI can run
+`scripts/check-openspec-writes <base>` to inspect non-merge commits in
+`<base>..HEAD`: OpenSpec changes require a `Nogging-Writer: planning` or
+`Nogging-Writer: sync` trailer, or exactly one task-row tick in one `tasks.md`
+with a Bead token in the subject. The check names rejected commits and paths.
+It is a visibility and review aid, not proof of authority: anyone can type a
+trailer, and reviewers must decide whether the change is legitimate. Merge
+commits are not inspected. A pull request can edit the workflow or checker it
+runs, so require the check in branch protection and require review of changes to
+the workflow and `scripts/check-openspec-writes` (including its dependencies).
+A required check alone cannot establish that its implementation was not weakened.
+Consumer installation and workflow setup are covered
+in the [installation guide](https://github.com/JoMe92/nogging/blob/develop/docs/installation.md).
+
 ### The planning lock's owner
 
 Planning also runs without a Nogging session, in a T3 thread or a plain

@@ -147,6 +147,21 @@ the shipped self-tests as well.
 Never touched: `openspec/changes/**`, `.beads/**`,
 `.nogging/{state,locks,reports}`, your `README.md`, your `package.json`.
 
+### OpenSpec history check in CI
+
+`init` and `update` install the executable `scripts/check-openspec-writes` and
+an example workflow at `.nogging/templates/ci/nogging-openspec.yml`. They do
+not install a workflow into `.github/`. To enable the check, review and copy
+that template to `.github/workflows/` and require its PR check in branch
+protection. It fetches the current base branch and checks non-merge commits
+against it; run it locally with `scripts/check-openspec-writes <base>`. A PR can
+edit the workflow or checker it runs: require review of workflow changes and
+`scripts/check-openspec-writes` changes (including its dependencies), because a
+required check alone does not prevent weakening the check. Planning or sync
+writer trailers and a single Bead-tagged task tick are accepted. A trailer can be
+typed by anyone: this is a review backstop, not proof of authority. See the
+[security model](security-model.md#openspec-history-backstop).
+
 ### The lean install (`ceremony.mode`)
 
 By default (`ceremony.mode` unset or `always-full`) `init` and `update` write

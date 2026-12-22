@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Check OpenSpec writes in non-merge commits introduced after a base commit."""
+import os
+import re
+import subprocess
+import sys
+
+
+def git(*args):
+    return subprocess.check_output([b"git", *args], stderr=subprocess.PIPE)
+
+
+def has_writer_line(message):
+    # Keep equivalent to the writer/legacy_trailer regexes in hooks/commit-msg:
+    # whole lines anywhere in the message, not just Git's final trailer block.
+    return bool(re.search(
+        rb"(^|\n)(?:[Nn]ogging|[Ss]pec[Ff]orge)-[Ww]riter:"
+        rb"[ \t\r\n\v\f]*(?:planning|sync)[ \t\r\n\v\f]*($|\n)", message))
+
+
+def tick_rows(old, new):
+    """Accept exactly one task row tick outside Markdown fenced code blocks."""
+    old = old.splitlines(keepends=True)
+    new = new.splitlines(keepends=True)
+    if len(old) != len(new):
+        return False
+    fence = None
+    ticks = 0
+    for before, after in zip(old, new):
+        # Also recognise fences nested in lists or block quotes; err on the
+        # side of rejecting a tick when the surrounding Markdown is ambiguous.
+        marker = re.match(rb"^[ \t>]*(`{3,}|~{3,})(.*)$", before.rstrip(b"\r\n"))
+        if marker:
+            run, rest = marker.groups()
+            if fence is None and (run[:1] != b"`" or b"`" not in rest):
+                fence = (run[:1], len(run))
+            elif fence and run[:1] == fence[0] and len(run) >= fence[1] and not rest.strip():
+                fence = None
+        if before == after:
+            continue
+        match = re.fullmatch(
+            rb"([ \t]*- \[) (\][ \t]+TASK-[A-Z0-9]+(?:-[A-Z0-9]+)*-[0-9]+(?=[ \t\r\n]|\Z).*)",
+            before, re.DOTALL)
+        if fence or not match or after != match.group(1) + b"x" + match.group(2):
+            return False
+        ticks += 1
+    return ticks == 1
+
+
+def is_tick(changes, subject):
+    # Only a single, ordinary tasks.md modification can qualify. Compare the
+    # complete blobs, not a patch whose context or rename detection can hide edits.
+    if len(changes) != 1 or not re.search(rb"\[[A-Za-z][A-Za-z0-9]*-[0-9a-z]+\]", subject):
+        return False
+    metadata, path = changes[0]
+    old_mode, new_mode, old_oid, new_oid, status = metadata[1:].split()
+    if (not path.startswith(b"openspec/") or path.split(b"/")[-1] != b"tasks.md"
+            or status != b"M" or old_mode != new_mode or old_mode not in (b"100644", b"100755")):
+        return False
+    old = git(b"cat-file", b"blob", old_oid)
+    new = git(b"cat-file", b"blob", new_oid)
+    return tick_rows(old, new)
+
+
+def main():
+    if len(sys.argv) != 2 or sys.argv[1].startswith("-"):
+        print("usage: scripts/check-openspec-writes <base>", file=sys.stderr)
+        return 2
+    base = os.fsencode(sys.argv[1])
+    try:
+        git(b"rev-parse", b"--verify", b"--end-of-options", base + b"^{commit}")
+        commits = git(b"rev-list", b"--no-merges", base + b"..HEAD").splitlines()
+        failed = False
+        for commit in commits:
+            records = git(b"diff-tree", b"--root", b"--no-commit-id", b"-r", b"--raw",
+                          b"--no-abbrev", b"--no-renames", b"-z", commit).split(b"\0")
+            changes = [(records[i], records[i + 1]) for i in range(0, len(records) - 1, 2)
+                       if records[i + 1].lower().split(b"/", 1)[0] == b"openspec"]
+            if not changes:
+                continue
+            message = git(b"log", b"-1", b"--format=%B", commit)
+            if has_writer_line(message):
+                continue
+            subject = git(b"log", b"-1", b"--format=%s", commit).rstrip(b"\n")
+            if is_tick(changes, subject):
+                continue
+            failed = True
+            print(f"Nogging: unauthorised OpenSpec write in {os.fsdecode(commit)}:", file=sys.stderr)
+            for _, path in changes:
+                print(f"  {os.fsdecode(path)!r}", file=sys.stderr)
+        return 1 if failed else 0
+    except subprocess.CalledProcessError as exc:
+        print(f"Nogging: cannot inspect history: {os.fsdecode(exc.stderr).strip()}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
