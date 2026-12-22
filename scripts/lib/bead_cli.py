@@ -381,17 +381,8 @@ def bead_checks_task(h, issue, root):
 
 def bead_checks_acceptance(h, change):
     """(the newest acceptance report of `change` in the canonical checkout, signed or not)."""
-    import console_api_attention as attention
-    import console_api_release as release
-    reports = sorted(path for path in (h.ORCHESTRATOR_HOME / "docs/acceptance").glob(f"*-{change}.md")
-                     if (named := attention.ACCEPTANCE_NAME.match(path.name)) and named.group(2) == change) if change else []
-    if not reports:
-        return None, None
-    try:
-        text = reports[-1].read_text(encoding="utf-8", errors="replace")[:1 << 20]
-    except OSError:
-        return str(reports[-1].relative_to(h.ORCHESTRATOR_HOME)), None
-    return str(reports[-1].relative_to(h.ORCHESTRATOR_HOME)), release.report_state(text) == "signed"
+    import acceptance_report
+    return acceptance_report.newest_report(h.ORCHESTRATOR_HOME, change)
 
 def bead_checks_ticket(h, change):
     """(ticket id, verdict, at) of the human ticket that links `change`, newest verdict; Nones

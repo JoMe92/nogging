@@ -32,6 +32,7 @@ from typing import Any, Callable
 import console_api_attention as attention
 import console_api_delivery as delivery
 import console_api_tickets as tk
+from acceptance_report import report_state  # moved there (t3-remove-console Decision 1)
 
 SECTIONS = ("tag", "changelog", "archive", "acceptance", "develop_ci", "sync")
 CHANGELOG_LINES = 200
@@ -138,11 +139,6 @@ def _names(values: list) -> list[str]:
 def archive_section(src: ReleaseSources) -> dict[str, Any]:
     ready = _names(src.archive())
     return {"state": "ok", "ready": ready[:LIST_CAP], "total": len(ready)}
-
-
-def report_state(text: str) -> str:
-    """`signed` when a `Signed-off-by:` line has a value, else `unsigned`."""
-    return "signed" if any(value.strip() for value in attention.SIGNED_OFF.findall(text)) else "unsigned"
 
 
 def acceptance_section(src: ReleaseSources) -> dict[str, Any]:
