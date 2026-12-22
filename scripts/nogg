@@ -762,7 +762,7 @@ def task_map_at_ref(ref, include_archived=False):
     for name in names:
         text = texts.get(name, "")
         change = Path(name).parent.name
-        for task, title in TASK_RE.findall(text):
+        for task, title in _PLAN_RECORDS.task_rows(text):
             if task in found: duplicates.append(task)
             found[task] = {"change": change, "file": None, "title": title, "ref": ref}
     return found, duplicates
