@@ -104,6 +104,15 @@ for (const dir of manifest.verbatimDirs) {
   walk(dir.from);
 }
 
+// Every agent guide of the package ships under docs/nogging, so a new guide cannot be left out.
+const guides = fs.readdirSync('docs').filter(name => /^using-with-.+\.md$/.test(name));
+if (!guides.length) throw new Error('no docs/using-with-*.md page found to compare');
+for (const name of guides) {
+  const shipped = manifest.docs.find(item => item.from === `docs/${name}`);
+  if (!shipped) throw new Error(`docs/${name} has no reference-docs entry in bin/lib/manifest.js`);
+  if (shipped.to !== `docs/nogging/${name}`) throw new Error(`docs/${name} is installed as ${shipped.to}`);
+}
+
 // The retired dashboard shim remains only to refuse old commands and clean old exposure.
 const dashboardUnits = manifest.systemd.filter(item => /dashboard/.test(item.from) || /dashboard/.test(item.to));
 if (dashboardUnits.length) {

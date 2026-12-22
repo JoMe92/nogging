@@ -70,6 +70,10 @@ check "planning prompt shipped" test -f "$repo/.nogging/launch-prompts/planning.
 check "reference docs under docs/nogging" test -f "$repo/docs/nogging/architecture.md"
 check "codex guide under docs/nogging" test -f "$repo/docs/nogging/using-with-codex.md"
 check "pi guide under docs/nogging" test -f "$repo/docs/nogging/using-with-pi.md"
+check "t3 guide under docs/nogging equals the package page" \
+  cmp -s "$root/docs/using-with-t3.md" "$repo/docs/nogging/using-with-t3.md"
+check "every agent guide of the package is installed under docs/nogging" \
+  bash -c 'for g in "$1"/docs/using-with-*.md; do cmp -s "$g" "$2/docs/nogging/$(basename "$g")" || exit 1; done' _ "$root" "$repo"
 check "security guide under docs/nogging" test -f "$repo/docs/nogging/security-model.md"
 check "compatibility guide under docs/nogging" test -f "$repo/docs/nogging/compatibility.md"
 check "codex execpolicy floor installed" test -f "$repo/.codex/rules/nogging.rules"

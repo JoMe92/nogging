@@ -268,6 +268,8 @@ module.exports = {
     { from: 'docs/agent-capabilities.md', to: 'docs/nogging/agent-capabilities.md' },
     { from: 'docs/using-with-antigravity.md', to: 'docs/nogging/using-with-antigravity.md' },
     { from: 'docs/using-with-herdr.md', to: 'docs/nogging/using-with-herdr.md' },
+    { from: 'docs/using-with-claude-code.md', to: 'docs/nogging/using-with-claude-code.md' },
+    { from: 'docs/using-with-t3.md', to: 'docs/nogging/using-with-t3.md' },
     { from: 'docs/security-model.md', to: 'docs/nogging/security-model.md' },
     { from: 'docs/worktree-workflow.md', to: 'docs/nogging/worktree-workflow.md' },
     { from: 'docs/model-selection.md', to: 'docs/nogging/model-selection.md' },
