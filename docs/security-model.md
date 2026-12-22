@@ -366,6 +366,49 @@ runs `plan-end` from its planning worktree, and only then retires its clean,
 integrated worktree from the surviving canonical checkout (`plan-end` always
 precedes worktree retirement).
 
+### The planning lock's owner
+
+Planning also runs without a Nogging session, in a T3 thread or a plain
+terminal. `plan-begin` then records exactly one owner in the lock, in this
+order: the Nogging session when `NOGG_SESSION_NAME` is set; else the T3 thread
+when `T3CODE_THREAD_ID` is set and not blank; else the terminal owner the
+caller names with `--owner <label>` (kebab-case, at most 64 characters).
+Without any of the three it refuses and names them, and `--owner` inside a
+session or a thread is refused, so an owner is never ambiguous. A thread or
+terminal lock also records its checkout and host, and `plan-begin` refuses the
+main checkout for these owners: planning runs in a linked worktree.
+
+The Claude guard and the Antigravity guard (both through
+`scripts/lib/openspec_guard.py`), the Pi guard and `writer-check` admit by the
+same table, after the earlier rules: an execution role is refused, the
+read-only sentinel closes the boundary and a stale lock confers nothing.
+
+| Lock owner | Admitted caller |
+| --- | --- |
+| `session` | the owning session, by its session record, process and worktree |
+| `t3-thread` X | no `NOGG_SESSION_NAME`, `T3CODE_THREAD_ID` equal to X, target inside the lock's checkout, same host |
+| `terminal` | neither `NOGG_SESSION_NAME` nor `T3CODE_THREAD_ID`, target inside the lock's checkout, same host |
+| none (an older lock) | nobody; run `plan-end`, then `plan-begin` |
+
+`plan-end` releases a lock for its owner. Anyone else is refused while a
+thread or terminal lock is fresh, `--force` included, and may release it with
+`--force` only once it is stale, because a thread's liveness cannot be proven
+locally; a session lock keeps its liveness rules. `recover` and `doctor` print
+the owner kind, id and checkout and the release command that applies.
+
+**Limit.** An environment variable is a claim, not proof. The table stops a
+second thread, a terminal agent or a session from writing `openspec/` by
+accident. It does not stop a delegated child that inherits its parent's
+thread id (a subagent inside the owning thread writes as that thread), nor a
+hostile process of the same user, which can set the variable or edit the lock
+file. Every terminal caller on the host writes under a terminal lock; to end
+or re-take one, a terminal caller stands in the lock's checkout or restates
+its label (`plan-end --owner <label>`), so one terminal does not end
+another's planning by accident. The label proves nothing. The commit hooks, the CI
+history check and pull-request review remain the backstops. T3 0.1.17 sets
+`T3CODE_THREAD_ID` for its Codex, Claude and Pi threads; an ACP provider's
+terminal does not carry it, so such a thread plans as a terminal owner.
+
 ## Network, filesystem, and credentials
 
 An agent can disclose every secret it can read whenever its mode permits

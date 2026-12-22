@@ -35,7 +35,8 @@ by lane as *Ceremony lanes* below says, before anything else.
    the shared checkout or reuse another agent's worktree.
 
 2. **Acquire the planning lock.** From that planning worktree, run
-   `scripts/nogg plan-begin`. The
+   `scripts/nogg plan-begin` (outside a Nogging session and a T3 thread, name
+   yourself the terminal owner: `scripts/nogg plan-begin --owner <label>`). The
    `.nogging/locks/planning.lock` this creates is the Planning Agent's write
    authority: the `PreToolUse` guard blocks every Edit/Write under `openspec/`
    unless it exists. The lock is canonical: it lives in the main checkout's
