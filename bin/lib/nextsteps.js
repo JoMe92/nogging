@@ -21,7 +21,9 @@ const INSTALL_COMMIT_ITEM = 'Commit the scaffold through the hooks (first commit
 // rule applies and the commit subject needs a real Bead token. One Bead covers the whole install.
 const PAYLOAD_COMMIT_ITEM = 'Create one Bead for the install and commit the rest of the payload through the hooks, ' +
   'with its token in the subject (never `--no-verify`): `bd create "Install Nogging" -t task --silent` ' +
-  'prints the Bead ID, then `git add -A && git commit -m "chore(install): add the Nogging payload [<bead-id>]"`';
+  'prints the Bead ID. Look at `git status` first and leave out files that are not from the install ' +
+  '(your own, such as a `.env`): stage by path instead of `git add -A`. For a clean tree: ' +
+  '`git add -A && git commit -m "chore(install): add the Nogging payload [<bead-id>]"`';
 // T3 0.1.17 runs the t3.json setup script only after a person uses "Import from t3.json" in the
 // project settings, once per project. Nogging never writes T3's data to do it, so until then the
 // setup is run by hand in a new worktree (t3-foundation, Decision 8).

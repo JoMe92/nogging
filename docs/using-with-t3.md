@@ -18,8 +18,10 @@ through the hooks, without `--no-verify`. First the scaffold, with the `install`
 (`git add openspec && NOGGING_WRITER=install git commit -m "chore(install): scaffold openspec" -m
 "Nogging-Writer: install"`). Then one Bead for the install, `bd create "Install Nogging" -t task
 --silent`, and the rest of the payload with its token in the subject:
-`git add -A && git commit -m "chore(install): add the Nogging payload [<bead-id>]"`. See
-[the first install commit](installation.md#the-first-install-commit).
+`git add -A && git commit -m "chore(install): add the Nogging payload [<bead-id>]"`. Read
+`git status` first: `git add -A` also stages your own untracked files, such as a `.env`, so leave out
+any file that is not from the install and stage the rest by path. The Installation guide of the
+Nogging package (`docs/installation.md`) describes the same two commits under "The first install commit".
 
 **One-time import.** T3 0.1.17 reads the scripts of `t3.json` only after a person
 uses **Import from t3.json** in the project's settings in T3, once per project;

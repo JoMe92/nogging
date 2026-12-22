@@ -269,9 +269,13 @@ a second commit, made with one Bead for the install, again without `--no-verify`
 
 ```bash
 bd create "Install Nogging" -t task --silent        # prints the Bead ID, e.g. SPEC-abc
+git status                                          # look first: leave out files that are not from the install
 git add -A
 git commit -m "chore(install): add the Nogging payload [SPEC-abc]"
 ```
+
+`git add -A` also stages your own untracked files, such as a `.env`. Read `git status` first and,
+if it lists any that are not from the install, stage the install's files by path instead.
 
 `init` prints both commits, in this order, as its next steps; use the ID `bd create` printed in
 place of `<bead-id>`. Close the Bead when the commit is made.

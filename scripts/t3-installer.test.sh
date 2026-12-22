@@ -97,7 +97,7 @@ try {
   assert(scaffoldAt >= 0 && payloadAt === scaffoldAt + 1, `the scaffold commit, then the payload commit:\n${steps.join('\n')}`);
   const printed = (line) => [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
   const scaffoldCmd = printed(steps[scaffoldAt]).find((c) => c.startsWith('git add openspec'));
-  const payloadCmd = printed(steps[payloadAt]).find((c) => c.startsWith('git add -A'));
+  const payloadCmd = printed(steps[payloadAt]).find((c) => c.startsWith('git add -A') && c.includes('git commit'));
   assert(scaffoldCmd && payloadCmd);
   const first = sh(['bash', '-c', scaffoldCmd]);
   assert.strictEqual(first.status, 0, first.stderr);
