@@ -6,7 +6,10 @@ check_script="$root/scripts/check-openspec-writes"
 python3 - "$check_script" <<'PY'
 import importlib.machinery
 import importlib.util
+import os
+import subprocess
 import sys
+import tempfile
 loader = importlib.machinery.SourceFileLoader('check_openspec_writes', sys.argv[1])
 module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
 loader.exec_module(module)
@@ -35,7 +38,38 @@ for subject, expected in [(b'feat: done [SPEC-abc]', True), (b'feat: [BEAD-XXX]'
                           (b'feat: [spec-a1]', True), (b'feat: [SPEC-abc-def]', False)]:
     assert module.is_tick(changes, subject) == expected, subject
 assert not module.is_tick(changes * 2, b'feat: [SPEC-abc]')
-print('ok - in-process classifier cases')
+# Compare directly with the hook: a conventional subject without a Bead token
+# passes there only when the writer-line exemption matches.
+hook = os.path.join(os.path.dirname(sys.argv[1]), 'hooks', 'commit-msg')
+env = os.environ.copy()
+env.pop('NOGGING_WRITER', None)
+env.pop('SPECFORGE_WRITER', None)
+writer_cases = [
+    (b'Nogging-Writer: planning', True),
+    (b'nogging-writer:\t sync \t', True),
+    (b'SpecForge-Writer: planning', True),
+    (b'specforge-writer: sync', True),
+    (b'specForge-Writer: planning\n\nlater paragraph', True),
+    (b'Nogging-Writer:\n planning', True),
+    (b'Nogging-Writer: planning\n\nlater paragraph', True),
+    (b'prefix Nogging-Writer: planning', False),
+    (b'Nogging-Writer: planning extra', False),
+    (b'Nogging-Writer: Planning', False),
+    (b'NOGGING-Writer: planning', False),
+    (b'Nogging-Writer planning', False),
+]
+with tempfile.NamedTemporaryFile() as message_file:
+    for body, expected in writer_cases:
+        message = b'docs: plan\n\n' + body + b'\n'
+        message_file.seek(0)
+        message_file.truncate()
+        message_file.write(message)
+        message_file.flush()
+        hook_passes = subprocess.run([hook, message_file.name], env=env,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+        assert module.has_writer_line(message) == expected, body
+        assert hook_passes == expected, (body, hook_passes)
+print('ok - in-process classifier and commit-msg writer parity cases')
 PY
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -71,8 +105,20 @@ commit_all 'docs: sync' -m 'Nogging-Writer: sync'
 pass 'sync trailer passes'
 reset_case
 printf 'changed\n' > openspec/changes/a/spec.md
-commit_all 'docs: fake trailer' -m $'Nogging-Writer: planning\n\nnot a trailer'
-reject 'writer text outside trailer block fails'
+commit_all 'docs: plan' -m $'Nogging-Writer: planning\n\nlater paragraph'
+pass 'writer line before a later paragraph passes'
+reset_case
+printf 'changed\n' > openspec/changes/a/spec.md
+commit_all 'docs: legacy plan' -m $'specForge-writer: sync\n\nlater paragraph'
+pass 'legacy mixed-case writer line before a later paragraph passes'
+reset_case
+printf 'changed\n' > openspec/changes/a/spec.md
+commit_all 'docs: fake trailer' -m 'embedded Nogging-Writer: planning'
+reject 'embedded writer text fails'
+reset_case
+printf 'changed\n' > openspec/changes/a/spec.md
+commit_all 'docs: malformed trailer' -m 'Nogging-Writer: planning extra'
+reject 'malformed writer line fails'
 reset_case
 tick; commit_all 'feat: done [SPEC-abc]'; pass 'one unchanged task row tick passes'
 reset_case

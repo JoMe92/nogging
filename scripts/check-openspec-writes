@@ -10,6 +10,14 @@ def git(*args):
     return subprocess.check_output([b"git", *args], stderr=subprocess.PIPE)
 
 
+def has_writer_line(message):
+    # Keep equivalent to the writer/legacy_trailer regexes in hooks/commit-msg:
+    # whole lines anywhere in the message, not just Git's final trailer block.
+    return bool(re.search(
+        rb"(^|\n)(?:[Nn]ogging|[Ss]pec[Ff]orge)-[Ww]riter:"
+        rb"[ \t\r\n\v\f]*(?:planning|sync)[ \t\r\n\v\f]*($|\n)", message))
+
+
 def tick_rows(old, new):
     """Accept exactly one task row tick outside Markdown fenced code blocks."""
     old = old.splitlines(keepends=True)
@@ -70,8 +78,8 @@ def main():
                        if records[i + 1].lower().split(b"/", 1)[0] == b"openspec"]
             if not changes:
                 continue
-            trailers = git(b"log", b"-1", b"--format=%(trailers:key=Nogging-Writer,valueonly,unfold)", commit).splitlines()
-            if any(value.strip() in (b"planning", b"sync") for value in trailers):
+            message = git(b"log", b"-1", b"--format=%B", commit)
+            if has_writer_line(message):
                 continue
             subject = git(b"log", b"-1", b"--format=%s", commit).rstrip(b"\n")
             if is_tick(changes, subject):
