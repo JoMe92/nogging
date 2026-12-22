@@ -9,14 +9,21 @@ The same OpenSpec, Beads and Git boundaries apply. This integration is based on 
 Install Nogging in the repository as described in [Installation](installation.md),
 then run `./scripts/nogg doctor`. `init` and `update` create or refresh the
 Nogging worktree setup entry in `t3.json`, preserving other entries. An invalid
-file is reported and left untouched. The entry runs `./scripts/nogg t3 setup`
-synchronously on worktree creation: it checks the linked worktree, Beads access
-and Git hooks, then prints the next commands. It never starts or restarts Dolt.
+file is reported and left untouched. The entry is `./scripts/nogg t3 setup`, run
+synchronously: it checks the linked worktree, Beads access and Git hooks, then
+prints the next commands. It never starts or restarts Dolt.
 
-T3 skips setup scripts for a worktree an agent creates unless the thread is in
-Full access with the default interaction mode. In that case run
-`./scripts/nogg t3 setup` by hand in the new worktree before proceeding.
-Investigate any failure rather than bypassing it.
+**One-time import.** T3 0.1.17 reads the scripts of `t3.json` only after a person
+uses **Import from t3.json** in the project's settings in T3, once per project;
+until then T3 runs no setup script. Nogging does not write T3's data to do this
+for you. `init`'s next steps and `doctor` name the step. Nothing depends on it:
+the planning, adopt and Lead commands run their own checks, and an agent runs
+`./scripts/nogg t3 setup` by hand in a new worktree before proceeding.
+
+After the import T3 skips setup scripts for a worktree an agent creates unless the
+thread is in Full access with the default interaction mode; run
+`./scripts/nogg t3 setup` by hand there too. Investigate any failure rather than
+bypassing it.
 
 ## Adopt and plan
 
