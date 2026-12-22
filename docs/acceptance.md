@@ -86,9 +86,19 @@ no network. That subset also runs in the `checks` CI job.
 ### 5. Open a planning session — [M]
 
 - **Prerequisite:** step 2.
-- **Do:** `( cd "$target" && ./scripts/nogg plan-begin )`
-- **Expected:** `planning session lock acquired`; `.nogging/locks/planning.lock`
-  exists.
+- **Do:** commit the install, then plan as a named terminal owner in a linked
+  planning worktree (outside a Nogging session and a T3 thread the planner
+  names itself with `--owner`, and the main checkout is refused):
+  ```bash
+  git -C "$target" add -A && git -C "$target" -c core.hooksPath=/dev/null commit -m "chore: install Nogging"
+  plan="$(mktemp -d)/plan"
+  git -C "$target" worktree add -b plan/acceptance/example "$plan"
+  ( cd "$plan" && ./scripts/nogg plan-begin --owner acceptance )
+  ```
+- **Expected:** `plan-begin --owner acceptance` in `$target` itself is refused
+  naming the main checkout; in `$plan` it prints `planning session lock
+  acquired`, and `$target/.nogging/locks/planning.lock` names the owner kind
+  `terminal`.
 
 ### 6. Author or review the change — [A]
 
@@ -105,22 +115,25 @@ no network. That subset also runs in the `checks` CI job.
 - **Do:**
   ```bash
   cp -R "$root/scripts/fixtures/acceptance" \
-        "$target/openspec/changes/acceptance-example"
+        "$plan/openspec/changes/acceptance-example"
+  git -C "$plan" add -- openspec/changes/acceptance-example
+  NOGGING_WRITER=planning git -C "$plan" commit -m "docs(openspec): add the acceptance example change"
   ```
-- **Expected:** `openspec/changes/acceptance-example/` contains `proposal.md`,
+- **Expected:** the planning writer's commit passes the hooks;
+  `openspec/changes/acceptance-example/` contains `proposal.md`,
   `design.md`, `tasks.md` (`TASK-ACCEPTX-001`, `TASK-ACCEPTX-002`) and
   `specs/acceptance-example/spec.md`.
 
 ### 8. Validate the change — [M]
 
 - **Prerequisite:** step 7.
-- **Do:** `( cd "$target" && ./scripts/nogg validate )`
+- **Do:** `( cd "$plan" && ./scripts/nogg validate )`
 - **Expected:** exits 0, reports no mapping / duplicate / task-parse problems.
 
 ### 9. Materialize the example's Beads — [M]
 
 - **Prerequisite:** step 8.
-- **Do:** `( cd "$target" && ./scripts/nogg materialize acceptance-example )`
+- **Do:** `( cd "$plan" && ./scripts/nogg materialize acceptance-example )`
 - **Expected:** exactly one Bead is created per task in the example's
   `tasks.md` — one for `TASK-ACCEPTX-001` and one for `TASK-ACCEPTX-002`.
   Re-running `materialize` creates nothing.
@@ -139,8 +152,11 @@ no network. That subset also runs in the `checks` CI job.
 ### 11. Close the planning session — [M]
 
 - **Prerequisite:** step 9 (step 10 when it is run).
-- **Do:** `( cd "$target" && ./scripts/nogg plan-end )`.
-- **Expected:** `planning session lock released`; the lock file is gone.
+- **Do:** `( cd "$plan" && ./scripts/nogg plan-end )`, then integrate and
+  retire the planning worktree: `git -C "$target" merge --ff-only
+  plan/acceptance/example` and `git -C "$target" worktree remove "$plan"`.
+- **Expected:** `planning session lock released`; the lock file is gone; the
+  example change is on the target's default branch.
 - **Why here:** the mechanical sync refuses to mirror while a planning session
   is open or while `HEAD` is on a protected branch (the sync-safety guard), so the
   runbook ends planning and moves onto a change branch before the sync
