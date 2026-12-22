@@ -24,6 +24,8 @@ import subprocess
 import time
 from pathlib import Path
 
+from spec_ids import COMMIT_FULL as HEX
+
 UNKNOWN = "unknown"
 STATE_BOUND_SECONDS = 2.0
 LARGE_FILE_BYTES = 1024 * 1024
@@ -31,7 +33,6 @@ PATHS_KEPT = 100
 PATH_LIMIT = 4096
 CHUNK = 1 << 16
 DIFF_ARGS = ("diff", "--binary", "--no-color", "--no-ext-diff", "--no-renames", "--no-textconv", "HEAD")
-HEX = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 DIGEST = re.compile(r"^(?:deleted|other|size:\d{1,15}|[0-9a-f]{40}|[0-9a-f]{64})$")
 DOC_PREFIX = "docs/"
 DOC_SUFFIXES = (".md", ".markdown")

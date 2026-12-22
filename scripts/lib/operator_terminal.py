@@ -1,13 +1,11 @@
-"""The operator-terminal proof and secret file-mode check shared by Nogging callers.
+"""The operator-terminal proof shared by Nogging callers.
 
 This module has no dashboard dependency. Host facts are supplied by the CLI so the
 terminal decision remains small and testable without a live session server.
 """
 from __future__ import annotations
 
-import os
 import re
-import stat
 from pathlib import Path
 
 
@@ -60,13 +58,6 @@ def terminal_refusal(*, session_problem, stdin_tty, servers, ancestry, cgroup):
     return None
 
 
-def terminal_refusal_message(address, reason):
-    """Refusal text for a non-loopback dashboard bind that fails the terminal test."""
-    return (f"refusing --bind {address} outside an operator terminal: a network bind runs in the "
-            "foreground on a login terminal, or as the consented service (`nogg dashboard service "
-            f"enable` on a terminal); here {reason}. From another host, run it with `ssh -t`")
-
-
 def read_login_cgroup(path=Path("/proc/self/cgroup"), systemd=Path("/run/systemd/system")):
     """Cgroup text, or None where a host without systemd skips this condition.
 
@@ -81,17 +72,4 @@ def read_login_cgroup(path=Path("/proc/self/cgroup"), systemd=Path("/run/systemd
         return ""
     if systemd.is_dir() or ".slice/" in (systemd_cgroup(text) or ""):
         return text
-    return None
-
-
-def mode_problem(path):
-    """Why the secret at `path` is too open, or None. `doctor` shares this check."""
-    try:
-        info = os.lstat(path)
-    except FileNotFoundError:
-        return None
-    if not stat.S_ISREG(info.st_mode):
-        return f"{path} is not a regular file"
-    if stat.S_IMODE(info.st_mode) & 0o077:
-        return f"{path} has mode {stat.S_IMODE(info.st_mode):04o}, wider than the required 0600"
     return None

@@ -9,11 +9,30 @@ import { parseSendBody } from '../server/chat-send.js';
 import { parseVoiceBody, parseConsentBody } from '../server/chat-voice.js';
 import { parseActionBody } from '../server/action-body.js';
 import { readFileSync } from 'node:fs';
-import { bad, jsonObject } from '../server/body-doc.js';
+import { bad, jsonObject, optionalJsonObject } from '../server/body-doc.js';
 
 const KEY = '0123abcd-0123-4abc-8def-0123456789ab';
 const buf = (value) => Buffer.from(typeof value === 'string' ? value : JSON.stringify(value));
 const refusal = (message, code = 'bad_request', status = 400) => ({ ok: false, status, code, message });
+for (const [label, body, expected] of [
+  ['missing', undefined, {}],
+  ['absent', null, {}],
+  ['empty', buf(''), {}],
+  ['empty object', buf('{}'), {}],
+  ['nested object', buf(' {"name":"ä","items":[null]} '), { name: 'ä', items: [null] }],
+  ['blank', buf('  '), null],
+  ['malformed', buf('{'), null],
+  ['null', buf('null'), null],
+  ['number', buf('1'), null],
+  ['boolean', buf('false'), null],
+  ['string', buf('"text"'), null],
+  ['array', buf('[{}]'), null],
+]) {
+  test(`optional JSON body: ${label}`, () => {
+    assert.deepEqual(optionalJsonObject(body), expected);
+  });
+}
+
 const parsers = {
   send: [parseSendBody, 'a message'],
   voice: [parseVoiceBody, 'dictation'],

@@ -68,6 +68,7 @@ module.exports = {
     'scripts/lib/planner_codex.py',
     'scripts/lib/planner_transfer.py',
     'scripts/lib/planner_integration.py',
+    'scripts/lib/spec_ids.py',
     'scripts/lib/release_scope.py',
     'scripts/lib/planner_pi.py',
     'scripts/lib/planner_pi_readers.ts',
@@ -95,6 +96,9 @@ module.exports = {
     'scripts/lib/console_send_cli.py',
     'scripts/lib/worktree_cli.py',
     'scripts/lib/doctor_cli.py',
+    'scripts/lib/recover_cli.py',
+    'scripts/lib/console_sources_cli.py',
+    'scripts/lib/evidence_roadmap_cli.py',
     'scripts/lib/bead_context.py',
     'scripts/lib/bead_id.py',
     'scripts/lib/discoveries_cli.py',
@@ -152,6 +156,8 @@ module.exports = {
     'scripts/lib/testing_tasks.py',
     'scripts/lib/token_usage_adapters.py',
     'scripts/lib/token_usage_antigravity.py',
+    'scripts/lib/orchestrator_cli.py',
+    'scripts/lib/token_usage_cli.py',
     'scripts/lib/token_usage_collect.py',
     'scripts/lib/token_usage_report.py',
     'scripts/lib/token_usage_store.py',
@@ -231,6 +237,7 @@ module.exports = {
     // and web/bead-id.js (the shared Bead id rule, TASK-AKH-001)
     // and web/orchestrator-model.js (the orchestrator's model entry and sheet, TASK-CIM-004)
     // and body-doc.js (the shared JSON body rule, TASK-AKD-001)
+    // and path-id.js (the shared Bead path reader, TASK-AIQ-001)
     // and chat-images.js with web/chat-image-prepare.js (the orchestrator chat images, TASK-CIM-002)
     // and web/chat-image-view.js (the PO's own sent images shown again, TASK-CAI-002)
     // need no own entry.

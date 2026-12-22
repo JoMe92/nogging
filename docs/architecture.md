@@ -98,24 +98,34 @@ only when its command runs, so every other command compiles less:
 `scripts/lib/worktree_cli.py` (`worktree`, `pr`), `scripts/lib/testing_cli.py`
 (`test`, `run-quiet`), `scripts/lib/ceremony_cli.py` (`ceremony`),
 `scripts/lib/doctor_cli.py` (`doctor`, `audit` and `validate`'s report, with
-the host diagnostics only the doctor runs) and `scripts/lib/ticket_cli.py`
+the host diagnostics only the doctor runs), `scripts/lib/recover_cli.py`
+(`recover` and the read-only interrupted-run scan shared with `doctor --recover`),
+`scripts/lib/console_sources_cli.py` (the session classifier and the Console pull request,
+ticket, release, roadmap and automation readers), `scripts/lib/evidence_roadmap_cli.py`
+(`evidence add`, `roadmap conflict` and the locked plan writes shared with `ticket`),
+`scripts/lib/ticket_cli.py`
 (`ticket`: its board, plan and release verbs, with the one live-Lead rule and
 the Lead launch and kickoff that release, rework and settings share),
 `scripts/lib/console_send_cli.py` (`ticket chat-send`, `answer` and `intervene`,
 and the Planner and Lead image copies), `scripts/lib/discoveries_cli.py`
 (`discoveries` and the acknowledgement ledger, whose rules it keeps) and `scripts/lib/api_cli.py`
 (`api`: its verb dispatcher and the reads only it reaches; the caller facts,
-evidence, roadmap and ticket set-up, the version data and the one
-session classifier of the ticket, attention and health reads stay in
+evidence root and version data stay in
 `scripts/nogg`) and `scripts/lib/console_planner_cli.py` (`planner`:
 `capabilities`, `turn`, `source` and `web-search`, with the Planner host
-builders and login probes) and `scripts/lib/bead_cli.py` (`bead context`
+builders and login probes), `scripts/lib/token_usage_cli.py` (the `token-usage`
+command, bounded store reads, rendering and sync and drain authority checks;
+`scripts/nogg` delegates the command and supplies the shared store and query timeout),
+`scripts/lib/orchestrator_cli.py` (the `orchestrator` dispatcher, supervisor lifecycle,
+status, model selection, recovery and Happier control; the launcher supplies the
+canonical checkout, singleton lock and role-specific launch authority)
+and `scripts/lib/bead_cli.py` (`bead context`
 with its start hook, `progress`, `discovery`, `checks` and `handoff` with its
 late-commit check, with the caller proof of a Bead write). A module reaches `scripts/nogg`'s
 helpers through a host object that looks each name up when it is used, so the
 configuration, `ROOT` and a test's replacement apply. Diagnostics another
 command also uses stay in `scripts/nogg`. Without its module a command is
-absent or, for `doctor`, `ticket`, `api`, `discoveries`, `planner` and the `bead` verbs, fails naming the module (the
+absent or, for `doctor`, `ticket`, `api`, `discoveries`, `planner`, the token usage helpers and the `bead` verbs, fails naming the module (the
 `bead context --hook` start hook still prints its one line and exits zero); every other command still
 runs.
 

@@ -68,14 +68,20 @@ for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony comm
                                ['scripts/lib/testing_cli.py', 'the test and run-quiet commands'],
                                ['scripts/lib/worktree_cli.py', 'the worktree and pr commands'],
                                ['scripts/lib/doctor_cli.py', 'the doctor command'],
+                               ['scripts/lib/recover_cli.py', 'the recover command'],
+                               ['scripts/lib/console_sources_cli.py', 'the Console readers'],
+                               ['scripts/lib/evidence_roadmap_cli.py', 'the evidence and roadmap commands'],
                                ['scripts/lib/console_send_cli.py', 'the ticket chat-send verb and the image copies'],
                                ['scripts/lib/console_watch_transport.py', 'the live watch transport'],
                                ['scripts/lib/console_watch_diff.py', 'the live watch comparison'],
                                ['scripts/lib/console_watch_sources.py', 'the live watch input reads'],
+                               ['scripts/lib/spec_ids.py', 'the shared OpenSpec identifier rules'],
                                ['scripts/lib/console_ids.py', 'the Console API identifiers'],
                                ['scripts/lib/bead_id.py', 'the CLI Bead id rule'],
                                ['scripts/lib/discoveries_cli.py', 'the discoveries command and the acknowledgement ledger'],
                                ['scripts/lib/console_planner_cli.py', 'the Planner host builders and login probes'],
+                               ['scripts/lib/orchestrator_cli.py', 'the orchestrator CLI helpers'],
+                               ['scripts/lib/token_usage_cli.py', 'the token usage CLI helpers'],
                                ['scripts/lib/bead_cli.py', 'the bead context, progress and discovery wiring'],
                                ['scripts/lib/console_chat_time.py', 'the chat source-time rule'],
                                ['scripts/lib/console_chat_unread.py', 'the chat unread reader'],
@@ -95,7 +101,7 @@ for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony comm
 }
 // The Console ships as one directory; its reader client, the reader lifecycle and the frame decoder must all
 // be in the pack (architecture-improvements-31, -36), the event-line parser (-37), the Mehr view (console-chat-first-stage-1) the question card (console-chat-first-stage-2) and the pending-send rules (-41) and the chat choice rules (-44) and the pinned cards (-45).
-for (const module of ['console/web/chat-session-stop.js', 'console/server/actions/session-start.js', 'console/server/actions/session-stop.js', 'console/server/routes/session-control.js', 'console/server/nogg-client.js', 'console/server/reader-frames.js', 'console/server/nogg-reader.js', 'console/server/nogg-envelope.js', 'console/server/event-lines.js', 'console/server/capped-run.js', 'console/server/action-body.js', 'console/server/body-doc.js', 'console/server/nogg-planner.js', 'console/web/views/more.js', 'console/web/views/delivery.js', 'console/web/views/order-tabs.js', 'console/web/question-card.js', 'console/web/chat-prefill.js', 'console/web/review-card.js', 'console/web/pending-target.js', 'console/web/quick-capture.js', 'console/web/work-stage.js', 'console/web/agent-sheet.js', 'console/web/chat-desk-panel.js', 'console/web/chat-pending.js', 'console/web/chat-pace.js', 'console/web/chat-choices.js', 'console/web/chat-pinned.js', 'console/web/chat-landing.js', 'console/web/chat-routes.js', 'console/web/chat-text-rules.js', 'console/web/session-name.js', 'console/web/bead-id.js', 'console/server/chat-images.js', 'console/web/chat-image-prepare.js', 'console/web/chat-image-view.js', 'console/web/orchestrator-model.js']) {
+for (const module of ['console/web/chat-session-stop.js', 'console/server/actions/session-start.js', 'console/server/actions/session-stop.js', 'console/server/routes/session-control.js', 'console/server/nogg-client.js', 'console/server/reader-frames.js', 'console/server/nogg-reader.js', 'console/server/nogg-envelope.js', 'console/server/event-lines.js', 'console/server/capped-run.js', 'console/server/action-body.js', 'console/server/body-doc.js', 'console/server/path-id.js', 'console/server/nogg-planner.js', 'console/web/views/more.js', 'console/web/views/delivery.js', 'console/web/views/order-tabs.js', 'console/web/question-card.js', 'console/web/chat-prefill.js', 'console/web/review-card.js', 'console/web/pending-target.js', 'console/web/quick-capture.js', 'console/web/work-stage.js', 'console/web/agent-sheet.js', 'console/web/chat-desk-panel.js', 'console/web/chat-pending.js', 'console/web/chat-pace.js', 'console/web/chat-choices.js', 'console/web/chat-pinned.js', 'console/web/chat-landing.js', 'console/web/chat-routes.js', 'console/web/chat-text-rules.js', 'console/web/session-name.js', 'console/web/bead-id.js', 'console/server/chat-images.js', 'console/web/chat-image-prepare.js', 'console/web/chat-image-view.js', 'console/web/orchestrator-model.js']) {
   if (!manifest.verbatimDirs.some(item => item.from === 'console') || !packed.has(module)) {
     throw new Error(`${module} (the Console reader client, its lifecycle and its framing) must ship with init and update`);
   }

@@ -12,9 +12,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
-CHANGE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-TASK = re.compile(r"^TASK-[A-Z0-9]+-\d+$")
+from spec_ids import COMMIT_FULL as SHA, KEBAB_NAME as CHANGE, TASK_ID as TASK
 CHANGE_LABEL = "openspec:change:"
 TASK_LABEL = "openspec:task:"
 

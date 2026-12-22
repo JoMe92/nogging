@@ -9,10 +9,50 @@ import { createConsoleServer } from '../server/server.js';
 import { loadAssets } from '../server/assets.js';
 import { createNoggClient } from '../server/nogg-client.js';
 import { createRefresher, createRoadmapSource, createTicketsSource, snapshotBody } from '../server/tickets-source.js';
+import { beadOf } from '../server/routes/diff.js';
+import { workRecordIdOf } from '../server/routes/work-record.js';
 import { BEAD_ID, ticketIdOf } from '../server/routes/ticket.js';
 import { CONSOLE_DIR, REPO_DIR, makeRoot, send, stubEnv } from './helpers/root.js';
 
 const example = (verb) => JSON.parse(readFileSync(join(REPO_DIR, 'schemas', 'console-api', 'v1', 'examples', `${verb}.json`), 'utf8'));
+
+const idRoutes = [
+  ['ticket', ticketIdOf, (id) => `/api/v1/tickets/${id}`],
+  ['diff', beadOf, (id) => `/api/v1/diffs/${id}`],
+  ['work record', workRecordIdOf, (id) => `/api/v1/tickets/${id}/work-record`],
+];
+
+for (const [name, readId, pathOf] of idRoutes) {
+  test(`${name} reads only its own path shape`, () => {
+    for (const [, , makePath] of idRoutes) {
+      const path = makePath('SPEC-abc');
+      assert.equal(readId(path), makePath === pathOf ? 'SPEC-abc' : null, path);
+    }
+    assert.equal(readId(pathOf('')), null);
+    assert.equal(readId(pathOf('a/b')), null);
+    assert.equal(readId(`${pathOf('SPEC-abc')}/`), null);
+  });
+
+  for (const [label, segment, expected] of [
+    ['encoded punctuation', 'bd%2D1%2E2%5Fx', 'bd-1.2_x'],
+    ['encoded first character', '%53PEC-abc', 'SPEC-abc'],
+    ['single character', '1', '1'],
+    ['maximum decoded length', '%41'.repeat(64), 'A'.repeat(64)],
+    ['overlong id', 'a'.repeat(65), null],
+    ['leading punctuation', '%2Eabc', null],
+    ['encoded separator', 'a%2Fb', null],
+    ['double encoding', 'a%252Db', null],
+    ['encoded space', 'a%20b', null],
+    ['encoded NUL', 'a%00', null],
+    ['incomplete escape', 'a%', null],
+    ['invalid escape', 'a%GG', null],
+    ['invalid UTF-8', 'a%C0%AF', null],
+  ]) {
+    test(`${name} path id: ${label}`, () => {
+      assert.equal(readId(pathOf(segment)), expected);
+    });
+  }
+}
 
 // A manual clock: timers fire in order as `advance` moves time, microtasks settle between them.
 function clock(start = Date.parse('2026-12-10T12:00:00Z')) {

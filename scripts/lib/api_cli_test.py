@@ -81,8 +81,8 @@ class OneClassifier(unittest.TestCase):
         for name in ("console_health_data", "console_attention_data"):
             self.assertNotIn("classify_session_detail", attrs(name))
             self.assertNotIn("classify", attrs(name))
-        nogg_tree = ast.parse(NOGG.read_text())
-        sources = next(fn for fn in nogg_tree.body if isinstance(fn, ast.FunctionDef) and fn.name == "console_ticket_sources")
+        reader_tree = ast.parse((LIB / 'console_sources_cli.py').read_text())
+        sources = next(fn for fn in reader_tree.body if isinstance(fn, ast.FunctionDef) and fn.name == "console_ticket_sources")
         self.assertIn("console_session_classifier", {n.id for n in ast.walk(sources) if isinstance(n, ast.Name)})
 
     def test_the_classifier_queries_once_and_falls_back_to_the_record(self):

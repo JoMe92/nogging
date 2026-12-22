@@ -77,7 +77,7 @@ With reply notifications chosen, the Console SHALL send the device an empty push
 
 ### Requirement: Conversations that have not ended come first
 
-The bounded read of each conversation's newest agent message and the conversation selector SHALL order conversations whose session has not ended before conversations whose session has ended, keeping the role order and the newest start within each part. A session SHALL count as ended when its record has an end time or a terminal lifecycle state. The read's bounds SHALL stay unchanged. The selector SHALL show ended conversations as a separate group after the others.
+The bounded read of each conversation's newest agent message and the conversation selector SHALL order conversations whose session has not ended before conversations whose session has ended, keeping the role order and the newest start within each part. A session SHALL count as ended when its record has an end time or a terminal lifecycle state. The read's bounds SHALL stay unchanged. The selector SHALL show conversations that have not ended in one list without role headings, a pending start first, then the orchestrator, then the others by newest start, and SHALL show ended conversations as one collapsed group after them.
 
 #### Scenario: Many ended Planner sessions and one running Lead
 
@@ -94,8 +94,9 @@ The bounded read of each conversation's newest agent message and the conversatio
 
 A session that this device's "+" sheet started SHALL count as never read from its first message, so
 that its first agent message marks it unread even when it arrives before the first unread read that
-names the session. The device SHALL keep only the session names for this, at most 20, and no text.
-Every other conversation keeps the first-seen rule.
+names the session. The device SHALL keep only the session names for this, at most 20, each with a title
+of at most 60 characters cut from the first line of its first message, in this tab's session storage
+only, and never the whole text. Every other conversation keeps the first-seen rule.
 
 #### Scenario: The first reply arrives before the first poll
 

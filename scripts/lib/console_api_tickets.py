@@ -26,6 +26,7 @@ from console_api import record_open, session_entry as _session_entry
 from console_roadmap_plan import is_plan_record, order_section
 import console_automation as automation
 import console_queue as queue
+from spec_ids import TASK_ID
 import release_scope as scopes
 
 BEAD_ID = console_ids.BEAD_ID
@@ -49,7 +50,6 @@ CHANGE_PREFIX = console_ids.CHANGE_PREFIX
 TASK_PREFIX = console_ids.TASK_PREFIX
 FOLLOWUP = "openspec:followup"
 TASK_LINE = re.compile(r"^- \[(?P<mark>[ xX])\] (?P<id>TASK-[A-Z0-9]+-\d+)\b(?P<rest>.*)$")
-TASK_ID = re.compile(r"^TASK-[A-Z0-9]+-\d+\Z")
 CANDIDATE_LIMIT = 5
 TAG = re.compile(r"\[([^\]\n]{1,40})\]")
 SIZE_TAG = re.compile(r"^~\s*(\d+)\s*loc\b")

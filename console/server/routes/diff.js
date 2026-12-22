@@ -4,8 +4,8 @@
 // at most four reads run at once; more are told to try again.
 const PATH = /^\/api\/v1\/diffs\/([^/]+)$/;
 /** A Bead id as the ticket routes take it. */
-import { BEAD_ID } from '../../web/bead-id.js';
-export { BEAD_ID };
+import { beadIdOfPath } from '../path-id.js';
+export { BEAD_ID } from '../../web/bead-id.js';
 /** Diff reads running at once; more are told to try again. */
 export const MAX_IN_FLIGHT = 4;
 const NOT_FOUND = Object.freeze({
@@ -17,15 +17,7 @@ let inFlight = 0;
 
 /** The Bead a path names when it is a well-formed Bead id, else null. */
 export function beadOf(pathname) {
-  const found = PATH.exec(pathname);
-  if (!found) return null;
-  let id;
-  try {
-    id = decodeURIComponent(found[1]);
-  } catch {
-    return null;
-  }
-  return BEAD_ID.test(id) ? id : null;
+  return beadIdOfPath(pathname, PATH);
 }
 
 export default {

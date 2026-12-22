@@ -30,6 +30,7 @@ from typing import Any, Callable
 
 import console_api_tickets as tickets
 import console_ticket as ct
+from spec_ids import COMMIT_ABBREV as PLAN_COMMIT
 import hidden_chars
 from console_ticket_board import check_key, checked_write, private_body_file
 from console_ticket_grants import BEAD_ID, GateRefused
@@ -39,7 +40,6 @@ REVIEW_STAGES = ("review", "rejected")
 REJECT_STAGES = ("review",)
 ACCEPT_REASON = "accepted"
 SESSION_HASH = re.compile(r"^[0-9a-f]{16}\Z")
-PLAN_COMMIT = re.compile(r"^[0-9a-f]{7,64}\Z")
 BY = {"grant": "console", "operator": "operator"}
 
 

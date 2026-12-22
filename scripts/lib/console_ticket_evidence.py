@@ -16,6 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import console_ids
+from spec_ids import COMMIT_RANGE as REVISION
 import errno
 import fcntl
 import hashlib
@@ -39,7 +40,6 @@ MANIFEST = "manifest.json"
 MANIFEST_LIMIT = 64 * 1024
 CRITERION_LIMIT = 40
 CRITERION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/#-]{0,199}\Z")
-REVISION = re.compile(r"^[0-9a-f]{40,64}\Z")
 CRITERION_RESULTS = frozenset({"passed", "failed"})
 # The only types a screenshot can have, and the extension the store gives each.
 EXTENSIONS = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
