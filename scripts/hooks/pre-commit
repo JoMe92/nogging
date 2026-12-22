@@ -20,8 +20,9 @@ nogg="$top/scripts/nogg"
 writer="${NOGGING_WRITER:-}"
 # A writer claim is only a claim: `writer-check` verifies live planning
 # ownership of this checkout, or the running sync operation and exactly the
-# evidence it generated (protect-consumer-workflows, design §2).
-if [[ "$writer" == planning || "$writer" == sync ]]; then
+# evidence it generated (protect-consumer-workflows, design §2); `install` is the very
+# first scaffold commit of a fresh `init` and nothing else (t3-foundation, Decision 8).
+if [[ "$writer" == planning || "$writer" == sync || "$writer" == install ]]; then
   if [[ -x "$nogg" ]] && NOGGING_ROOT="$top" "$nogg" writer-check "$writer"; then
     exit 0
   fi

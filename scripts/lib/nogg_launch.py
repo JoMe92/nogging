@@ -57,7 +57,7 @@ BOUNDARY_COMMANDS = ("task-tick-check", "writer-check", "fast-lane-check")
 # The commit checks run from their own small module, compiled from source, without compiling
 # scripts/nogg (architecture-improvements-8 Decision 2): command -> (module, function, argv shape).
 COMMIT_CHECKS = {
-    "writer-check": ("writer_check", "writer_check", lambda rest: len(rest) == 1 and rest[0] in ("planning", "sync")),
+    "writer-check": ("writer_check", "writer_check", lambda rest: len(rest) == 1 and rest[0] in ("planning", "sync", "install")),
     "task-tick-check": ("task_tick", "task_tick_check", lambda rest: not rest),
     "fast-lane-check": ("fast_lane", "fast_lane_check", lambda rest: len(rest) == 1 and not rest[0].startswith("-")),
 }

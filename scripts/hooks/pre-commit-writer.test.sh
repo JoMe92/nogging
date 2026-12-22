@@ -292,5 +292,89 @@ with tempfile.TemporaryDirectory(prefix="nogg writer ") as tmp:
     record.unlink()
     git(lead, "reset", "-q"); git(lead, "checkout", "-q", "--", ".")
 
+# Small: the install classifier (t3-foundation, Decision 8) admits only the two scaffold additions.
+sys.path.insert(0, str(source / "scripts/lib"))
+import writer_check as wc
+def entry(path, status="A", mode="100644"):
+    return ("000000" if status == "A" else "100644", mode, "0" * 40, "1" * 40, status, path)
+refuse = wc.install_delta_refusal
+ok(refuse([entry("openspec/config.yaml"), entry("openspec/project.md")], ["code.py"]) is None,
+   "install: both scaffold additions pass")
+ok(refuse([entry("openspec/project.md"), entry("code.py")], []) is None, "install: one scaffold file and a root commit pass")
+ok(refuse([entry("openspec/config.yaml", "M")], ["code.py"]), "install: a modification fails")
+ok(refuse([entry("openspec/config.yaml", "D")], ["code.py"]), "install: a deletion fails")
+ok(refuse([entry("openspec/config.yaml"), entry("openspec/changes/x/spec.md")], []), "install: a third path fails")
+ok(refuse([entry("OpenSpec/config.yaml")], []), "install: a case variant of the directory fails")
+ok(refuse([entry("openspec/config.yaml", mode="120000")], []), "install: a symlink fails")
+ok(refuse([entry("openspec/config.yaml")], ["openspec/project.md"]), "install: a parent holding openspec/ fails")
+ok(refuse([entry("code.py")], []), "install: a commit adding no scaffold file fails")
+
+# Medium: a fresh init scaffold commits through the shipped hooks, without --no-verify.
+with tempfile.TemporaryDirectory(prefix="nogg install ") as tmp:
+    fresh = Path(tmp) / "fresh"
+    (fresh / ".nogging").mkdir(parents=True)
+    (fresh / "scripts").mkdir()
+    (fresh / ".nogging/config.json").write_text(json.dumps({"planning_lock_ttl_seconds": 7200}))
+    (fresh / ".gitignore").write_text(".nogging/state/\n.nogging/locks/\n")
+    for name in ("nogg", "lib", "hooks", "install-hooks"):
+        (fresh / "scripts" / name).symlink_to(source / "scripts" / name)
+    git(fresh, "init", "-q", "-b", "develop")
+    git(fresh, "config", "core.hooksPath", str(fresh / ".git/hooks"))
+    git(fresh, "add", ".")
+    git(fresh, "commit", "-qm", "chore: seed [SPEC-seed]", "--no-verify")
+    installed = subprocess.run(["scripts/install-hooks"], cwd=fresh, capture_output=True, text=True, env=base_env)
+    ok(installed.returncode == 0, "install-hooks installs the shipped hooks in a fresh repository", installed.stderr)
+    install = {"NOGGING_WRITER": "install"}
+    msg = ["-m", "chore(install): scaffold openspec", "-m", "Nogging-Writer: install"]
+    def scaffold(*names):
+        (fresh / "openspec").mkdir(exist_ok=True)
+        for name in names:
+            (fresh / "openspec" / name).write_text(f"{name}\n")
+        git(fresh, "add", "openspec")
+    def refused(desc, env, phrase, args=msg):
+        before, head = index(fresh), git(fresh, "rev-parse", "HEAD").stdout
+        result = git(fresh, "commit", "-q", *args, check=False, env=env)
+        ok(result.returncode != 0 and phrase in result.stderr, f"{desc} is refused", result.stderr)
+        ok(index(fresh) == before and git(fresh, "rev-parse", "HEAD").stdout == head,
+           f"{desc}: nothing was committed and the index is untouched")
+    scaffold("config.yaml", "project.md")
+    refused("a scaffold commit with no writer claim", {}, "only planning or sync commits may modify openspec/")
+    refused("a planning claim with no planning lock", planning, "the read-only sentinel is present")
+    (fresh / "openspec/changes").mkdir()
+    (fresh / "openspec/changes/x.md").write_text("x\n")
+    git(fresh, "add", "openspec")
+    refused("an install claim that adds a third path", install, "admits only")
+    git(fresh, "reset", "-q", "openspec/changes/x.md")
+    committed = git(fresh, "commit", "-q", *msg, check=False, env=install)
+    ok(committed.returncode == 0, "the install writer commits the fresh scaffold without --no-verify", committed.stderr)
+    audit = subprocess.run([str(source / "scripts/check-openspec-writes"), "HEAD~1"], cwd=fresh, capture_output=True,
+                           text=True, env=base_env)
+    ok(audit.returncode == 0, "scripts/check-openspec-writes passes the install commit", audit.stderr)
+    # After openspec/ exists the same claim grants nothing.
+    (fresh / "openspec/project.md").write_text("changed\n")
+    git(fresh, "add", "openspec")
+    refused("an install claim that modifies the scaffold", install, "refuses a commit once HEAD holds openspec/")
+    git(fresh, "reset", "-q"); git(fresh, "checkout", "-q", "--", ".")
+    (fresh / "openspec/extra.md").write_text("x\n")
+    git(fresh, "add", "openspec")
+    refused("an install claim once openspec/ exists", install, "refuses a commit once HEAD holds openspec/")
+
+# Medium: the very first commit of a repository with no HEAD at all.
+with tempfile.TemporaryDirectory(prefix="nogg unborn ") as tmp:
+    unborn = Path(tmp) / "unborn"
+    (unborn / ".nogging").mkdir(parents=True)
+    (unborn / "scripts").mkdir()
+    (unborn / ".nogging/config.json").write_text("{}")
+    for name in ("nogg", "lib", "hooks"):
+        (unborn / "scripts" / name).symlink_to(source / "scripts" / name)
+    git(unborn, "init", "-q", "-b", "develop")
+    git(unborn, "config", "core.hooksPath", str(source / "scripts/hooks"))
+    (unborn / "openspec").mkdir()
+    (unborn / "openspec/config.yaml").write_text("schema: x\n")
+    git(unborn, "add", "openspec")
+    first = git(unborn, "commit", "-q", "-m", "chore(install): scaffold openspec", "-m", "Nogging-Writer: install",
+                check=False, env={"NOGGING_WRITER": "install"})
+    ok(first.returncode == 0, "the install writer commits a scaffold onto an unborn HEAD", first.stderr)
+
 print(f"ok   - pre-commit: writer claims commit plan changes only with live, matching authority; {checks} checks")
 PY

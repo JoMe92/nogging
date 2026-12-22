@@ -1,4 +1,4 @@
-"""Writer authority at commit time: `nogg writer-check planning|sync` and the sync commit record.
+"""Writer authority at commit time: `nogg writer-check planning|sync|install` and the sync commit record.
 
 protect-consumer-workflows, design §2. The pre-commit hook asks `writer-check` before a
 commit that claims the planning or sync writer may change openspec/: an environment string
@@ -224,11 +224,62 @@ def _sync_writer_refusal(root, cfg):
     return None
 
 
+INSTALL_SCAFFOLD = ("openspec/config.yaml", "openspec/project.md")
+
+
+def install_delta_refusal(entries, head_paths):
+    """Why a first install commit fails, or None (t3-foundation Decision 8). `entries` are the
+    staged raw diff records `(old_mode, new_mode, old_sha, new_sha, status, path)`; `head_paths`
+    every path of the parent commit. It admits only the addition of the two scaffold files while the
+    parent holds nothing under `openspec/`; a modification, a deletion, another path, a changed
+    file type and any later commit fail."""
+    if any(path.split("/", 1)[0].lower() == "openspec" for path in head_paths):
+        return "refuses a commit once HEAD holds openspec/ (only the very first scaffold commit qualifies)"
+    seen = set()
+    for _old_mode, new_mode, _old, _new, status, path in entries:
+        if path.split("/", 1)[0].lower() != "openspec":
+            continue
+        if status != "A":
+            return f"admits only an added file, not a change of {path} (status {status})"
+        if path not in INSTALL_SCAFFOLD:
+            return f"admits only {' and '.join(INSTALL_SCAFFOLD)}, not {path}"
+        if new_mode != "100644":
+            return f"admits only a regular file, not {path} (mode {new_mode})"
+        seen.add(path)
+    return None if seen else "finds no scaffold file added under openspec/"
+
+
+def _install_writer_refusal(root):
+    """Why the install writer claim fails here, or None: the first scaffold commit only."""
+    if [e for e in _git_out(root, "ls-files", "-u", "-z").split("\0") if e]:
+        return "commits an index that holds unresolved conflict entries"
+    unborn = subprocess.run([*TASK_TICK_GIT, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"], cwd=root,
+                            capture_output=True, text=True, timeout=30,
+                            env=_task_tick_git_env(True)).returncode != 0
+    head_paths = [] if unborn else [p for p in _git_out(root, "ls-tree", "-r", "-z", "--name-only", "HEAD").split("\0") if p]
+    if unborn:
+        entries = []
+        for rec in [e for e in _git_out(root, "ls-files", "-s", "-z").split("\0") if e]:
+            meta, path = rec.split("\t", 1)
+            mode, sha, _stage = meta.split(" ")
+            entries.append(("000000", mode, "0" * 40, sha, "A", path))
+    else:
+        fields = _git_out(root, "diff-index", "--cached", "--no-renames", "--no-ext-diff", "-z", "HEAD").split("\0")
+        entries = []
+        for at in range(0, len(fields) - 1, 2):
+            meta = fields[at].lstrip(":").split(" ")
+            if len(meta) != 5:
+                return "cannot read the staged change"
+            entries.append((*meta, fields[at + 1]))
+    return install_delta_refusal(entries, head_paths)
+
+
 def writer_check(root, cfg, writer):
-    """`nogg writer-check planning|sync`: the pre-commit hook's writer verification."""
+    """`nogg writer-check planning|sync|install`: the pre-commit hook's writer verification."""
     _TASK_TICK_HOOK_INDEX[0] = True
     try:
-        refusal = _planning_writer_refusal(root) if writer == "planning" else _sync_writer_refusal(root, cfg)
+        refusal = (_planning_writer_refusal(root) if writer == "planning"
+                   else _install_writer_refusal(root) if writer == "install" else _sync_writer_refusal(root, cfg))
     except (RuntimeError, OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError,
             TaskTickRefusal) as exc:
         refusal = f"cannot be verified here ({exc})"

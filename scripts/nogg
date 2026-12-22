@@ -14636,8 +14636,8 @@ def main():
     sub.add_parser("task-tick-check",
         help="pre-commit: allow only the verified task-done checkbox among staged openspec/ changes")
     sub.add_parser("writer-check",
-        help="pre-commit: verify the live planning or sync authority behind a NOGGING_WRITER claim"
-    ).add_argument("writer", choices=("planning", "sync"))
+        help="pre-commit: verify the planning, sync or first-install authority behind a NOGGING_WRITER claim"
+    ).add_argument("writer", choices=("planning", "sync", "install"))
     ceremony_cli = ceremony_module_cli()
     ceremony_parsers = ceremony_cli.register(sub) if ceremony_cli else {}
     testing_cli = testing_module_cli()
