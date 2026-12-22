@@ -20,7 +20,7 @@
 
 ## 5. The cloud bootstrap hook
 
-- [ ] TASK-AKB-007 [standard] [security] [~20 loc: below the range, one installer fix] The cloud bootstrap hook fetches the `bd` installer from the pinned tag, not `main`, and warns on stderr, without failing, when the installed `bd` or `dolt` is not the pinned version; design Decision 6. Tests: medium (stub curl, git, bd, dolt on a temporary PATH, no network) in `scripts/hooks/session-start-cloud-bootstrap.test.sh`. Check: that file.
+- [x] TASK-AKB-007 [standard] [security] [~20 loc: below the range, one installer fix] The cloud bootstrap hook fetches the `bd` installer from the pinned tag, not `main`, and warns on stderr, without failing, when the installed `bd` or `dolt` is not the pinned version; design Decision 6. Tests: medium (stub curl, git, bd, dolt on a temporary PATH, no network) in `scripts/hooks/session-start-cloud-bootstrap.test.sh`. Check: that file.
 
 ## Dependencies
 
