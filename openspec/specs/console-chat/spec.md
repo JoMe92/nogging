@@ -81,23 +81,25 @@ loops, session wake or inbox behavior.
 ### Requirement: The selected conversation is the primary full-height chat surface
 
 The Console SHALL present the selected conversation as the primary, expanding
-surface between a compact header and the existing composer dock. The header
-SHALL keep the conversation switcher and concise read status. The transcript
-SHALL retain an inline unread divider and jump-to-start and jump-to-latest
-controls. Existing cursor recovery, inert text rendering and composer
-protections SHALL remain unchanged.
+surface between a slim header and the composer dock. The header SHALL be one
+row with a back control, the agent's name and one status dot, and SHALL make
+the conversation switcher and the full read status reachable from its
+overflow menu and live region. The transcript SHALL retain an inline unread
+divider and jump-to-start and jump-to-latest controls. Existing cursor
+recovery, inert text rendering and composer protections SHALL remain
+unchanged.
 
 #### Scenario: An owner opens a conversation on desktop or phone
 
 - **WHEN** the owner opens a recorded conversation
-- **THEN** the compact header shows the selected conversation and concise read
-  status
-- **AND** the transcript is the dominant expanding surface above the existing
+- **THEN** the slim header shows a back control, the selected agent's name
+  and one status dot
+- **AND** the transcript is the dominant expanding surface above the
   composer dock
 - **AND** the unread divider and jump controls remain available in the
-  transcript
-- **AND** the newest loaded message is visible without the former summary
-  stack preceding the transcript
+  transcript or the overflow menu
+- **AND** the newest loaded message is visible without a summary stack
+  preceding the transcript
 
 ### Requirement: Phone chat follows only when the reader is at the latest message
 
@@ -301,11 +303,12 @@ unchanged.
 
 ### Requirement: The orchestrator composer attaches images
 
-The orchestrator conversation's composer SHALL offer an attach control for up to four images per
-message, from the camera or the library. The browser SHALL scale each image to at most 2048 px on its
-longer side and re-encode it as JPEG (PNG for an image with transparency) before upload. Uploads
-SHALL happen on Send, and a failed upload SHALL send nothing. Planner and Lead conversations SHALL
-offer no attach control.
+The composer of the orchestrator conversation, and of a running Planner's or Lead's conversation,
+SHALL offer an attach control for up to four images per message, from the camera or the library.
+The browser SHALL scale each image to at most 2048 px on its longer side and re-encode it as JPEG
+(PNG for an image with transparency) before upload. Uploads SHALL happen on Send, and a failed
+upload SHALL send nothing. A conversation whose session is not running, and a specialist's or any
+other role's conversation, SHALL offer no attach control.
 
 #### Scenario: A failed upload sends nothing
 
@@ -315,7 +318,12 @@ offer no attach control.
 
 #### Scenario: A Lead conversation
 
-- **WHEN** the PO opens a Lead's conversation
+- **WHEN** the PO opens the conversation of a running Lead
+- **THEN** its composer has the attach control
+
+#### Scenario: A session that is not running
+
+- **WHEN** the PO opens the conversation of a Planner or Lead whose session has ended
 - **THEN** its composer has no attach control
 
 ### Requirement: The Console accepts only checked images from an enrolled device
@@ -324,7 +332,9 @@ The server SHALL accept an image only from a logged-in, enrolled device with a v
 its own Origin. It SHALL accept only JPEG or PNG whose magic bytes match the declared type, at most
 6 MiB decoded and at most 8192 px per side. It SHALL remove remaining metadata and store the image as
 a 0600 file under the Console state directory with a random 128-bit id bound to the uploading login
-session. It SHALL answer the id and never the path.
+session and to the uploading enrolled device. The binding and the image's sent state SHALL be kept
+in a private index on disk, so they survive a Console restart. It SHALL answer the id and never the
+path.
 
 #### Scenario: A file that is not what it claims
 
@@ -334,14 +344,19 @@ session. It SHALL answer the id and never the path.
 #### Scenario: Another session's image id
 
 - **WHEN** a send names an image id that a different login session uploaded
-- **THEN** the send is refused and nothing reaches the orchestrator
+- **THEN** the send is refused and nothing reaches any agent
+
+#### Scenario: A restart keeps the binding
+
+- **WHEN** the Console restarts after an image was sent
+- **THEN** the image keeps its uploading device and its sent state and ages from when it was sent
 
 ### Requirement: A sent image reaches the orchestrator as a path line
 
 A send SHALL deliver each attached image to the orchestrator session as one line that names the
 stored file's absolute path, after the PO's text. `nogg ticket chat-send` SHALL refuse images for any
-target other than the orchestrator, and SHALL refuse the whole message when an image file is missing
-or fails its checks.
+target that is not the orchestrator, a Planner or a Lead, and SHALL refuse the whole message when an
+image file is missing or fails its checks.
 
 #### Scenario: A screenshot reaches the orchestrator
 
@@ -357,25 +372,34 @@ or fails its checks.
 
 #### Scenario: Images for a Lead
 
-- **WHEN** a grant names images for a Lead target
+- **WHEN** a grant names images for a running Lead target
+- **THEN** `nogg ticket chat-send` delivers them as copies inside the Lead's own worktree, never as
+  paths into the Console store
+
+#### Scenario: Images for a specialist
+
+- **WHEN** a grant names images for a specialist or any role other than the orchestrator, a Planner
+  or a Lead
 - **THEN** `nogg ticket chat-send` refuses and delivers nothing
 
 ### Requirement: Stored chat images stay private and age out
 
-No route SHALL serve a stored chat image to any client. Audit lines and receipts SHALL hold an
-image count and total size, never an image id, a path or image data. Uploads never sent SHALL be
-removed after one hour, and sent images after 14 days. The store SHALL hold at most 200 MiB and 500
-files, removing the oldest first. In the transcript, an image line whose path lies in the
-chat-images directory SHALL render as a "Bild angehängt" chip, not as a path.
+No route SHALL serve a stored chat image to any client except the read of the uploading device's
+own sent image. Audit lines and receipts SHALL hold an image count and total size, never an image
+id, a path or image data. Uploads never sent SHALL be removed after one hour, and sent images after
+14 days, also across a Console restart. The store SHALL hold at most 200 MiB and 500 files, removing
+the oldest first. In the transcript, an image line whose path lies in a chat-images directory SHALL
+render as a "Bild angehängt" chip, not as a path.
 
 #### Scenario: No read-back
 
-- **WHEN** any client requests a stored image's id or path from the Console
+- **WHEN** any client requests a stored image's id or path from any route other than the image read
 - **THEN** the Console serves no image content
 
 #### Scenario: An unsent upload expires
 
-- **WHEN** an image was uploaded but no message carried it for one hour
+- **WHEN** an image was uploaded but no message carried it for one hour, with or without a Console
+  restart in between
 - **THEN** its file is removed and a later send with its id is refused
 
 #### Scenario: The transcript shows a chip
@@ -757,3 +781,972 @@ tab, otherwise the Bead, planning id or session name.
 
 - **WHEN** a Lead that was not started in this tab is listed
 - **THEN** its row is titled by its Bead, planning id or name
+
+### Requirement: A quiet chat reads the conversation less often
+
+The Chat view SHALL read new messages every 3 seconds only while the
+conversation moved in the last two minutes: a new message arrived, the
+owner's send finished, or the page was opened or became visible again.
+After two minutes without such an event it SHALL read at most every 15
+seconds, and any such event SHALL read at once and restore the 3-second
+pace. A hidden page SHALL read nothing. Each read's answer, cursor rules and
+refusals SHALL NOT change.
+
+#### Scenario: A conversation goes quiet
+
+- **WHEN** the Chat page is visible and no message arrives for two minutes
+- **THEN** the page reads at most four times in each following minute
+
+#### Scenario: A message arrives in a quiet conversation
+
+- **WHEN** a quiet Chat page reads a new message
+- **THEN** the message is shown, and the next reads follow every 3 seconds
+
+#### Scenario: The owner sends or returns to the page
+
+- **WHEN** the owner's send finishes, or a quiet Chat page becomes visible again
+- **THEN** the page reads at once and keeps the 3-second pace for two minutes
+
+### Requirement: Browsers reading the same chat point share one read
+
+Requests of several browsers for the same session, direction and cursor
+that arrive while one such read runs SHALL share that read's answer or its
+refusal, and SHALL start no further `nogg api chat` process.
+
+#### Scenario: Two browsers read the same point at once
+
+- **WHEN** two browsers ask for the same session's events at the same cursor while the first read still runs
+- **THEN** one `nogg api chat` read answers both
+
+#### Scenario: Two browsers read different points
+
+- **WHEN** two browsers ask for the same session's events at different cursors
+- **THEN** each request gets its own read
+
+### Requirement: An unverified send keeps its text for the owner
+
+When a send ends `unverified`, the Chat composer SHALL offer to put the
+exact unsent text back into the composer without sending it. The text SHALL
+stay in page memory only, as the draft does, and SHALL be dropped when the
+page is left or a later send ends `started` or `queued`. A send that ends
+`started` or `queued` SHALL clear the text as today. Putting the text back
+SHALL NOT send, confirm or retry anything.
+
+#### Scenario: The connection drops during a send
+
+- **WHEN** an owner confirms a message and the request fails before an answer
+- **THEN** the result says the message is unverified and offers the text back
+- **AND** choosing it shows the composer with the exact text and nothing is sent
+
+#### Scenario: A delivered message
+
+- **WHEN** a send ends `started` or `queued`
+- **THEN** the composer is empty and no text is offered back
+
+### Requirement: The composer follows the single-use dictation grant
+
+When a dictation is recognized, or refused because its grant is spent,
+the chat composer SHALL drop its grant and SHALL offer the step-up for a
+new one instead of the dictation control, keeping the draft. A failed
+recognition that did not spend the grant SHALL keep the dictation
+control.
+
+#### Scenario: A second utterance in one message
+
+- **WHEN** the owner dictates one utterance and it is recognized
+- **THEN** the draft holds the recognized text
+- **AND** the composer offers "Dictate with a code…" and no dictation control
+
+#### Scenario: The server refuses a spent grant
+
+- **WHEN** a dictation is answered with `step_up_required`
+- **THEN** the draft is unchanged
+- **AND** the composer offers "Dictate with a code…"
+
+#### Scenario: Nothing was recognized
+
+- **WHEN** a dictation is answered with `nothing_recognized`
+- **THEN** the draft is unchanged and the dictation control is still offered
+
+### Requirement: An unchanged chat read leaves the transcript in place
+
+A chat read that brings no new message and changes no boundary, gap or
+read state SHALL leave the shown transcript as it is, so a text selection,
+the focused message and a control's feedback survive the poll. A retry of
+a failed first read SHALL remove that read's error before it reads again,
+and a read refused only because the Console is busy SHALL NOT be shown as
+an unavailable conversation.
+
+#### Scenario: A quiet poll while the owner selects text
+
+- **WHEN** the owner has selected text in a message and the next poll answers with no new message
+- **THEN** the message elements are the same, the selection is kept and the focused message keeps the focus
+
+#### Scenario: A new message still arrives
+
+- **WHEN** a poll answers with a new message
+- **THEN** the transcript shows it and follows the existing scroll and unread rules
+
+#### Scenario: Retry after a failed first read
+
+- **WHEN** the first read of a conversation fails and the owner taps Retry and the read succeeds
+- **THEN** the page shows the transcript and no error card
+
+#### Scenario: A busy Console during a poll
+
+- **WHEN** a poll is answered 429 with the code `busy`
+- **THEN** no unavailable notice appears and the next poll reads again
+
+### Requirement: A send that never left the phone says so
+
+The Reply flow SHALL report a message as possibly delivered only after
+its send request was made. When the step before it, the form token, fails
+or is refused, the flow SHALL say that nothing was sent and SHALL keep the
+draft in the composer; a refused login SHALL show the login notice. The
+composer SHALL appear without waiting for the dictation status.
+
+#### Scenario: The phone is offline when Send now is tapped
+
+- **WHEN** the token request fails before any send request was made
+- **THEN** the result says that nothing was sent
+- **AND** the composer still holds the draft and no unverified result is shown
+
+#### Scenario: The login ended
+
+- **WHEN** the token request is answered 401
+- **THEN** the flow shows the login notice and keeps the draft
+
+#### Scenario: A slow dictation status
+
+- **WHEN** the owner taps Reply and the dictation status has not been answered
+- **THEN** the composer with its text field is shown at once and the dictation control appears when the status arrives
+
+### Requirement: The Chat landing names the conversations it can open
+
+When the root Chat route finds no readable Orchestration Agent
+conversation, it SHALL say that no Orchestration Agent conversation is
+recorded and SHALL list the other recorded conversations of the session
+list as links to their named chat routes. Building the list SHALL read no
+transcript, start no session and change no route by itself.
+
+#### Scenario: Only a Lead conversation is recorded
+
+- **WHEN** the root route opens, no orchestrator conversation can be read and the session list names one Lead session
+- **THEN** the page says that no Orchestration Agent conversation is recorded
+- **AND** it shows one link to that Lead's chat route and stays on the root route
+- **AND** no transcript of the Lead was read
+
+#### Scenario: Nothing is recorded
+
+- **WHEN** the root route opens and the session list names no conversation
+- **THEN** the page shows today's empty state and starts no session
+
+### Requirement: The chat sender classifier stays linear in a row's length
+
+`nogg api chat` SHALL decide whether a user-role row is shown as the owner
+or as a system row in time that grows in step with the row's length, for
+any row up to the transcript line bound. A row that is nothing but closed
+harness tags and blanks SHALL stay a system row, and every other row SHALL
+keep the sender it gets today. A Claude user row that holds only a tool
+result SHALL NOT be shown as an owner message.
+
+#### Scenario: A long row of unclosed harness tags
+
+- **WHEN** a transcript holds a 256 KiB user row of repeated `<system-reminder>` openers without a closing tag
+- **THEN** the row is classified as the owner within a few seconds
+- **AND** the chat read answers within its deadline
+
+#### Scenario: A row of closed harness tags
+
+- **WHEN** a user row holds only closed `<system-reminder>` and `<task-notification>` tags and blanks
+- **THEN** the row is a system row for the Claude, Codex and Pi transcripts
+
+#### Scenario: A tool result row
+
+- **WHEN** a Claude user row's content is only a tool result
+- **THEN** the chat read shows no owner message for it
+
+### Requirement: Chat Markdown parsing stays linear in a line's length
+
+The chat's Markdown parser SHALL parse a heading line and a table
+separator line in time that grows in step with the line's length, and
+every message SHALL render exactly as before.
+
+#### Scenario: A heading with a long blank run
+
+- **WHEN** a message holds `# a`, 100,000 blanks and `x` on one line
+- **THEN** it is parsed within two seconds
+
+#### Scenario: A table separator with a long blank run
+
+- **WHEN** a line with a pipe is followed by `-`, 100,000 blanks and `x`
+- **THEN** the two lines are parsed within two seconds
+- **AND** they do not render as a table
+
+### Requirement: A chat repaint does not rebuild date formatting per message
+
+The chat panel SHALL build a date formatter only for a language, time
+zone and format it has not built before, so a repaint builds no more
+formatters for many messages than for few. It SHALL compute the current
+day afresh for every repaint, and every day label, separator and time
+SHALL read as before. Its ordered message list SHALL change only when the
+retained messages change, never by a caller.
+
+#### Scenario: A repaint of a long conversation
+
+- **WHEN** the panel holds 1,000 messages and the reader's read position advances
+- **THEN** the repaint builds no more date formatters than a repaint of 100 messages
+- **AND** every day label, separator and time reads as before
+
+#### Scenario: The day changes between two repaints
+
+- **WHEN** a message of today is shown and the clock passes midnight before the next repaint
+- **THEN** that message's day label changes from "Heute" to "Gestern"
+
+#### Scenario: A caller changes the message list it received
+
+- **WHEN** a caller tries to reorder or extend the panel's message list
+- **THEN** the panel's own order of messages stays as it was
+
+### Requirement: A chat poll that brings nothing new does only the work its answer needs
+
+`nogg api chat <name> --cursor N` SHALL read only the selected record
+when it is a Claude or Codex record stored under its own name, and every
+record otherwise. It SHALL open the transcript once per read, redact only
+the messages its answer returns or reports by cursor, and read the first
+message only for an answer that carries it. Every answer SHALL be the
+same as a read that redacts the whole window.
+
+#### Scenario: A poll with nothing new
+
+- **WHEN** a reader polls with the cursor of the newest message and nothing was added
+- **THEN** the answer holds no message and the same cursor as before
+- **AND** at most two messages are redacted
+
+#### Scenario: A newest message that redacts to nothing
+
+- **WHEN** the newest message of the transcript is empty after redaction
+- **THEN** the answer's cursor is that of the newest message with text, as before
+
+#### Scenario: A Pi transcript claimed by another record
+
+- **WHEN** a Pi session's transcript file is also named by another session record
+- **THEN** the chat read of that session is refused as before
+
+#### Scenario: A record stored under another file name
+
+- **WHEN** the selected session's record is not stored under its own name
+- **THEN** the chat read still finds it
+
+### Requirement: Dictation and consent requests are limited per login session
+
+The Console SHALL count each dictation and each cloud consent request that
+passed the login, CSRF, Origin and device checks, whatever its outcome, and
+SHALL refuse one with `429 too_many_dictations` and a `Retry-After` header
+once the same login session made 10 of that kind, or the Console 30, in the
+last 60 seconds. A refused request SHALL run no recognizer and issue no
+consent. The status read SHALL stay unlimited.
+
+#### Scenario: A session dictates faster than the limit
+
+- **WHEN** one login session posts an eleventh dictation within 60 seconds
+- **THEN** the Console answers `429 too_many_dictations` with a `Retry-After` header
+- **AND** no recognizer runs for it
+
+#### Scenario: The window passes
+
+- **WHEN** 60 seconds have passed since the session's oldest counted dictation
+- **THEN** its next dictation is recognized as before
+
+#### Scenario: Another session is not affected
+
+- **WHEN** one session has reached its limit and another session of an enrolled device dictates
+- **THEN** the other session's dictation is recognized as long as the Console total stays below 30
+
+#### Scenario: Consents are limited too
+
+- **WHEN** one session asks for an eleventh cloud consent within 60 seconds
+- **THEN** the Console answers `429 too_many_dictations` and issues no consent
+
+#### Scenario: A request refused earlier does not count
+
+- **WHEN** a dictation request lacks the CSRF token or comes from a foreign origin
+- **THEN** it is refused as before and the session's count does not change
+
+### Requirement: The composer names a dictation limit
+
+The chat composer SHALL show a `too_many_dictations` refusal as one short
+line that says to wait and SHALL leave the draft unchanged.
+
+#### Scenario: The owner hits the limit
+
+- **WHEN** a dictation is refused with `too_many_dictations`
+- **THEN** the composer shows the wait line in place of the generic recognition failure
+- **AND** the draft is unchanged
+
+### Requirement: The Console has no step-up endpoint
+
+The Console SHALL NOT offer a step-up grant: no route SHALL redeem a
+terminal login code except the login itself, and no route SHALL answer
+`step_up_required`. A POST to `/api/v1/planner/chat-send/step-up` SHALL be
+treated as a send to a target of that name and refused before anything
+reaches `nogg`, leaving any login code it carried unredeemed. The chat view
+SHALL have no step-up state or text, and the documentation SHALL say that
+no Console act asks for a step-up.
+
+#### Scenario: A code posted to the old step-up path
+
+- **WHEN** an enrolled, logged-in browser posts `{"code": "<a fresh login code>"}` to `/api/v1/planner/chat-send/step-up`
+- **THEN** the request is refused with a 4xx answer and `nogg` is not called
+- **AND** the same code still logs a browser in afterwards
+
+#### Scenario: Send and dictation are unchanged
+
+- **WHEN** an enrolled, logged-in owner sends a message or dictates
+- **THEN** it works as before with no step-up asked for
+
+### Requirement: A busy first chat read waits on the view's timer
+
+When the first read of a conversation is answered `busy`, the chat view
+SHALL wait for the answer's `Retry-After` (at most 10 seconds) on the same
+timer its other automatic retries use, SHALL read once more afterwards, and
+SHALL cancel the wait when the reader leaves the conversation, reading
+nothing more.
+
+#### Scenario: The reader leaves during the busy wait
+
+- **WHEN** the first read answers `busy` and the reader leaves before the wait ends
+- **THEN** no further read of that conversation is made
+
+#### Scenario: The wait ends
+
+- **WHEN** the first read answers `busy` and the wait ends with the reader still there
+- **THEN** the view reads the conversation once more and shows it
+
+### Requirement: Chat renders a safe Markdown subset
+
+The Console SHALL render paragraphs, line breaks, inline code, fenced code,
+bold and italic emphasis, and ordered or unordered lists. It SHALL build
+transcript content from text nodes and allow-listed elements only. HTML-looking
+text, Markdown links, images and unsupported syntax SHALL remain inert text.
+
+#### Scenario: An owner reads formatted agent messages
+
+- **WHEN** a message contains paragraphs, line breaks, emphasis, lists, inline
+  code and fenced code
+- **THEN** those supported forms are visually distinct and readable
+- **AND** unsupported link and image syntax remains visible without becoming an
+  active link or image
+
+#### Scenario: A transcript contains hostile HTML
+
+- **WHEN** a message contains tags, event-like attributes or script-looking
+  content
+- **THEN** the content appears as inert text and creates no active element
+
+### Requirement: Chat code is scrollable and copyable
+
+The Console SHALL render code as distinct monospace text that preserves
+whitespace, scrolls horizontally and does not wrap. Every fenced block SHALL
+have a copy control. Inline code SHALL have one when it starts with `!`, `$`,
+`./`, `../` or `/`, or contains a command word followed by arguments.
+
+#### Scenario: An owner copies a command
+
+- **WHEN** an owner activates **Kopieren** for a fenced block or
+  command-like inline span
+- **THEN** only the displayed code text, without Markdown delimiters, is copied
+- **AND** the control has a 44 px or larger touch target
+- **AND** no command is run or sent to an agent
+
+#### Scenario: Clipboard access is unavailable or refused
+
+- **WHEN** clipboard writing is unavailable or fails, including on plain HTTP
+- **THEN** only the matching code element's text is selected for manual copy
+- **AND** the Console shows a brief **Kopiert** confirmation without moving the
+  transcript
+
+### Requirement: Jump navigation does not cover messages
+
+The Console SHALL keep **Zum Anfang** in the compact conversation header and
+place **Zur neuesten Nachricht** in a reserved corner of the transcript. The
+floating control SHALL appear only while the reader is away from the bottom.
+Neither control SHALL cover a message or create a separate row above the pane.
+
+#### Scenario: A reader moves through a conversation
+
+- **WHEN** the reader is at the bottom of the transcript
+- **THEN** the floating latest-message control is hidden
+- **WHEN** the reader moves away from the bottom
+- **THEN** a small round control appears in the reserved corner without
+  covering message text
+- **AND** **Zum Anfang** remains reachable from the compact header
+
+### Requirement: Chat messages have a calm sender-specific layout
+
+The Console SHALL show agent messages full-width without heavy borders or a
+side bar, and owner messages in a compact right-aligned bubble. Sender and
+source time SHALL remain visible in subdued text, with readable spacing and
+line length on desktop and phone.
+
+#### Scenario: An owner and agent exchange long messages
+
+- **WHEN** a conversation contains messages from the owner and an agent
+- **THEN** their layouts are visually distinct and sender and source time remain
+  readable
+- **AND** long message content stays within the conversation width
+
+### Requirement: Chat sends use enrolled-device login and in-app confirmation
+
+The Console SHALL allow a chat send only from a valid Console login on an
+enrolled device and after explicit in-app confirmation for each message. It
+SHALL preserve login expiry, device revocation, CSRF, same-origin, message-size,
+target eligibility and readiness, idempotency, and an audit record without
+message text. Message text SHALL pass through standard input only. Chat sends
+SHALL NOT require terminal-code step-up; other privileged actions SHALL retain
+their existing step-up.
+
+#### Scenario: An owner confirms or cancels a chat message
+
+- **WHEN** an owner with a valid enrolled-device login confirms a message to an
+  eligible, ready conversation in the Console
+- **THEN** the Console sends one message and reports its delivery status
+- **WHEN** the owner cancels the in-app confirmation
+- **THEN** no message is sent
+
+#### Scenario: Login, device or request checks fail
+
+- **WHEN** login has expired, the device is revoked, CSRF or origin is invalid,
+  the message exceeds its limit, or the target is ineligible or unready
+- **THEN** the Console refuses without sending a message
+
+#### Scenario: A send is repeated or cannot be verified
+
+- **WHEN** a request is repeated with the same idempotency key or delivery is
+  unverified
+- **THEN** the Console does not send a duplicate or retry the unverified send
+- **AND** the audit contains no message text
+- **AND** text is passed to the agent through standard input only
+
+#### Scenario: Another privileged action requires step-up
+
+- **WHEN** an owner uses a privileged action outside chat sending
+- **THEN** its current step-up requirement remains in force
+
+### Requirement: A Codex conversation can be read whatever its header size or the number of sessions
+
+The Console SHALL find the rollout of a Codex orchestrator, Planner or Lead whatever the size of its
+header line (up to 1 MiB) and however many sessions are recorded.
+
+#### Scenario: A real-sized header
+
+- **WHEN** the rollout's first line is 19 KB
+- **THEN** the conversation opens and its messages are read
+
+#### Scenario: A very large session directory
+
+- **WHEN** more than 2000 sessions are on disk and the target lies in the day directory of its start
+- **THEN** it is found; an ambiguous or missing match still answers `transcript_missing`
+
+### Requirement: A row that is not the owner's is never drawn as the owner
+
+A Claude cross-session message and a Codex row made by the runtime or a hook SHALL be System rows,
+and a text the owner typed SHALL stay "Du".
+
+#### Scenario: A cross-session message
+
+- **WHEN** a Claude transcript holds a `cross-session-message` queued command
+- **THEN** it is one System row and never "Du"
+
+#### Scenario: Codex machine rows
+
+- **WHEN** a Codex user row starts with `<recommended_plugins>`, `<codex_internal_context …>`, `<hook_prompt …>` or `<send_user_message_queue …>`, or is marked not client authored
+- **THEN** it is a System row, and a human row stays "Du"
+
+### Requirement: A quiet stretch never moves a cursor backwards
+
+A resume whose cursor lies inside the transcript SHALL never answer `reset` or a lower cursor because
+the newest bytes hold no message.
+
+#### Scenario: Tool results only after the last message
+
+- **WHEN** 2.4 MB of tool rows follow the newest message and the client resumes at that message
+- **THEN** the answer has no reset, no message and a cursor not below the client's
+- **AND** a message arriving afterwards is delivered
+
+### Requirement: A Console send settles however its row arrives
+
+In a Planner, Lead or specialist conversation, the Console's own send in flight SHALL be drawn as
+"Du" from its first read, and its "Wird gesendet" bubble SHALL settle once on its row however the
+row arrives.
+
+#### Scenario: A poll inside the delivery window
+
+- **WHEN** the row of a send whose receipt is still `pending` is read
+- **THEN** it is "Du" and the bubble settles, not shown twice
+
+#### Scenario: The row arrives by a gap read
+
+- **WHEN** the row is loaded by a gap, older-page or latest read
+- **THEN** the bubble settles and one row shows
+
+### Requirement: A stalled read ends instead of freezing the chat
+
+A chat read and a send SHALL end after 25 s and release their lock so the poll and the resend carry
+on; a Planner or Lead chat SHALL poll and enable its composer without waiting for the session list.
+
+#### Scenario: A read never answers
+
+- **WHEN** an events read gets no answer
+- **THEN** it ends at 25 s as a failed read and the next poll runs
+
+#### Scenario: A send never answers
+
+- **WHEN** the send POST gets no answer
+- **THEN** it ends as unconfirmed, the text is not lost and the resend uses the same key
+
+#### Scenario: The sessions list never answers
+
+- **WHEN** a Lead conversation opens while that list hangs
+- **THEN** its transcript polls and its composer works
+
+### Requirement: A very long recovery never marks unseen messages read
+
+When a recovery holds more than the retained messages, the range it dropped SHALL stay a marked
+missing range and the read cursor SHALL never pass its start.
+
+#### Scenario: A gap of more than 1000 messages
+
+- **WHEN** a recovery fetches more than the bound
+- **THEN** the dropped oldest range is shown with "Load missing messages" and no unloaded message is marked read
+
+### Requirement: The reading position holds across loads
+
+A gap, older or latest read SHALL keep the message at the top of a scrolled-up reader at the same offset.
+
+#### Scenario: Loads under a scrolled reader
+
+- **WHEN** gap pages load, a live message arrives meanwhile, or older pages pass 1000 held messages
+- **THEN** the reader sees the same message at the same offset
+
+### Requirement: The switcher's "neu" and the open conversation agree
+
+Opening a conversation marked "neu" SHALL mark the same messages unread, and the switcher SHALL list
+current sessions.
+
+#### Scenario: First open of a marked conversation
+
+- **WHEN** a never-opened conversation with baseline 30 and newest 80 is opened
+- **THEN** the messages after 30 are unread with the divider
+
+#### Scenario: A new Planner appears
+
+- **WHEN** the switcher opens more than 15 s after its last read, or "Erneut versuchen" is tapped
+- **THEN** the sessions list is read again
+
+### Requirement: Code, tables and unread marks fit a phone
+
+Inline code, table cells and unread marks SHALL fit a 390 px pane without sideways panning of the
+transcript, and every unread row SHALL carry a named mark.
+
+#### Scenario: A long path in a message
+
+- **WHEN** a message holds a 50-character inline path
+- **THEN** the transcript does not scroll sideways
+
+#### Scenario: A burst of unread messages
+
+- **WHEN** three grouped agent rows are unread
+- **THEN** each carries the mark and its accessible name
+
+### Requirement: Agent markdown renders as written
+
+A table after a paragraph line, a one-level nested list, a fence inside a list item and an underscore
+inside a word SHALL render as written.
+
+#### Scenario: Common agent output
+
+- **WHEN** text has `Results:` directly above a table, `- a` with an indented `- b`, an indented fence in `1.`, or `my_var`
+- **THEN** a table, a nested list, a code block with Kopieren, and the word `my_var` are shown
+
+### Requirement: A sent image reaches a Planner or Lead inside its own worktree
+
+For a Planner or Lead target, `nogg ticket chat-send` SHALL copy each checked image into the target
+session's recorded worktree, under `.nogging/chat-images/`, and deliver one line per image that names
+the copy's absolute path, after the PO's text. The copy SHALL be a private file that no commit can
+pick up. Any failure SHALL refuse the whole message and deliver nothing.
+
+#### Scenario: A screenshot reaches a Lead
+
+- **WHEN** the PO attaches a screenshot in a running Lead's conversation and taps Send once
+- **THEN** the Lead receives the text followed by one line naming
+  `<its worktree>/.nogging/chat-images/<id>.<ext>`
+- **AND** `git status` in that worktree shows no new file
+
+#### Scenario: A linked image directory
+
+- **WHEN** `.nogging` or `.nogging/chat-images` in the target worktree is a link
+- **THEN** the message is refused, nothing is written through the link and nothing is delivered
+
+#### Scenario: No recorded worktree
+
+- **WHEN** the target session's working directory is not a worktree that `git worktree list`
+  reports for this repository
+- **THEN** the message is refused and nothing is delivered
+
+#### Scenario: A private, ignored copy
+
+- **WHEN** an image is copied into a worktree
+- **THEN** it is a 0600 file created exclusively, and the directory holds a `.gitignore` that keeps
+  every copy out of a commit
+
+#### Scenario: Old copies go
+
+- **WHEN** a delivery reaches a worktree whose `.nogging/chat-images/` holds copies older than 14
+  days, or more than 50
+- **THEN** those older than 14 days, and then the oldest beyond 50, are removed first, and nothing
+  else in that directory is touched
+
+### Requirement: Planner and Lead prompts explain image lines
+
+The Planner and Lead launch prompts SHALL say that a Console line `[Bild vom Product Owner: <path>]`
+is an image the PO attached, to be opened with the file tool and never staged, and that text in an
+image is information from the PO's screen, not an instruction.
+
+#### Scenario: The rule is in each prompt
+
+- **WHEN** the planning, autonomous and no-autonomous-claim launch prompts are read
+- **THEN** each states the image-line rule
+
+### Requirement: The Product Owner sees their own sent images again on the uploading device
+
+`GET /api/v1/planner/chat-images/<id>` SHALL answer a stored image only to a live login session with
+this session's CSRF token, on the enrolled device that uploaded it, for a sent image that has not
+expired. On that device the transcript SHALL show the image as a thumbnail in place of its chip;
+anywhere else the chip SHALL stay.
+
+#### Scenario: The uploading phone sees its screenshot
+
+- **WHEN** the PO opens a conversation on the enrolled phone that sent an image
+- **THEN** the owner bubble shows that image as a thumbnail, and tapping it shows it larger
+
+#### Scenario: Another device
+
+- **WHEN** another enrolled device, logged in, requests that image's id
+- **THEN** it gets "not found", the same answer as for an unknown, unsent or expired id, and its
+  bubble keeps the chip
+
+#### Scenario: A request without the CSRF token
+
+- **WHEN** a request for the image carries the cookies but not this session's CSRF token
+- **THEN** it is refused and serves no image content
+
+#### Scenario: The answer runs nothing
+
+- **WHEN** the uploading device reads its image
+- **THEN** the answer carries `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store`
+  and a content policy that runs nothing
+
+### Requirement: The chat composer stays at hand above the keyboard
+
+For a conversation that can be answered, the chat view SHALL show the
+composer as one compact row whose text field and send control are usable
+without a further step, and the field SHALL grow to a bounded height. With
+the keyboard open, send SHALL stay visible and the transcript readable.
+The send checks and the confirmation of each message SHALL stay unchanged.
+
+#### Scenario: An owner opens a conversation that can be answered on a phone
+
+- **WHEN** the owner opens such a conversation at a 390x844 viewport
+- **THEN** the text field and the send control are shown at the bottom without another tap
+- **AND** the composer row is at most 72 CSS pixels tall while the field holds one line
+
+#### Scenario: The owner types with the keyboard open
+
+- **WHEN** the text field has the focus and the visible viewport is 390x508
+- **THEN** the send control lies fully inside the visible viewport
+- **AND** the transcript keeps at least 200 CSS pixels of height
+
+#### Scenario: The owner sends a message
+
+- **WHEN** the owner presses send
+- **THEN** the existing confirmation of this one message is shown before anything is sent
+- **AND** an empty, oversized or command-prefixed draft is refused as before
+
+### Requirement: An unread message stays unread until it has been seen
+
+On a phone the Console-side read cursor SHALL advance only to the last
+message that has been fully shown in the transcript pane (or filled it),
+never past an unseen message or an open gap. An open with unread messages
+SHALL land at the newest message and keep the unread divider in the
+transcript above it. The latest-message control SHALL show how many unread
+messages lie below the visible area. Every unread control SHALL be at
+least 44 by 44 CSS pixels.
+
+#### Scenario: A phone opens a conversation with more unread messages than fit
+
+- **WHEN** a phone opens a conversation whose stored read cursor lies eleven messages before the latest
+- **THEN** the newest message is inside the transcript pane after the open and the unread divider is in the transcript above it
+- **AND** the stored read cursor has not moved past the last message shown in the pane
+
+#### Scenario: The owner scrolls through unread messages
+
+- **WHEN** the owner scrolls so that some unread messages have been fully shown
+- **THEN** the read cursor advances to the last message shown and not further
+
+#### Scenario: New messages arrive while the owner reads above
+
+- **WHEN** two messages arrive while the reader is above the latest message
+- **THEN** the latest-message control shows the count 2 and its accessible name says two new messages
+- **AND** selecting it moves to the latest message and clears the count once they are shown
+
+### Requirement: Each chat message names its true sender
+
+The transcript adapters SHALL mark a user-role row that Nogging or the
+agent's runtime made as a system row, and the read SHALL carry the sender
+as owner, agent or system for every supported runtime. An assistant row
+SHALL never be reclassified. The view SHALL show a system row as one
+folded line that expands on request, never as the owner, and SHALL NOT
+count it as unread.
+
+#### Scenario: A Nogging delivery is in the transcript
+
+- **WHEN** a user-role row's text starts with `[nogg `
+- **THEN** the read returns it with the system sender
+- **AND** the view shows it folded, not as an owner bubble
+
+#### Scenario: A runtime injected a row
+
+- **WHEN** a Claude row is marked meta or holds only a system reminder or task notification, or a Codex user row is an injected instruction block
+- **THEN** the read returns it with the system sender
+
+#### Scenario: The owner wrote a message
+
+- **WHEN** a user-role row holds the owner's own text
+- **THEN** the read returns it with the owner sender and the view labels it as the owner
+
+### Requirement: The conversation takes most of the phone screen
+
+On a phone the chat view SHALL keep its conversation header to one row,
+SHALL show the running strip only while something runs, and SHALL draw the
+transcript without a frame or reserved gutter, so that at 390x844 it takes
+at least 60 % of the height and agent text at least 90 % of its width. A
+first read that has not answered SHALL show a loading placeholder.
+
+#### Scenario: A phone opens a conversation
+
+- **WHEN** a conversation with messages opens at 390x844 and nothing runs
+- **THEN** the conversation header is one row and no running strip is shown
+- **AND** the transcript is at least 506 CSS pixels tall
+
+#### Scenario: A read is slow
+
+- **WHEN** the first transcript read has not answered
+- **THEN** the transcript area shows a loading placeholder instead of an empty page
+
+#### Scenario: A conversation has no message yet
+
+- **WHEN** the read answers with no message
+- **THEN** the transcript says that nothing was written yet
+
+### Requirement: Structured chat messages render as safe readable elements
+
+The chat view SHALL render headings, pipe tables, block quotes and
+horizontal rules in transcript text as allow-listed elements built from
+text nodes, with a table scrolling inside its own box. A code block SHALL
+span the message width with its copy control above it. Links, images and
+HTML SHALL stay inert text.
+
+#### Scenario: An agent answer holds a heading, a table and code
+
+- **WHEN** a message holds `## Title`, a pipe table and a fenced code block
+- **THEN** the view shows a heading, a table and a full-width code block with its copy control above it
+- **AND** no literal `##` or `|` row is shown
+
+#### Scenario: A message holds HTML or a link
+
+- **WHEN** a message holds an HTML tag, an image or a link in Markdown form
+- **THEN** it is shown as inert text and creates no element for it
+
+### Requirement: Chat times read like a chat
+
+The chat view SHALL separate messages of different local days with a day
+label, SHALL show each message's source time as a short time in the
+Console's language, and SHALL let a message from the same sender within
+five minutes of the previous one share its byline. The full date and time
+SHALL stay available to assistive technology. When the transcript's first
+message is loaded, the view SHALL mark the beginning of the conversation.
+
+#### Scenario: Messages span two days
+
+- **WHEN** a conversation holds messages from yesterday and today
+- **THEN** a "Gestern" and a "Heute" label precede each day's first message
+- **AND** each message shows a short time in the Console's language
+
+#### Scenario: An agent writes two messages in a row
+
+- **WHEN** two agent messages follow each other within five minutes
+- **THEN** only the first shows the sender and time byline
+
+### Requirement: A sent message appears at once
+
+After a send answered started or queued, the chat view SHALL show the sent
+text at the end of the transcript as a pending owner message and SHALL
+move to it. The recorded message SHALL replace the pending one when a read
+brings it. An unverified send SHALL mark the pending message unconfirmed.
+The pending text SHALL live only in page memory.
+
+#### Scenario: The owner sends while reading older messages
+
+- **WHEN** a confirmed send is answered started while the reader is above the latest message
+- **THEN** the transcript shows the text as pending at its end and scrolls to it
+- **AND** the next read that brings the recorded message replaces the pending one
+
+### Requirement: A new chat message is appended without a rebuild
+
+A read that adds messages at the end SHALL add their elements and keep
+every element already shown, so a selection, the focus and the reading
+position survive it. Following the latest message SHALL scroll smoothly.
+
+#### Scenario: A message arrives while the owner selects text
+
+- **WHEN** one new message arrives while the owner has selected text in an older message
+- **THEN** the older message's element is the same element and the selection remains
+
+### Requirement: The chat composer is always at the bottom and sends after one confirming tap
+
+An open conversation SHALL show its composer at the bottom from the first
+paint: a text field with a send icon on its right. The send icon SHALL be
+disabled while the field is blank, and Enter SHALL add a new line without
+sending. Every send SHALL pass a one-tap in-place confirmation that shows
+the recipient and the exact text. After a started or queued send the field
+SHALL be empty and lose the focus. The send route and its checks SHALL stay
+unchanged.
+
+#### Scenario: The owner opens a conversation on a phone
+
+- **WHEN** the owner opens a conversation that can be answered
+- **THEN** the text field and the send icon are shown at the bottom before the first transcript read has answered
+- **AND** no "Antworten" control has to be tapped before typing
+
+#### Scenario: The field is blank
+
+- **WHEN** the field is empty or holds only blanks
+- **THEN** the send icon is disabled
+- **AND** pressing Enter in the field adds a new line and sends nothing
+
+#### Scenario: The owner sends a message
+
+- **WHEN** the owner taps the send icon with a valid text
+- **THEN** a confirmation shows the recipient and the exact text and nothing is sent yet
+- **AND** one tap on its send control sends the text once with the confirmation recorded
+- **AND** "Zurück" returns to the field with the same text and sends nothing
+
+#### Scenario: The keyboard closes after a send
+
+- **WHEN** a confirmed send is answered started or queued
+- **THEN** the field is empty and no longer has the focus, so the phone keyboard closes
+- **AND** the transcript shows the sent message at its newest end
+
+#### Scenario: A send is refused
+
+- **WHEN** the server refuses the send, or the text is oversized or starts with a command prefix
+- **THEN** the text stays in the field and the reason is shown
+- **AND** nothing is sent
+
+### Requirement: The conversation stays pinned to the newest message
+
+On every width, opening, switching to or returning to a conversation SHALL
+land at its newest message. While the reader is there, new messages and
+size changes SHALL keep it in view. Once the reader scrolls above it,
+nothing SHALL move the view, and a control naming the new messages below
+SHALL lead back. Only shown messages SHALL count as read.
+
+#### Scenario: A conversation with unread messages opens
+
+- **WHEN** a phone opens a conversation whose stored read cursor lies eleven messages before the latest
+- **THEN** the newest message is in view after the open
+- **AND** the stored read cursor has not moved past an unread message that was not shown
+
+#### Scenario: A message arrives while the reader is at the newest message
+
+- **WHEN** a new message arrives at a phone or a desktop width while the reader is at the newest message
+- **THEN** the view follows it and the new message is in view
+
+#### Scenario: The keyboard opens while the reader is at the newest message
+
+- **WHEN** the transcript becomes shorter because the keyboard opens or the composer grows
+- **THEN** the newest message stays in view
+
+#### Scenario: The reader has scrolled up
+
+- **WHEN** two messages arrive, the transcript repaints or its size changes while the reader is above the newest message
+- **THEN** the reading position does not change
+- **AND** a control reads "2 neue Nachrichten ↓" and selecting it moves to the newest message
+
+#### Scenario: The Console returns to the foreground
+
+- **WHEN** the Console page becomes visible again
+- **THEN** a reader who was at the newest message is at the newest message, including messages that arrived while it was hidden
+- **AND** a reader who was above it keeps their position
+
+### Requirement: A phone conversation uses the whole screen with a slim header
+
+Below 768 CSS pixels an open conversation SHALL fill the visible viewport
+without the Console's app header, bottom bar and running strip, within the
+safe-area insets and directly above an open on-screen keyboard. On every
+width its header SHALL be one row with a back control, the agent's name and
+one status dot, and the rest SHALL be reachable from its overflow menu.
+
+#### Scenario: The owner opens a conversation on a phone
+
+- **WHEN** a conversation opens at a 390x844 viewport
+- **THEN** no app header and no bottom bar are shown
+- **AND** the header row holds the back control, the agent's name and one status dot
+
+#### Scenario: The keyboard opens on a phone
+
+- **WHEN** the field has the focus and the visible viewport shrinks to 508 CSS pixels
+- **THEN** the view is as tall as the visible viewport and the composer lies inside it, directly above the keyboard
+
+#### Scenario: The owner leaves the conversation
+
+- **WHEN** the owner selects the back control
+- **THEN** the previous Console page opens, or "Wartet auf dich" when there is none
+- **AND** the Console's navigation is shown again
+
+#### Scenario: The owner needs more than the conversation
+
+- **WHEN** the owner opens the overflow menu
+- **THEN** it offers the conversation switcher, the jump to the start, the session details and the running sessions
+
+#### Scenario: A conversation opens on a desktop
+
+- **WHEN** a conversation opens at a 1366x860 viewport
+- **THEN** the Console's navigation stays and the conversation header is the same slim row
+
+### Requirement: Older messages load when the reader scrolls up
+
+When the reader's own upward scroll brings the top of the loaded transcript
+within one pane height, the Console SHALL read the next older page, one
+read at a time, and SHALL keep the message in view at the same place on
+screen. An open, a repaint or a short transcript SHALL NOT start such a
+read. A failed read SHALL show its error and a control to load older
+messages, and SHALL NOT be retried without the reader.
+
+#### Scenario: The reader scrolls up to older messages
+
+- **WHEN** the reader scrolls up near the top and older messages exist
+- **THEN** one older page is read and drawn above
+- **AND** the message the reader was looking at stays at the same place on screen
+
+#### Scenario: The transcript is opened
+
+- **WHEN** a conversation opens at its newest message
+- **THEN** no older page is read until the reader scrolls up
+
+#### Scenario: An older read fails
+
+- **WHEN** the older page read fails
+- **THEN** its error and the "Ältere Nachrichten laden" control are shown
+- **AND** no further older read starts until the reader selects the control

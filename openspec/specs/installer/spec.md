@@ -187,15 +187,17 @@ same verdict, without running the checks twice, and SHALL exit with
 
 ### Requirement: Installer reports an unusable hook path
 
-When the target repository has `core.hooksPath` set so that Git will not read
-`.git/hooks`, the installer SHALL warn that the two SpecForge git hooks
-(`pre-commit`, `commit-msg`) will not run, rather than failing silently.
+When `core.hooksPath` resolves to a path other than this repository's
+`.beads/hooks` or `.git/hooks`, the installer SHALL leave it unchanged and warn
+that Nogging's local Git hooks are not active. The warning SHALL identify the
+configured path and point to the documented recovery guidance.
 
 #### Scenario: core.hooksPath diverts Git hooks
 
-- **WHEN** `init` runs in a repository whose `core.hooksPath` points outside `.git/hooks`
-- **THEN** the installer completes
-- **AND** it prints a warning that the `pre-commit` and `commit-msg` boundary hooks are not active
+- **WHEN** `init` runs in a repository whose `core.hooksPath` points outside
+  `.git/hooks` and `.beads/hooks`
+- **THEN** the configured value and files in that directory remain unchanged
+- **AND** the installer warns that Nogging's local Git hooks are not active
 
 ### Requirement: The installer renders a per-repository orchestrator service
 
@@ -946,3 +948,102 @@ SHALL remove only the settings entry whose command names that hook.
 
 - **WHEN** `update` runs a second time
 - **THEN** no file or settings entry changes
+
+### Requirement: Installer composes hooks with the active Beads hook path
+
+When Git's `core.hooksPath` resolves to the repository's `.beads/hooks`, the
+installer SHALL make Nogging's `pre-commit`, `commit-msg`, `pre-push` and
+`pre-rebase` checks run from that active directory. It SHALL preserve the
+existing Beads hook behavior and invoke it exactly once before the corresponding
+Nogging check. If either hook refuses, Git SHALL receive a nonzero result.
+Installation SHALL be idempotent and SHALL NOT overwrite an unrecognized hook
+or change `core.hooksPath`.
+
+#### Scenario: Beads and Nogging pre-commit hooks both run
+
+- **WHEN** Git uses this repository's `.beads/hooks` and the installer runs
+- **AND** `.beads/hooks/pre-commit` contains the Beads-managed hook
+- **THEN** a commit runs the Beads hook once before Nogging's pre-commit check
+- **AND** the commit is refused if either hook returns nonzero
+
+#### Scenario: Missing Beads hook receives the Nogging check
+
+- **WHEN** Git uses this repository's `.beads/hooks`
+- **AND** no pre-push hook exists there
+- **THEN** a push runs Nogging's pre-push check from the active hook directory
+
+#### Scenario: Repeated installation does not duplicate hooks
+
+- **WHEN** the installer runs more than once with the same Beads hook setup
+- **THEN** each existing hook behavior still runs exactly once
+- **AND** Git configuration and unrecognized hook files retain their contents
+
+#### Scenario: Ambiguous hook ownership refuses without mutation
+
+- **WHEN** Git uses `.beads/hooks` and a hook file cannot be identified safely
+- **THEN** installation refuses with the hook path and a recovery hint
+- **AND** no hook file or Git configuration is changed
+
+### Requirement: Node.js 22 is the minimum supported runtime
+
+Every place that declares, checks or documents the supported Node.js
+version SHALL name 22 as the minimum: both `package.json` engines, the
+installer preflight, the `nogg console` start, the doctor baseline note,
+the CI job that runs the oldest supported pair, and the user documentation.
+The bootstrap SHALL treat any Node.js major of 22 or newer as present and
+SHALL offer to install or upgrade only a missing or older Node.js.
+
+#### Scenario: The installer on Node 20
+
+- **WHEN** a user runs the installer with Node.js 20
+- **THEN** the preflight refuses it as older than 22 and shows its upgrade hint
+
+#### Scenario: The bootstrap on a newer LTS
+
+- **WHEN** the bootstrap plans on a host whose Node.js major is 24
+- **THEN** it reports Node.js as present and plans no Node.js install or upgrade
+
+#### Scenario: The bootstrap on Node 20
+
+- **WHEN** the bootstrap plans on a host whose Node.js major is 20
+- **THEN** it plans an upgrade to its pinned line 22
+
+### Requirement: doctor reports whether Git runs Nogging's hooks
+
+`nogg doctor` SHALL report, where Git reads hooks for its checkout
+(honouring `core.hooksPath`), each of Nogging's `pre-commit`, `commit-msg`,
+`pre-push` and `pre-rebase` hooks that Git does not run, as a warning naming
+the next step, and an installed copy that differs from `scripts/hooks/` as a
+note. These lines SHALL NOT change the exit code, `doctor` SHALL NOT write a
+hooks directory, and it SHALL print no hook line when all four are current.
+
+#### Scenario: No hook is installed
+
+- **WHEN** `doctor` runs in a repository whose default hooks directory holds none of Nogging's hooks
+- **THEN** it prints one warning naming the four hooks and `./scripts/install-hooks`
+- **AND** its exit code is the same as without the warning
+
+#### Scenario: An installed copy is out of date
+
+- **WHEN** the default hooks directory holds all four hooks and one differs from `scripts/hooks/`
+- **THEN** `doctor` prints a note naming that hook and `./scripts/install-hooks`
+
+#### Scenario: A Beads hook lost its Nogging block
+
+- **WHEN** `core.hooksPath` is the checkout's `.beads/hooks` and one hook file there has no Nogging block
+- **THEN** `doctor` prints a warning naming that file and `./scripts/install-hooks`
+
+#### Scenario: A tracked Beads hook directory
+
+- **WHEN** `.beads/hooks` is tracked and a composed hook differs from its committed version
+- **THEN** `doctor` prints a note that a checkout restores the committed hook without the Nogging block and that committing the composed hooks keeps it
+
+#### Scenario: A custom hook path runs none of Nogging's hooks
+
+- **WHEN** `core.hooksPath` names another directory whose hooks carry no Nogging block
+- **THEN** `doctor` prints a warning naming that path and the hooks Git does not run there
+
+#### Scenario: Everything is installed
+
+- **WHEN** all four hooks are present and current where Git reads them
+- **THEN** `doctor` prints no line about Git hooks

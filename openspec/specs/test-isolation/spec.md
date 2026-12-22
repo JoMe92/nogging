@@ -104,3 +104,75 @@ isolation coverage.
 
 - **WHEN** a suite that needs user namespaces or Dolt runs on a runner without them
 - **THEN** it exits successfully and prints why it skipped
+
+### Requirement: A test run stops the processes a test leaves behind
+
+When a test ends, `scripts/test` SHALL find every process that the test
+started and that still runs, including one that detached into its own session
+or was reparented, print one line naming the test, the number of processes
+and each command name, and stop them: `TERM`, a short wait, then `KILL`. A
+leak SHALL NOT change the test's result or the run's exit code.
+`docs/test-control.md` SHALL name the processes the runner cannot find.
+
+#### Scenario: A detached process is stopped and named
+
+- **WHEN** a test starts a process that detaches into its own session and the test ends without stopping it
+- **THEN** the runner prints the test's name, one process and its command name, and the process no longer runs after the test
+
+#### Scenario: A clean test prints nothing extra
+
+- **WHEN** a test stops everything it started
+- **THEN** the runner prints no leak line for it
+
+#### Scenario: The herdr suite leaves nothing
+
+- **WHEN** `scripts/session-herdr.test.sh` runs and passes
+- **THEN** no process started by it runs after it ends, and the runner prints no leak line for it
+
+### Requirement: A test run uses its own tmux socket directory
+
+`scripts/test` SHALL give each run its own tmux socket directory under the
+run's temporary root, short enough for a socket path, and SHALL clear `TMUX`
+for its tests. A test SHALL NOT reach a tmux server of the operator. A test
+that sets its own socket directory SHALL keep it.
+
+#### Scenario: The operator's server is out of reach
+
+- **WHEN** the host runs a tmux server named `nogging` and a test of a run asks `tmux -L nogging` for its sessions
+- **THEN** the test finds no server
+
+#### Scenario: A test's own socket directory is kept
+
+- **WHEN** a test sets `TMUX_TMPDIR` itself
+- **THEN** its tmux commands use that directory
+
+### Requirement: A fixture's planning commands never reach the source repository
+
+A test that loads `scripts/nogg` from the source checkout and points it at a
+fixture SHALL NOT create, change, rename or remove any file under the source
+repository's main checkout's `.nogging` directory through a planning stop,
+`plan-begin`, `plan-end`, `doctor`'s sentinel bootstrap or a ticket lock. A
+regression test SHALL prove this by recording the paths written during those
+calls, not by comparing the directory before and after, so a live planner on
+the same host cannot change its result.
+
+#### Scenario: A live planner keeps its boundary while the planning suites run
+
+- **WHEN** a planner holds the planning lock of a repository and that repository's planning suites run through `scripts/test`
+- **THEN** the repository's sentinel is not written and the planner can still write under `openspec/`
+
+#### Scenario: Writes are recorded, not compared
+
+- **WHEN** the regression test runs a fixture planner's stop, `plan-end`, `plan-begin`, the sentinel bootstrap and a ticket lock in-process
+- **THEN** every path it records as written lies inside the fixture
+
+### Requirement: Planning suites wait for events, not for a fixed short time
+
+A planning test that waits for a launched process to report something SHALL
+wait until it appears or a deadline long enough for a cold start under load
+passes, and SHALL continue as soon as it appears.
+
+#### Scenario: A slow cold start still passes
+
+- **WHEN** a launched planner takes several seconds to print that it acquired the planning lock
+- **THEN** the suite waits for the line and passes

@@ -365,3 +365,166 @@ read SHALL keep its retry control. Pause on the session page SHALL stay.
 
 - **WHEN** the agents read fails
 - **THEN** the page says so and offers "Erneut versuchen"
+
+### Requirement: A waiting-list dismissal never hides what the host did not store
+
+For an enrolled owner, a row the owner dismisses or defers SHALL stay
+hidden only while the host holds that entry. When the save fails and no
+later read of the owner's entries succeeds, the list SHALL show the entries
+it showed before the click and SHALL say that the change could not be
+saved.
+
+#### Scenario: The save and the read-back fail
+
+- **WHEN** an enrolled owner dismisses a row, the save answers 500 and the following read of the owner's entries answers 503
+- **THEN** the row is shown again with the warning that the change could not be saved
+- **AND** the count includes the row
+
+#### Scenario: The save fails and the read-back succeeds
+
+- **WHEN** a save answers 500 and the following read of the owner's entries answers 200
+- **THEN** the list shows the host's entries
+
+### Requirement: The host bounds a waiting record's return times
+
+The host SHALL refuse a return time that is not after the time of the
+request or is more than seven days after it, with the existing
+`400 bad_request` refusal and nothing stored. When the owner's record
+passes its bound of 500 entries or 64 KiB, the host SHALL drop deferrals
+whose time has passed before it drops the oldest other entries. A single
+entry beyond its own key, revision or size bound SHALL be refused as today.
+
+#### Scenario: A deferral far in the future or in the past
+
+- **WHEN** a dismissal request names a return time eight days ahead, or one minute ago
+- **THEN** it is refused with `400 bad_request` and the owner's record is unchanged
+
+#### Scenario: A full record
+
+- **WHEN** an owner's record holds 500 entries, some of them deferrals whose time has passed, and a new dismissal arrives
+- **THEN** the expired deferrals are dropped first and the live dismissals stay
+
+### Requirement: A notification tap always reaches the waiting list
+
+A notification tap SHALL open the waiting list also when the open Console
+window is not controlled by the service worker, by focusing that window or
+else opening a new one at the waiting list.
+
+#### Scenario: A notification is tapped beside an uncontrolled window
+
+- **WHEN** the Console is open in a window the service worker does not control and the owner taps a notification
+- **THEN** the Console's waiting list is shown in a focused window
+
+### Requirement: A live ticket page and the Board stay current
+
+When a live update changes a ticket page's live state, the page SHALL
+redraw the "Nächster Schritt" card together with the release section, so
+the card's summary and primary control follow the live state; while an
+action runs, the redrawn controls SHALL stay disabled until it ends. The
+Board SHALL apply an answer of its roadmap, sessions or delivery reads only
+when that read was started after the one whose answer it shows.
+
+#### Scenario: The step changes while the page is open
+
+- **WHEN** a ticket page shows "ready to release" and a live update reports the work as running
+- **THEN** the card shows the running step and offers no enabled release control
+
+#### Scenario: A live update during an action
+
+- **WHEN** a live update arrives while the owner's release action runs
+- **THEN** the card's and the release section's controls stay disabled until the action ends
+
+#### Scenario: Board answers out of order
+
+- **WHEN** two Board polls start their extra reads and the older reads answer after the newer ones
+- **THEN** the Board keeps showing the newer answers
+
+### Requirement: A full waiting record keeps dismissals of rows that still wait
+
+When an owner's waiting record passes its bound of 500 entries or 64 KiB,
+the host SHALL drop expired deferrals first, then entries whose key is no
+row of the waiting list built from the reads the Console already holds,
+then the oldest entries. A dismissal SHALL start no read; without a held
+attention answer the host SHALL drop the oldest entries after the expired
+deferrals.
+
+#### Scenario: Junk keys in a full record
+
+- **WHEN** an owner's full record holds dismissals of 300 rows that still wait and 200 keys that name no row, and a new dismissal arrives
+- **THEN** every dismissal of a row that still waits stays in the record
+
+#### Scenario: No held attention answer
+
+- **WHEN** the record is full and the Console holds no attention answer
+- **THEN** the expired deferrals and then the oldest entries leave, as before, and no read is started
+
+### Requirement: A waiting return time names its zone
+
+A return time SHALL be an ISO 8601 date and time with `Z` or a numeric
+offset; any other value SHALL be refused with `400 bad_request` and
+nothing stored.
+
+#### Scenario: A return time with a zone
+
+- **WHEN** a dismissal names the return time `2026-12-20T11:00:00+01:00` within the seven-day bound
+- **THEN** it is stored as the same instant in UTC
+
+#### Scenario: A return time without a zone
+
+- **WHEN** a dismissal names the return time `2026-12-20T10:00` or `2026-12-20`
+- **THEN** it is refused with `400 bad_request` and the owner's record is unchanged
+
+### Requirement: A live update keeps the ticket's release disclosure
+
+When a live update redraws a ticket page's release section, the section
+SHALL stay inside its disclosure with the same summary, id and in-page
+link target, and SHALL stay open or closed as the owner left it; only its
+content SHALL follow the live state.
+
+#### Scenario: A collapsed release section on the phone
+
+- **WHEN** the release section is collapsed and a live update changes the live state
+- **THEN** the section stays collapsed under its summary
+- **AND** opening it shows the content for the new live state
+
+#### Scenario: An open release section
+
+- **WHEN** the owner opened the release section and a live update arrives
+- **THEN** the section stays open and the in-page link still leads to it
+
+### Requirement: A dismissal within the bound builds no waiting rows
+
+A waiting dismissal that leaves the owner's record within its bound of 500
+entries and 64 KiB SHALL NOT build the waiting rows from the Console's
+held answers; a dismissal that passes the bound SHALL keep the eviction
+order it has today.
+
+#### Scenario: A record with room
+
+- **WHEN** an owner with 10 stored entries dismisses a row
+- **THEN** the entry is stored and no held answer is read to build rows
+
+#### Scenario: A full record
+
+- **WHEN** an owner's record holds 500 entries and a new dismissal arrives
+- **THEN** dismissals of rows that still wait are kept before junk keys, as today
+
+### Requirement: The offline shell holds only what the running build's page loads
+
+When the Console's static files carry a build id, the service worker's
+install list SHALL name `/`, the static files that are not scripts or
+styles, and each script and style only under that build's prefix; it SHALL
+NOT name a script or style under its plain path. Without a build id the list
+SHALL stay as before. The list SHALL still name no path under `/api/`, no
+login path and not the worker itself.
+
+#### Scenario: A stamped build
+
+- **WHEN** the Console starts with its files stamped with a build id
+- **THEN** the worker's list names every script and style the stamped page references, under the build prefix
+- **AND** names no script or style under its plain path
+
+#### Scenario: Offline after an update
+
+- **WHEN** the phone has installed the new worker and then loses the connection
+- **THEN** the app opens its stamped shell from the cache and shows that the Console cannot be reached, as before
