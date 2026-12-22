@@ -216,6 +216,12 @@ mkdir -p "$consumer/.github/workflows"
 git -C "$consumer" init -q
 printf 'existing workflow\n' > "$consumer/.github/workflows/existing.yml"
 (cd "$consumer" && node "$snapshot/bin/cli.js" init --no-beads --no-hooks --no-systemd >/dev/null)
+for prompt in ready-work progress-report issue-triage security-review; do
+  file="$consumer/.nogging/templates/t3/schedules/$prompt.md"
+  test -f "$file" || fail "missing T3 schedule $prompt"
+  grep -qi 'never merge' "$file" || fail "$prompt permits merging"
+  grep -qi 'never write `openspec/`' "$file" || fail "$prompt permits OpenSpec writes"
+done
 test -x "$consumer/scripts/check-openspec-writes" || fail 'history check is not installed executable'
 cmp "$snapshot/templates/ci/nogging-openspec.yml" "$consumer/.nogging/templates/ci/nogging-openspec.yml" || fail 'CI template was not installed'
 test "$(find "$consumer/.github" -type f | wc -l)" -eq 1 || fail 'init wrote a workflow'
