@@ -6,7 +6,7 @@
 
 ## 2. The bd installer is pinned
 
-- [ ] TASK-ABS-002 [standard] [security] [~8 loc: below the range, one pin fix] `scripts/bootstrap` fetches the `bd` installer from the tag `v${BD_VERSION}`, not from `main`; design Decision 2. Tests: medium (the stub curl logs the URL), red first, in `scripts/bootstrap-installers.test.sh`. Check: that file, `scripts/compatibility.test.sh` and `scripts/release-pins.test.sh`.
+- [x] TASK-ABS-002 [standard] [security] [~8 loc: below the range, one pin fix] `scripts/bootstrap` fetches the `bd` installer from the tag `v${BD_VERSION}`, not from `main`; design Decision 2. Tests: medium (the stub curl logs the URL), red first, in `scripts/bootstrap-installers.test.sh`. Check: that file, `scripts/compatibility.test.sh` and `scripts/release-pins.test.sh`.
 
 ## Dependencies
 
