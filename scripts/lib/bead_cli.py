@@ -41,10 +41,12 @@ DELEGATE_RULES = """## Rules
 Claim this Bead yourself. Use isolation:\"worktree\" and `nogg worktree adopt --bead`.
 Never write openspec/. Commit with the Bead token in each subject. Run staged tests,
 record an evidence note, and run task-done. Follow the repository's rules.
+The parent runs `./scripts/nogg bead return <id> --file <path>` from the main checkout
+or the Bead's worktree, not from a planning worktree.
 
 ## Return format
 Return prose with these four headings:
-Commits: SHAs
+Commits: the commit SHAs only, nothing else on this line
 Tests: stage and result
 Open points: discoveries recorded, or none
 PR: number, or none: branch <name> committed, not pushed"""
