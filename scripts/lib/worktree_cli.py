@@ -280,6 +280,8 @@ def cleanup_worktree(h, record_name):
     develop = h.resolve_ref("develop") or h.resolve_ref("origin/develop")
     if develop is None or h.run("git", "merge-base", "--is-ancestor", branch, develop, check=False).returncode:
         raise RuntimeError(f"refusing to clean branch not integrated into develop: {branch}")
+    if record.get("origin") == "t3":
+        return retire_t3_record(h, path, target, branch)
     h.refuse_in_use_worktree(target)
     h.run("git", "worktree", "remove", str(target))
     # The explicit merge-base check above is authoritative. `branch -d` may
@@ -293,6 +295,21 @@ def cleanup_worktree(h, record_name):
         h.run("git", "branch", "-D", allocated)
     path.unlink()
     print(f"worktree retired: {target} ({branch})")
+def retire_t3_record(h, path, target, branch):
+    """Cleanup of an adopted T3 worktree: the checks above passed; retire the record, delete
+    the branch only when no worktree has it checked out, and never remove the directory,
+    which T3 manages and removes with its thread (t3-foundation Decision 2)."""
+    import worktree_adopt
+    kept = branch in worktree_adopt.checked_out_branches(h)
+    if not kept and h.branch_exists(branch):
+        h.run("git", "branch", "-D", branch)
+    path.unlink()
+    detail = f"branch {branch} kept: a worktree has it checked out" if kept else f"branch {branch} deleted"
+    print(f"worktree record retired: {target} ({detail}); the directory is kept, "
+          "T3 removes it with the thread")
+def adopt_worktree(h, path=None, plan=None, bead_id=None, keep_branch=False):
+    import worktree_adopt
+    return worktree_adopt.adopt_worktree(h, path, plan, bead_id, keep_branch)
 def _write_rebase_journal(journal, data):
     tmp = journal.with_suffix(".json.tmp")
     try:
@@ -707,6 +724,14 @@ def register(sub):
     wti.add_argument("bead_id")
     wti.add_argument("branch")
     wti.add_argument("--path", help="explicit empty destination path (defaults beside the shared checkout)")
+    wta = wtsub.add_parser("adopt", help="record a linked worktree that T3 or 'git worktree add' created")
+    wta.add_argument("path", nargs="?", help="the linked worktree (defaults to the current directory)")
+    adopt_kind = wta.add_mutually_exclusive_group(required=True)
+    adopt_kind.add_argument("--plan", nargs=2, metavar=("PLANNING_ID", "DESCRIPTION"),
+                            help="adopt as the planning worktree plan/<planning-id>/<description>")
+    adopt_kind.add_argument("--bead", help="adopt as the implementation worktree of this claimed Bead")
+    wta.add_argument("--keep-branch", action="store_true",
+                     help="keep a non-conforming branch and print the push refspec to the conventional name")
     wtc = wtsub.add_parser("cleanup", help="retire one clean, develop-integrated recorded worktree")
     wtc.add_argument("record", help="record filename under .nogging/state/worktrees/")
     wtr = wtsub.add_parser("rebase", help="safely rebase an implementation worktree onto origin/develop")
@@ -736,6 +761,8 @@ def dispatch(args, h):
         elif args.worktree_command == "implement":
             with h.startup_progress("worktree implement"):
                 implementation_worktree(h, args.bead_id, args.branch, args.path)
+        elif args.worktree_command == "adopt":
+            adopt_worktree(h, args.path, tuple(args.plan) if args.plan else None, args.bead, args.keep_branch)
         elif args.worktree_command == "cleanup": cleanup_worktree(h, args.record)
         elif args.worktree_command == "rebase": worktree_rebase(h, args.record, "continue" if args.rebase_continue else "abort" if args.rebase_abort else "start", args.allow_live_session)
         elif args.worktree_command == "repair": worktree_repair(h, args.record, args.apply)

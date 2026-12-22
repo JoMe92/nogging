@@ -78,6 +78,7 @@ cases=(
   "help-worktree|empty|worktree --help"
   "help-worktree-plan|empty|worktree plan --help"
   "help-worktree-implement|empty|worktree implement --help"
+  "help-worktree-adopt|empty|worktree adopt --help"
   "help-worktree-cleanup|empty|worktree cleanup --help"
   "help-worktree-rebase|empty|worktree rebase -h"
   "help-worktree-repair|empty|worktree repair --help"

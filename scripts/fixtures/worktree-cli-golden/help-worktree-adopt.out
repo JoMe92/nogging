@@ -1,0 +1,13 @@
+usage: nogg worktree adopt [-h] (--plan PLANNING_ID DESCRIPTION | --bead BEAD) [--keep-branch]
+                           [path]
+
+positional arguments:
+  path                  the linked worktree (defaults to the current directory)
+
+options:
+  -h, --help            show this help message and exit
+  --plan PLANNING_ID DESCRIPTION
+                        adopt as the planning worktree plan/<planning-id>/<description>
+  --bead BEAD           adopt as the implementation worktree of this claimed Bead
+  --keep-branch         keep a non-conforming branch and print the push refspec to the
+                        conventional name
