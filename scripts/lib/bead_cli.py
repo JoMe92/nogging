@@ -9,6 +9,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -35,6 +36,86 @@ def bead_context_cmd(h, args):
     print(render(brief, names, args.full))
     if brief.exit_code:
         sys.exit(brief.exit_code)
+
+DELEGATE_RULES = """## Rules
+Claim this Bead yourself. Use isolation:\"worktree\" and `nogg worktree adopt --bead`.
+Never write openspec/. Commit with the Bead token in each subject. Run staged tests,
+record an evidence note, and run task-done. Follow the repository's rules.
+
+## Return format
+Return prose with these four headings:
+Commits: SHAs
+Tests: stage and result
+Open points: discoveries recorded, or none
+PR: number, or none: branch <name> committed, not pushed"""
+
+
+def bead_delegate_cmd(h, args):
+    bead = args.bead_id
+    if not h.is_bead_id(bead):
+        raise RuntimeError(f"bead delegate: {bead!r} is not a Bead ID")
+    module = h.bead_context_module()
+    facts = h.bead_context_facts(bead)
+    if facts.issue is None:
+        raise RuntimeError(f"bead delegate: Beads unreachable ({facts.bd_error}); nothing written")
+    if str(facts.issue.get("status", "")).lower() == "closed":
+        raise RuntimeError("bead delegate: Bead is closed; nothing written")
+    located = module.locate_task(facts)
+    if isinstance(located, str):
+        raise RuntimeError(f"bead delegate: {located}; nothing written")
+    brief = module.build(facts)
+    cap = module.CAP_BYTES - len(("\n\n" + DELEGATE_RULES + "\n").encode("utf-8"))
+    print(module.render_text(brief, ["task", "requirements"], cap=cap) + "\n\n" + DELEGATE_RULES)
+
+
+RETURN_HEADINGS = ("Commits", "Tests", "Open points", "PR")
+RETURN_HEADING_RE = re.compile(r"^(Commits|Tests|Open points|PR):\s*(.*)$")
+SHA_RE = re.compile(r"(?<![A-Za-z0-9])[0-9a-fA-F]{7,64}(?![A-Za-z0-9])")
+
+
+def validate_return(text, bead, git):
+    """Validate the four prose sections and each commit; return the original text."""
+    import bead_writes
+    if not text.strip() or len(text.encode("utf-8")) > bead_writes.MAX_BYTES:
+        raise bead_writes.Refused("return is empty or over 4 KiB")
+    if bead_writes.hidden_character(text):
+        raise bead_writes.Refused("return contains an invisible or control character")
+    if bead_writes.serialized_reason(text) and not any(RETURN_HEADING_RE.match(line) for line in text.splitlines()):
+        raise bead_writes.Refused("return is JSON or key/value text")
+    sections, current = {}, None
+    for line in text.splitlines():
+        match = RETURN_HEADING_RE.match(line)
+        if match:
+            current = match.group(1)
+            if current in sections:
+                raise bead_writes.Refused(f"duplicate {current}: heading")
+            sections[current] = [match.group(2)]
+        elif current:
+            sections[current].append(line)
+        elif line.strip():
+            raise bead_writes.Refused("text before the first return heading")
+    for heading in RETURN_HEADINGS:
+        if heading not in sections or not "\n".join(sections[heading]).strip():
+            raise bead_writes.Refused(f"missing or empty {heading}: heading")
+    for heading, lines in sections.items():
+        body = "\n".join(lines).strip()
+        if bead_writes.serialized_reason(body):
+            raise bead_writes.Refused(f"{heading}: body is JSON or key/value text")
+    commits = "\n".join(sections["Commits"])
+    shas = SHA_RE.findall(commits)
+    if not shas:
+        raise bead_writes.Refused("Commits: must name at least one SHA")
+    remainder = SHA_RE.sub("", commits)
+    if re.sub(r"[\s,;*\-]", "", remainder):
+        raise bead_writes.Refused("Commits: list only commit SHAs")
+    for sha in shas:
+        subject = git(sha)
+        if subject is None:
+            raise bead_writes.Refused(f"commit {sha} does not exist")
+        if f"[{bead}]" not in subject:
+            raise bead_writes.Refused(f"commit {sha} subject lacks [{bead}]")
+    return text.strip()
+
 
 def bead_context_hook(h, args):
     """`nogg bead context --hook claude|codex|pi` (design Decision 5): the brief of this
@@ -171,7 +252,16 @@ def bead_write_cmd(h, args):
         module.check_caller(session, os.environ, bead)
         cwd = os.getcwd()
         module.check_directory(cwd, bead_write_places(h, bead, records), checkout=bead_write_checkout(h, cwd))
-        note = module.note_text(kind, module.check_text(kind, args.text), blocking)
+        if kind == "return":
+            try:
+                text = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
+            except (OSError, UnicodeError) as exc:
+                raise module.Refused(f"cannot read return file: {exc}") from None
+            def subject(sha):
+                return bead_checks_git(h, os.getcwd(), "show", "-s", "--format=%s", f"{sha}^{{commit}}")
+            note = "return:\n" + validate_return(text, bead, subject)
+        else:
+            note = module.note_text(kind, module.check_text(kind, args.text), blocking)
     except module.Refused as refused:
         print(f"nogg: bead {kind} refused: {refused}", file=sys.stderr)
         sys.exit(2)
@@ -186,7 +276,7 @@ def bead_write_cmd(h, args):
     try:
         with h.startup_progress("bead write"):
             with h.startup_phase(f"writing Bead {kind}", observe=lambda: bead_write_activity(h)):
-                done = subprocess.run([h.CFG["beads_command"], *module.bd_arguments(kind, bead, note, blocking)],
+                done = subprocess.run([h.CFG["beads_command"], *module.bd_arguments("progress" if kind == "return" else kind, bead, note, blocking)],
                                       cwd=h.ORCHESTRATOR_HOME, env=env, encoding="utf-8", errors="replace",
                                       capture_output=True, timeout=BEAD_WRITE_BD_TIMEOUT, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
@@ -202,7 +292,7 @@ def bead_write_cmd(h, args):
         said = next((line.strip() for line in f"{done.stderr}\n{done.stdout}".splitlines() if line.strip()),
                     f"bd exited {done.returncode}")
         raise RuntimeError(f"bead {kind}: bd did not write the note to {bead}: {h.redact(said)}")
-    what = ("progress note" if kind == "progress"
+    what = ("return note" if kind == "return" else "progress note" if kind == "progress"
             else "blocking discovery (status blocked)" if blocking else "discovery")
     print(f"bead {kind}: {what} recorded on {bead}")
 
