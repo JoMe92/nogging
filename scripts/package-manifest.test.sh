@@ -70,6 +70,7 @@ for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony comm
                                ['scripts/lib/doctor_cli.py', 'the doctor command'],
                                ['scripts/lib/recover_cli.py', 'the recover command'],
                                ['scripts/lib/console_sources_cli.py', 'the Console readers'],
+                               ['scripts/lib/evidence_roadmap_cli.py', 'the evidence and roadmap commands'],
                                ['scripts/lib/console_send_cli.py', 'the ticket chat-send verb and the image copies'],
                                ['scripts/lib/console_watch_transport.py', 'the live watch transport'],
                                ['scripts/lib/console_watch_diff.py', 'the live watch comparison'],
