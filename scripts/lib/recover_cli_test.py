@@ -165,7 +165,7 @@ class RecoverTest(unittest.TestCase):
 
         def without_recover(*names):
             if 'recover_cli' in names:
-                raise ModuleNotFoundError('recover_cli')
+                raise ModuleNotFoundError('recover_cli', name='recover_cli')
             return original(*names)
 
         self.cli._lib_import = without_recover

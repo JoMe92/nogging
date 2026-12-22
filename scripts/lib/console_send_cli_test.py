@@ -66,7 +66,8 @@ class DelegateTest(unittest.TestCase):
                                  NOGG.WORKTREE_HOST, None, args, {}, None)))
 
     def test_missing_module_names_itself(self):
-        with mock.patch.object(NOGG, "_lib_import", side_effect=ImportError("gone")):
+        missing = ModuleNotFoundError(name="console_send_cli")
+        with mock.patch.object(NOGG, "_lib_import", side_effect=missing):
             with self.assertRaisesRegex(RuntimeError, "console_send_cli.py"):
                 NOGG.console_ticket_chat_send(None, None, lambda: None)
             with self.assertRaisesRegex(RuntimeError, "console_send_cli.py"):
