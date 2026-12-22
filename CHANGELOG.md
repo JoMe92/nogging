@@ -13,6 +13,10 @@ and GitHub Releases for that history.
 
 - Document planning and delegated Bead work in T3 threads without a Nogging session.
 
+### Security
+
+- `scripts/bootstrap` and the cloud session-start hook now check each downloaded nvm, dolt or bd installer against a SHA-256 pinned beside its version, and refuse (naming the tool and both digests, exiting non-zero) a download that differs. (TASK-SH-002)
+
 ## [3.69.0] - 2026-12-22
 
 ### Fixed

@@ -28,6 +28,16 @@ Run `./scripts/nogg doctor`; it reports missing required tools and points to
 this baseline. Exact upstream CLI version formats are deliberately not used as
 a hard gate, because they are not stable APIs.
 
+### Updating an installer digest
+
+`scripts/bootstrap` (nvm, dolt, bd) and `scripts/hooks/session-start-cloud-bootstrap` (dolt, bd)
+hold the SHA-256 of each downloaded installer beside its pinned version and refuse, without running
+it, a download that differs. Bumping `NVM_VERSION`, `DOLT_VERSION` or `BD_VERSION` (and the hook's
+`dolt_version` / `bd_version`) therefore bumps the digest in the same commit: download the new
+version's installer from the URL the script uses, run `sha256sum` on it, review what it does, and
+write the digest into `NVM_INSTALLER_SHA256`, `DOLT_INSTALLER_SHA256`, `BD_INSTALLER_SHA256` (and
+the hook's `dolt_installer_sha256` / `bd_installer_sha256`).
+
 ## Platforms and architectures
 
 | Environment | Status | Evidence or boundary |

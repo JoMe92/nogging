@@ -38,6 +38,14 @@ OPENSPEC_VERSION="1.11.0"
 PI_VERSION="0.85.0"
 BD_VERSION="1.2.2"
 DOLT_VERSION="2.3.1"
+# SHA-256 of the installer each pinned version downloads (nvm: install.sh at
+# the NVM_VERSION tag; dolt: the DOLT_VERSION release's install.sh; bd: the
+# BD_VERSION tag's scripts/install.sh). run_installer refuses a download that
+# differs. Bumping a version above means bumping its digest here (see
+# docs/compatibility.md, "Updating an installer digest").
+NVM_INSTALLER_SHA256="abdb525ee9f5b48b34d8ed9fc67c6013fb0f659712e401ecd88ab989b3af8f53"
+DOLT_INSTALLER_SHA256="7035dda0f7314d813118af43bb21bab80b959b132c1d3d13e702f4910de8bda9"
+BD_INSTALLER_SHA256="766c3f7b5bc62f58feb4af7c5255dc4e44c1401398c17e5c299d94b17cdfcb19"
 NOGGING_TAG="v3.69.0"
 
 usage() {
@@ -249,7 +257,7 @@ EOF
 # Keep partial responses away from bash, even in shells without pipefail.
 installer_dir=''
 run_installer() {
-  # run_installer <tool> <url> [NAME=value ...]
+  # run_installer <tool> <url> <sha256> [NAME=value ...]
   if [ -z "$installer_dir" ]; then
     installer_dir=$(mktemp -d) || exit 1
     trap 'rm -rf -- "$installer_dir"' EXIT
@@ -259,7 +267,13 @@ run_installer() {
     echo "bootstrap: could not download the $1 installer" >&2
     exit 1
   fi
-  shift 2
+  actual=$(sha256sum "$installer_file" | { read -r digest _; printf '%s' "$digest"; })
+  if [ "$actual" != "$3" ]; then
+    rm -f -- "$installer_file"
+    echo "bootstrap: refusing the $1 installer: SHA-256 mismatch (pinned $3, downloaded $actual); not run" >&2
+    exit 1
+  fi
+  shift 3
   env "$@" bash "$installer_file"
 }
 
@@ -284,7 +298,7 @@ ensure_node() {
 
   nvm_dir="${NVM_DIR:-$HOME/.nvm}"
   if [ ! -s "$nvm_dir/nvm.sh" ]; then
-    run_installer nvm "https://raw.githubusercontent.com/nvm-sh/nvm/${NVM_VERSION}/install.sh"
+    run_installer nvm "https://raw.githubusercontent.com/nvm-sh/nvm/${NVM_VERSION}/install.sh" "$NVM_INSTALLER_SHA256"
   fi
   export NVM_DIR="$nvm_dir"
   # shellcheck disable=SC1091
@@ -357,7 +371,7 @@ ensure_dolt() {
     2.3.*) report_step "dolt" "skipped" "dolt $installed already satisfies 2.3.x"; return ;;
   esac
   # Pinned to dolt's own exact release-tag install script, never "latest".
-  run_installer dolt "https://github.com/dolthub/dolt/releases/download/v${DOLT_VERSION}/install.sh"
+  run_installer dolt "https://github.com/dolthub/dolt/releases/download/v${DOLT_VERSION}/install.sh" "$DOLT_INSTALLER_SHA256"
   action="installed"
   [ -n "$installed" ] && action="upgraded"
   report_step "dolt" "$action" "now $(dolt version 2>/dev/null | head -n1) (was: ${installed:-none})"
@@ -373,7 +387,7 @@ ensure_bd() {
   esac
   # The pinned Beads release tag resolves to its own installer.
   run_installer bd "https://raw.githubusercontent.com/gastownhall/beads/v${BD_VERSION}/scripts/install.sh" \
-    VERSION="$BD_VERSION"
+    "$BD_INSTALLER_SHA256" VERSION="$BD_VERSION"
   action="installed"
   [ -n "$installed" ] && action="upgraded"
   report_step "bd" "$action" "now $(bd version 2>/dev/null | head -n1) (was: ${installed:-none})"

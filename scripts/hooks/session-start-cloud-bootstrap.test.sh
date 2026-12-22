@@ -45,7 +45,7 @@ export tmp
 mkdir "$tmp/bin"
 export TMPDIR="$tmp/downloads"
 mkdir "$TMPDIR"
-for cmd in bash ln mktemp rm; do
+for cmd in bash ln mktemp rm sha256sum; do
   ln -s "$(command -v "$cmd")" "$tmp/bin/$cmd"
 done
 cat >"$tmp/bin/curl" <<'STUB'
@@ -64,6 +64,9 @@ if [[ ${CUT:-} == "$tool" ]]; then
   exit 18
 fi
 echo "ln -s '$tmp/$tool' '$tmp/bin/$tool'"
+if [[ ${CHANGED:-} == "$tool" ]]; then
+  echo ': > "$tmp/ran-changed"'
+fi
 STUB
 cat >"$tmp/bin/git" <<'STUB'
 #!/usr/bin/env bash
@@ -89,6 +92,26 @@ echo "dolt version ${DOLT_FOUND:-2.3.1}"
 STUB
 chmod +x "$tmp/bin/"{curl,git} "$tmp/"{bd,dolt}
 
+# The hook pins the digests of the real installers. The checks below run a
+# copy whose pins are the digest of the stub's complete installer, except where
+# a check runs the shipped script itself to see the pinned digests refuse it.
+shipped=$script
+for tool in dolt; do
+  pin=$(sed -n "s/^${tool}_installer_sha256=\"\([0-9a-f]\{64\}\)\"\$/\1/p" "$shipped")
+  [[ -n $pin ]] || { echo "FAIL - no pinned $tool installer digest"; exit 1; }
+  eval "shipped_${tool}_pin=$pin"
+done
+fixture_sha() {
+  local sum
+  sum=$(echo "ln -s '$tmp/$1' '$tmp/bin/$1'" | PATH="$tmp/bin" sha256sum)
+  echo "${sum%% *}"
+}
+script="$tmp/hook-under-test"
+sed -e "s/^dolt_installer_sha256=.*/dolt_installer_sha256=\"$(fixture_sha dolt)\"/" \
+    -e "s/^bd_installer_sha256=.*/bd_installer_sha256=\"$(fixture_sha bd)\"/" \
+    "$shipped" >"$script"
+chmod +x "$script"
+
 run_hook() {
   PATH="$tmp/bin" CLAUDE_CODE_REMOTE=true CLAUDE_PROJECT_DIR="$tmp" \
     "$script" >"$tmp/out" 2>"$tmp/err"
@@ -106,8 +129,32 @@ for tool in dolt bd; do
   [[ ! -e $tmp/git-call && ! -s $tmp/out && -z $(ls -A "$TMPDIR") ]]
   echo "ok   - cut $tool download stops bootstrap and cleans up"
 done
-# The second failure case installed dolt; start the success case fresh.
-rm "$tmp/bin/dolt" "$tmp/urls"
+# A changed installer is refused: neither run nor left behind, and both
+# digests are named.
+for tool in dolt bd; do
+  rm -f "$tmp/bin/dolt" "$tmp/bin/bd" "$tmp/urls"
+  if CHANGED="$tool" run_hook; then
+    echo "FAIL - accepted a changed $tool installer"
+    exit 1
+  fi
+  [[ ! -e $tmp/ran-changed && ! -e $tmp/git-call && -z $(ls -A "$TMPDIR") ]] \
+    || { echo "FAIL - a changed $tool installer ran or left files"; exit 1; }
+  pinned=$(fixture_sha "$tool")
+  grep -Eq "^nogging: refusing the $tool installer: SHA-256 mismatch \(pinned $pinned, downloaded [0-9a-f]{64}\); not run\$" "$tmp/err" \
+    || { echo "FAIL - $tool mismatch diagnostic: $(<"$tmp/err")"; exit 1; }
+  echo "ok   - changed $tool installer is refused"
+done
+# The shipped script pins the real installers' digests, so a stub is refused.
+rm -f "$tmp/bin/dolt" "$tmp/bin/bd"
+if PATH="$tmp/bin" CLAUDE_CODE_REMOTE=true CLAUDE_PROJECT_DIR="$tmp" "$shipped" >"$tmp/out" 2>"$tmp/err"; then
+  echo "FAIL - shipped pins accepted a stub installer"
+  exit 1
+fi
+grep -Fq "refusing the dolt installer: SHA-256 mismatch (pinned $shipped_dolt_pin," "$tmp/err" \
+  || { echo "FAIL - shipped pin not reported: $(<"$tmp/err")"; exit 1; }
+echo 'ok   - the shipped digests refuse an installer that is not the pinned one'
+rm -f "$tmp/bin/dolt" "$tmp/bin/bd" "$tmp/urls" "$tmp/git-call"
+# Earlier cases installed the tools; start the success case fresh.
 remote() {
   run_hook
   grep -Fxq bootstrapped "$tmp/out"
