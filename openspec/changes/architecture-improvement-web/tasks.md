@@ -10,7 +10,7 @@
 
 ## 3. Pages and browser modules without a test
 
-- [ ] TASK-AKB-003 [standard] [~0 loc: tests only] The Plan, Changes, Settings (Routing, capabilities) and Queue pages show an unknown change, a failed read, a stale answer and a drag as specified, and stop painting after leave; design Decision 3. Tests: small (fake fetch and DOM) in new plan-changes-pages.test.js and settings-queue-pages.test.js. Check: those two files and `moved-views.test.js`, `workspace-queue.test.js` in `console/test`.
+- [x] TASK-AKB-003 [standard] [~0 loc: tests only] The Plan, Changes, Settings (Routing, capabilities) and Queue pages show an unknown change, a failed read, a stale answer and a drag as specified, and stop painting after leave; design Decision 3. Tests: small (fake fetch and DOM) in new plan-changes-pages.test.js and settings-queue-pages.test.js. Check: those two files and `moved-views.test.js`, `workspace-queue.test.js` in `console/test`.
 - [x] TASK-AKB-004 [standard] [security] [~0 loc: tests only, a fix only if a test finds a defect] The notification API reads the CSRF token before it posts and sends it in `X-Nogg-Csrf`; the image tools re-encode a photo through a canvas and never pass the original on; design Decision 4. Tests: small (fake fetch, fake canvas) in new notification-api.test.js and chat-image-browser.test.js. Check: those two files and `notifications.test.js` in `console/test`.
 
 ## 4. The ticket page in three files
