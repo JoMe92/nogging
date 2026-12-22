@@ -150,8 +150,12 @@ def planning_owner_line(host, info, fresh):
     held = guard.lock_owner(info)
     kind, ident = held or ("none", "-")
     checkout = info.get("checkout") or info.get("working_dir") or "unknown"
+    try:
+        here = host.canonical_repository_state(host.ROOT)["checkout_root"]
+    except RuntimeError:
+        here = None
     return (f"planning.lock owner: {kind} {ident}, checkout {checkout}; "
-            f"release: {guard.release_command(info, fresh)}")
+            f"release: {guard.release_command(info, fresh, checkout=here)}")
 
 
 def recover_scan(host):

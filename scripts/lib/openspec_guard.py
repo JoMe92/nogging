@@ -259,15 +259,22 @@ def owner_refusal(record, target, env=None):
         return f"{held}; its owner writes only that checkout's openspec/"
     return None
 
-def caller_owns_lock(record, env=None):
-    """Whether the caller is the lock's T3-thread or terminal owner on this host."""
+def caller_owns_lock(record, env=None, label=None, checkout=None):
+    """Whether the caller may end or re-take this T3-thread or terminal lock on this host. A thread
+    is its thread id; a terminal caller also restates the owner's label (`label`) or stands in the
+    checkout the lock opened (`checkout`), so one terminal never ends another's lock by accident."""
     owner = lock_owner(record)
     if owner is None or owner[0] == "session" or record.get("host") != socket.gethostname():
         return False
-    return caller_owner(env) == (owner[0], owner[1] if owner[0] == "t3-thread" else None)
+    if caller_owner(env) != (owner[0], owner[1] if owner[0] == "t3-thread" else None):
+        return False
+    if owner[0] == "t3-thread":
+        return True
+    return label == owner[1] or (checkout is not None and isinstance(record.get("checkout"), str)
+                                 and _inside(Path(checkout).resolve(), record["checkout"]))
 
-def release_command(record, fresh, env=None):
-    """The plan-end command that applies to the caller for this lock, as one phrase."""
+def release_command(record, fresh, env=None, checkout=None):
+    """The plan-end command that applies to the caller (standing in `checkout`) for this lock."""
     owner = lock_owner(record)
     if owner is None:
         return "nogg plan-end, then nogg plan-begin"
@@ -277,8 +284,10 @@ def release_command(record, fresh, env=None):
         if fresh:
             return f"its session runs nogg plan-end (or nogg session stop {owner[1]})"
         return f"nogg session stop {owner[1]}, or nogg plan-end --force once it has exited"
-    if caller_owns_lock(record, env):
+    if caller_owns_lock(record, env, checkout=checkout):
         return "nogg plan-end"
+    if owner[0] == "terminal" and caller_owner(env)[0] == "terminal" and fresh:
+        return f"nogg plan-end in {record.get('checkout')}, or nogg plan-end --owner {owner[1]}"
     if fresh:
         return (f"its owner {owner_text(owner)} runs nogg plan-end; anyone else may run "
                 "nogg plan-end --force only once the lock is stale")
@@ -321,8 +330,9 @@ def openspec_tool_verdict(cwd, target, root=None):
             if allowed:
                 return True, True, None
             owner = lock_owner(record)
-            return True, False, (f"the planning lock is held by {owner_text(owner)} in {record.get('checkout')}; "
-                                 "only its owning session writes there")
+            only = "only its owning session writes there" if owner and owner[0] == "session" else \
+                "only its owner writes openspec/"
+            return True, False, f"the planning lock is held by {owner_text(owner)} in {record.get('checkout')}; {only}"
         reason = owner_refusal(record, target)
         return True, reason is None, reason
     except FileNotFoundError:

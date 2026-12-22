@@ -27,6 +27,8 @@ git = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com"]
 subprocess.run(git + ["init", "-q", str(main)], check=True)
 subprocess.run(git + ["-C", str(main), "commit", "--allow-empty", "-qm", "fixture"], check=True)
 subprocess.run(git + ["-C", str(main), "worktree", "add", "-qb", "planning", str(linked)], check=True)
+other = base / "other"
+subprocess.run(git + ["-C", str(main), "worktree", "add", "-qb", "other", str(other)], check=True)
 locks = main / ".nogging/locks"
 sessions = main / ".nogging/state/sessions"
 locks.mkdir(parents=True)
@@ -178,6 +180,16 @@ assert json.loads((locks / "openspec.readonly").read_text())["by"] == "plan-end"
 as_thread("A", "plan-begin")
 as_thread("A", "plan-end")
 assert not (locks / "planning.lock").exists(), "the owning thread ends its fresh lock"
+# A terminal lock: another terminal elsewhere neither ends nor re-takes it; its owner does.
+run("plan-begin", "--owner", "jonas")
+assert "already hold" in refused("plan-begin", "--owner", "jonas")
+nogg.ROOT = other
+assert "terminal jonas" in refused("plan-end")
+assert "terminal jonas" in refused("plan-end", "--force")
+assert "terminal jonas" in refused("plan-begin", "--owner", "bob", "--force")
+run("plan-end", "--owner", "jonas")
+assert not (locks / "planning.lock").exists(), "the terminal owner restates its label to end the lock"
+nogg.ROOT = linked
 
 # 4. doctor's bootstrap writes the fixture's sentinel when nothing toggled it yet.
 (locks / "openspec.readonly").unlink()

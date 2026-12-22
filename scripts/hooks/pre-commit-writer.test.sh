@@ -203,8 +203,14 @@ with tempfile.TemporaryDirectory(prefix="nogg writer ") as tmp:
             "session_pid_start": start, "working_dir": str(workdir), "host": socket.gethostname()}))
         return {"NOGG_SESSION_NAME": name, "NOGG_SESSION_ROLE": "planning", "NOGG_SESSION_ROOT": str(main)}
     owner = session("sf-plan-fix", plan)
-    begun = nogg(plan, "plan-begin", env=owner)
+    named = nogg(plan, "plan-begin", "--owner", "jonas", env=owner)
+    ok(named.returncode != 0 and "--owner is refused inside a Nogging session" in named.stderr
+       and not lock_path.exists(), "a session's plan-begin refuses --owner and takes no lock", named.stderr)
+    begun = nogg(plan, "plan-begin", env={**owner, "T3CODE_THREAD_ID": "thread-a"})
     ok(begun.returncode == 0, "supervised plan-begin opens the boundary", begun.stderr)
+    record = json.loads(lock_path.read_text())
+    ok((record.get("owner_kind"), record.get("owner_id"), record.get("session_name")) == ("session", "sf-plan-fix", "sf-plan-fix"),
+       "the session owns the lock even with an inherited thread id", str(record))
     stage_plan(plan, "# Design\nsupervised\n")
     attempt(plan, "a planning claim without the session", "is not the planning session that owns", planning)
     attempt(plan, "another planning session", "is not the planning session that owns",

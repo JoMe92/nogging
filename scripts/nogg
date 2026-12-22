@@ -964,11 +964,13 @@ def boundary_state_line():
         held = _OPENSPEC_GUARD.lock_owner(record)
         checkout = record.get("checkout") or record.get("working_dir") or "unknown"
         owner = (f"owner {_OPENSPEC_GUARD.owner_text(held)}" if held else "owner none") + f", checkout {checkout}"
+        here = state["checkout_root"]
         if 0 <= age < ttl:
-            return (f"openspec write boundary: OPEN (planning session active, lock age {int(age)}s; {owner}; "
-                    f"release: {_OPENSPEC_GUARD.release_command(record, True)}; execution roles remain read-only)")
+            return (f"openspec write boundary: OPEN (planning lock held, lock age {int(age)}s; {owner}; "
+                    f"release: {_OPENSPEC_GUARD.release_command(record, True, checkout=here)}; "
+                    "execution roles remain read-only)")
         return (f"openspec write boundary: LOCKED (stale planning lock present, {owner} — "
-                f"{_OPENSPEC_GUARD.release_command(record, False)})")
+                f"{_OPENSPEC_GUARD.release_command(record, False, checkout=here)})")
     except (RuntimeError, ValueError, OSError, TypeError, KeyError, AttributeError):
         return "openspec write boundary: LOCKED (invalid or unavailable canonical state)"
 
@@ -1158,7 +1160,7 @@ def planning_lock_record_fresh(record):
     except (KeyError, ValueError, TypeError):
         return True
     return age < CFG["planning_lock_ttl_seconds"]
-def release_planning_lock(force=False, session_record=None):
+def release_planning_lock(force=False, session_record=None, owner_label=None):
     import socket
     if session_record is not None and session_record.get("role") != "planning":
         return False
@@ -1204,12 +1206,13 @@ def release_planning_lock(force=False, session_record=None):
             elif held is not None and held[0] != "session":
                 # A T3-thread or terminal lock: its owner releases it; anyone else only a stale one
                 # with --force, since a thread's liveness cannot be proven here (Decision 1).
-                if not _OPENSPEC_GUARD.caller_owns_lock(record):
+                here = canonical_repository_state(ROOT)["checkout_root"]
+                if not _OPENSPEC_GUARD.caller_owns_lock(record, label=owner_label, checkout=here):
                     fresh = planning_lock_record_fresh(record)
                     if fresh or not force:
                         raise LockBusyError(f"planning lock held by {_OPENSPEC_GUARD.owner_text(held)} in {record.get('checkout')} on "
                                             f"{record.get('host')}; you are not its owner: "
-                                            f"{_OPENSPEC_GUARD.release_command(record, fresh)}")
+                                            f"{_OPENSPEC_GUARD.release_command(record, fresh, checkout=here)}")
             elif context and not record.get("session_name") and (not force or planning_lock_live(record)):
                 raise LockBusyError("standalone planning lock is not owned by this supervised session")
         write_sentinel()
@@ -1257,10 +1260,13 @@ def lock(name, ttl, force=False, owner_label=None):
             if existing.get("session_name") and not planning_lock_owned(existing, context) and planning_lock_live(existing):
                 raise LockBusyError(f"planning lock held by session {existing['session_name']} on {existing.get('host')} pid {existing.get('pid')}; live ownership cannot be forced")
             held = _OPENSPEC_GUARD.lock_owner(existing)
-            if (held and held[0] != "session" and not _OPENSPEC_GUARD.caller_owns_lock(existing)
-                    and planning_lock_record_fresh(existing)):
-                raise LockBusyError(f"planning lock held by {_OPENSPEC_GUARD.owner_text(held)} in "
-                                    f"{existing.get('checkout')}; only its owner ends a fresh lock, --force included")
+            if held and held[0] != "session" and planning_lock_record_fresh(existing):
+                if not _OPENSPEC_GUARD.caller_owns_lock(existing, label=owner_label):
+                    raise LockBusyError(f"planning lock held by {_OPENSPEC_GUARD.owner_text(held)} in "
+                                        f"{existing.get('checkout')}; only its owner ends a fresh lock, --force included")
+                if not force:
+                    raise LockBusyError(f"you already hold the planning lock (opened in {existing.get('checkout')}); "
+                                        "run plan-end first, or plan-begin --force to take it again here")
         if path.exists() and not force:
             info = json.loads(path.read_text())
             if not isinstance(info, dict):
@@ -14611,6 +14617,8 @@ def main():
     b.add_argument("--owner", metavar="LABEL",
         help="the terminal owner of the planning lock, outside a Nogging session and a T3 thread")
     e = sub.add_parser("plan-end"); e.add_argument("--force", action="store_true")
+    e.add_argument("--owner", metavar="LABEL",
+        help="restate a terminal owner's label to end its lock from another checkout")
     m = sub.add_parser("materialize"); m.add_argument("change")
     td = sub.add_parser("task-done",
         help="tick the closed Bead's mapped tasks.md line (Lead close protocol)")
@@ -14940,7 +14948,7 @@ def main():
         print("planning session lock acquired")
         print("openspec write boundary open")
     elif args.command == "plan-end":
-        release_planning_lock(args.force)
+        release_planning_lock(args.force, owner_label=args.owner)
         print("planning session lock released; openspec write boundary closed")
     elif args.command == "materialize": materialize(args.change)
     elif args.command == "task-done": task_done(args.bead_id)

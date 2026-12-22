@@ -1461,7 +1461,7 @@ export function openspecWriteVerdict(cwd: string, target?: string, role = proces
 		if (!(Number.isFinite(created) && age >= 0 && age < ttl * 1000)) return no("the planning lock is stale and confers nothing");
 		const owner = lockOwner(lock);
 		const held = `the planning lock is held by ${owner ? owner.join(" ") : "no owner"} in ${lock.checkout ?? "an unnamed checkout"}`;
-		if (lock.session_name !== undefined) {
+		if (typeof lock.session_name === "string" ? lock.session_name.length > 0 : Boolean(lock.session_name)) {
 			const refused = no(`${held}; only its owning session writes there`);
 			if (lock.session_name !== env.NOGG_SESSION_NAME
 				|| lock.session_root !== resolve(env.NOGG_SESSION_ROOT ?? state.main_checkout)

@@ -695,7 +695,8 @@ import { join } from "node:path";
 const [guardPath, module, work] = process.argv.slice(2);
 const { openspecWriteVerdict } = await import(pathToFileURL(guardPath).href);
 const main = join(work, "owner main"), w = join(work, "owner w"), v = join(work, "owner v");
-const git = (...args) => execFileSync("git", args, { stdio: "ignore" });
+const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(NOGG_|NOGGING_|T3CODE_)/.test(k)));
+const git = (...args) => execFileSync("git", args, { stdio: ["ignore", "ignore", "pipe"], env: base });
 git("init", "-q", main);
 git("-C", main, "-c", "user.name=F", "-c", "user.email=f@example.invalid", "commit", "--allow-empty", "-qm", "seed");
 git("-C", main, "worktree", "add", "-q", "--detach", w);
@@ -703,7 +704,6 @@ git("-C", main, "worktree", "add", "-q", "--detach", v);
 mkdirSync(join(main, ".nogging/locks"), { recursive: true });
 writeFileSync(join(main, ".nogging/config.json"), "{}");
 const lockPath = join(main, ".nogging/locks/planning.lock"), sentinel = join(main, ".nogging/locks/openspec.readonly");
-const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(NOGG_|NOGGING_|T3CODE_)/.test(k)));
 const lock = (extra = {}) => ({ pid: process.pid, host: hostname(), created_at: new Date().toISOString(),
   checkout: w, owner_kind: "t3-thread", owner_id: "A", ...extra });
 const thread = (id) => ({ T3CODE_THREAD_ID: id });

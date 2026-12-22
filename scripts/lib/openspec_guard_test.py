@@ -248,6 +248,15 @@ class OwnerTableTest(unittest.TestCase):
         self.assertEqual(g.release_command(thread, False, {}), "nogg plan-end --force")
         self.assertEqual(g.release_command({}, True, {}), "nogg plan-end, then nogg plan-begin")
         self.assertIn("session stop s", g.release_command({"session_name": "s"}, False, {}))
+        # A terminal caller ends a terminal lock from its checkout or by restating the label.
+        terminal = {"owner_kind": "terminal", "owner_id": "jonas", "host": host, "checkout": str(self.w)}
+        self.assertTrue(g.caller_owns_lock(terminal, {}, checkout=self.w / "sub"))
+        self.assertTrue(g.caller_owns_lock(terminal, {}, label="jonas"))
+        self.assertFalse(g.caller_owns_lock(terminal, {}, label="bob", checkout=self.v))
+        self.assertFalse(g.caller_owns_lock(terminal, {"T3CODE_THREAD_ID": "A"}, label="jonas", checkout=self.w))
+        self.assertEqual(g.release_command(terminal, True, {}, checkout=self.w), "nogg plan-end")
+        self.assertEqual(g.release_command(terminal, True, {}, checkout=self.v),
+                         f"nogg plan-end in {self.w}, or nogg plan-end --owner jonas")
 
 
 REAL_GIT = subprocess.run(["sh", "-c", "command -v git"], capture_output=True, text=True).stdout.strip()
