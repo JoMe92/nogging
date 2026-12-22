@@ -73,7 +73,7 @@ by it. The boundary for those is held by the layers beneath it:
 
 The Git hooks run from `.git/hooks`, or composed with the Beads hooks when
 `core.hooksPath` is `.beads/hooks`. If it points anywhere else, `init` warns you; see the
-[installation guide](installation.md).
+installation guide of the Nogging package (`docs/installation.md`).
 
 ## The slash commands
 
@@ -261,7 +261,7 @@ conversation, pass its conversation ID: `scripts/nogg session launch --resume
 - **Auto mode.** Claude Code's auto-mode classifier can still refuse an action
   that a broad allow rule would otherwise permit, and a resumed session can
   keep auto mode instead of adopting a new default. See the
-  [sessions guide](running-work-in-sessions.md).
+  sessions guide of the Nogging package (`docs/running-work-in-sessions.md`).
 - **The orchestrator is Claude only.** Remote Control is a Claude feature; a
   Codex or Pi orchestrator is a recorded follow-up.
 - **No dedicated Claude CI job.** None is needed: the mechanical CI subset is
@@ -273,7 +273,7 @@ conversation, pass its conversation ID: `scripts/nogg session launch --resume
   section for each runtime.
 - [Operating model](operating-model.md): roles, delegation and session
   supervision.
-- [Running work in sessions](running-work-in-sessions.md): launch, watch, steer
+- Running work in sessions (`docs/running-work-in-sessions.md` in the package): launch, watch, steer
   and clean up supervised sessions.
-- [Installation](installation.md): the installer and everything it writes.
+- Installation (`docs/installation.md` in the package): the installer and everything it writes.
 - [Compatibility](compatibility.md): the validated Claude Code version.
