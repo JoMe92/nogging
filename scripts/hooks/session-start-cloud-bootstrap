@@ -25,14 +25,29 @@ root="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}
 bd_version="1.2.2"
 dolt_version="2.3.1"
 
+installer_dir=''
+install_tool() {
+  local tool=$1 url=$2 file
+  if [[ -z $installer_dir ]]; then
+    installer_dir=$(mktemp -d)
+    trap 'rm -rf -- "$installer_dir"' EXIT
+  fi
+  file="$installer_dir/$tool-install.sh"
+  if ! curl -fsSL -o "$file" "$url"; then
+    echo "nogging: could not download the $tool installer" >&2
+    exit 1
+  fi
+  bash "$file"
+}
+
 if ! command -v dolt >/dev/null 2>&1; then
   echo "nogging: installing dolt v${dolt_version}..." >&2
-  curl -fsSL "https://github.com/dolthub/dolt/releases/download/v${dolt_version}/install.sh" | bash
+  install_tool dolt "https://github.com/dolthub/dolt/releases/download/v${dolt_version}/install.sh"
 fi
 
 if ! command -v bd >/dev/null 2>&1; then
   echo "nogging: installing bd v${bd_version}..." >&2
-  curl -fsSL "https://raw.githubusercontent.com/gastownhall/beads/v${bd_version}/scripts/install.sh" | bash
+  install_tool bd "https://raw.githubusercontent.com/gastownhall/beads/v${bd_version}/scripts/install.sh"
 fi
 
 # Both tools print '<tool> version <release>' before any build details.

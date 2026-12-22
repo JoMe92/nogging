@@ -18,7 +18,7 @@ for (const [reply, text] of [
   [{}, 'Noch nicht gelesen'],
 ]) {
   test(`freshness: ${text}`, () => {
-    assert.deepEqual(formatFreshness(reply, now, keys), { text, stale: false });
+    assert.deepEqual(formatFreshness(reply, now, keys), { text, stale: false, parts: [text] });
   });
 }
 
@@ -29,9 +29,17 @@ for (const source of ['stale reply', 'failed read']) {
     assert.deepEqual(formatFreshness(reply, now, { ...keys, failure }), {
       text: 'Aktualisiert: vor 5 min · Die letzte Aktualisierung ist fehlgeschlagen; der letzte gültige Stand wird angezeigt',
       stale: true,
+      parts: ['Aktualisiert: vor 5 min', 'Die letzte Aktualisierung ist fehlgeschlagen; der letzte gültige Stand wird angezeigt'],
     });
   });
 }
+
+test('Settings keeps a separator inside a translated stale note in one item', () => {
+  const reply = { data: {}, stale: true, ...read(300) };
+  const [status] = settingsNodes('models', reply, now, null, null, { ...keys, stale: 'design.staleBeads' });
+  assert.equal(status.children.length, 3);
+  assert.equal(textOf(status.children[1]), 'Veraltet · Beads');
+});
 
 test('Settings reports a relative age, not a bare duration', () => {
   const [status] = settingsNodes('models', { data: {}, ...read(300) }, now);

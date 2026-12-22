@@ -29,7 +29,9 @@ export function notificationApi(fetchFn) {
     status: () => fetchFn(BASE, { credentials: 'same-origin', cache: 'no-store' }).then(answer, () => null),
     async post(path, body) {
       const token = await fetchFn('/api/v1/csrf', { credentials: 'same-origin', cache: 'no-store' });
-      const { token: csrf } = await token.json();
+      if (!token.ok) return answer(token);
+      const csrf = (await token.json())?.token;
+      if (typeof csrf !== 'string' || !csrf) return null;
       return answer(await fetchFn(`${BASE}/${path}`, {
         method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Nogg-Csrf': csrf }, body: JSON.stringify(body),
       }));

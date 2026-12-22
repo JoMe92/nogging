@@ -35,7 +35,9 @@ const ownerMap = (entries) => new Map((Array.isArray(entries) ? entries : [])
 
 async function ownerRequest(fetchFn, path, body) {
   const token = await fetchFn('/api/v1/csrf', { credentials: 'same-origin', cache: 'no-store' });
-  const { token: csrf } = await token.json();
+  if (!token.ok) throw new Error(`status ${token.status}`);
+  const csrf = (await token.json())?.token;
+  if (typeof csrf !== 'string' || !csrf) throw new Error('no CSRF token');
   const response = await fetchFn(path, {
     method: 'POST', credentials: 'same-origin', cache: 'no-store',
     headers: { 'Content-Type': 'application/json', 'X-Nogg-Csrf': csrf }, body: JSON.stringify(body),

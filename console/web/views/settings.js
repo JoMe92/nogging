@@ -268,8 +268,12 @@ export function capabilitiesSection(capabilities) {
       : el('p', { class: 'group-empty' }, message('agents.capabilityUnavailable')));
 }
 
+const FRESHNESS_KEYS = {
+  updated: 'settings.updated', notRead: 'settings.notRead', stale: 'settings.stale',
+};
+
 /** The nodes of one sub-page for one answer of /api/v1/routing (and, for Defaults, of the board). */
-export function settingsNodes(page, answer, nowMs, board = null, onRetry = null) {
+export function settingsNodes(page, answer, nowMs, board = null, onRetry = null, freshnessKeys = FRESHNESS_KEYS) {
   if (answer.error && !answer.data) {
     return [readFailedState({
       title: message('settings.unavailable'),
@@ -277,12 +281,10 @@ export function settingsNodes(page, answer, nowMs, board = null, onRetry = null)
       hint: 'nogg api routing', loggedOut: answer.error.code === 'login', onRetry,
     })];
   }
-  const { text, stale } = formatFreshness(answer, nowMs, {
-    updated: 'settings.updated', notRead: 'settings.notRead', stale: 'settings.stale',
-  });
+  const { parts, stale } = formatFreshness(answer, nowMs, freshnessKeys);
   const body = page === 'routing' ? routingPage(answer.data) : page === 'defaults' ? defaultsPage(answer.data, board) : modelsPage(answer.data);
   return [statusRow([
-    ...text.split(' · '),
+    ...parts,
     message('settings.readsEvery', { seconds: POLL_MS / 1000 }),
   ], { stale }), ...[body].flat()];
 }
