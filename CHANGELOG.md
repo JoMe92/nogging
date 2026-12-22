@@ -13,6 +13,10 @@ and GitHub Releases for that history.
 
 - Document planning and delegated Bead work in T3 threads without a Nogging session.
 
+### Security
+
+- Pin `tar` to `^8.1.5` through a `package.json` override so `npm audit` reports no high-severity finding on the dev dependency tree. (TASK-SH-003)
+
 ## [3.69.0] - 2026-12-22
 
 ### Fixed
