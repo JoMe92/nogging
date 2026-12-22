@@ -14,7 +14,7 @@
 ## 3. Refusals and pages without a test
 
 - [x] TASK-ACN-006 [standard] [security] [~0 loc: tests only, a fix only if the test finds a defect] When Funnel turns public after `tailscale serve` starts, `nogg console service tailscale enable` refuses, removes only its own mapping and restores the service record; design Decision 6. Tests: medium (stub flips to public after serve --bg) in service.test.js. Check: `console/test/service.test.js`, `console/test/tailscale-serve.test.js`.
-- [ ] TASK-ACN-007 [standard] [~0 loc: tests only] The Agents page shows an ended login, keeps the last list marked stale and the last loops when a read fails, and stops reading when left; design Decision 7. Tests: small (fake fetch and event source) in new agents-page.test.js. Check: `console/test/agents-page.test.js`, `console/test/loops.test.js`, `console/test/overview.test.js`.
+- [x] TASK-ACN-007 [standard] [~0 loc: tests only] The Agents page shows an ended login, keeps the last list marked stale and the last loops when a read fails, and stops reading when left; design Decision 7. Tests: small (fake fetch and event source) in new agents-page.test.js. Check: `console/test/agents-page.test.js`, `console/test/loops.test.js`, `console/test/overview.test.js`.
 
 ## Dependencies
 
