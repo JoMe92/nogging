@@ -11,4 +11,8 @@ jobs:
         with:
           fetch-depth: 0
       - name: Check introduced OpenSpec writes
-        run: scripts/check-openspec-writes "${{ github.event.pull_request.base.sha }}"
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          scripts/check-openspec-writes "refs/remotes/origin/${BASE_REF}"

@@ -14,6 +14,51 @@ cd "$snapshot"
 
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
+# Exercise the actual template's run block against a base that advanced after
+# the PR event. Base-only history merged into the PR must not be rechecked.
+workflow="$root/templates/ci/nogging-openspec.yml"
+python3 - "$workflow" "$snapshot/workflow-run" <<'PY'
+import re, sys
+from pathlib import Path
+text = Path(sys.argv[1]).read_text()
+assert re.search(r'^\s+BASE_REF: \$\{\{ github\.base_ref \}\}\s*$', text, re.M)
+assert 'github.event.pull_request.base.sha' not in text
+match = re.search(r'^        run: \|\n((?:          .*\n)+)', text, re.M)
+assert match, 'workflow run block missing'
+Path(sys.argv[2]).write_text('set -euo pipefail\n' + ''.join(line[10:] for line in match.group(1).splitlines(keepends=True)))
+PY
+repo="$snapshot/workflow-repo"
+git init -q -b main "$repo"
+git -C "$repo" config user.name Test
+git -C "$repo" config user.email test@example.com
+mkdir -p "$repo/scripts" "$repo/openspec"
+cp "$root/scripts/check-openspec-writes" "$repo/scripts/"
+cp -R "$root/scripts/lib" "$repo/scripts/"
+git -C "$repo" add .
+git -C "$repo" commit -qm initial
+stale="$(git -C "$repo" rev-parse HEAD)"
+git -C "$repo" checkout -qb feature
+printf 'feature\n' > "$repo/feature"
+git -C "$repo" add feature
+git -C "$repo" commit -qm feature
+git -C "$repo" checkout -q main
+printf 'base change\n' > "$repo/openspec/base.md"
+git -C "$repo" add openspec/base.md
+git -C "$repo" commit -qm 'base change without trailer'
+git -C "$repo" checkout -q feature
+git -C "$repo" merge -q --no-ff main -m 'merge updated base'
+git -C "$repo" remote add origin "$repo"
+if (cd "$repo" && scripts/check-openspec-writes "$stale" > /dev/null 2>&1); then
+  fail 'stale base did not include the base-only OpenSpec commit'
+fi
+(cd "$repo" && BASE_REF=main bash "$snapshot/workflow-run") || fail 'workflow rejected an updated base'
+printf 'unauthorized\n' > "$repo/openspec/feature.md"
+git -C "$repo" add openspec/feature.md
+git -C "$repo" commit -qm 'unauthorized feature change'
+if (cd "$repo" && BASE_REF=main bash "$snapshot/workflow-run" > /dev/null 2>&1); then
+  fail 'workflow accepted an unauthorized feature commit'
+fi
+
 node <<'NODE'
 const pkg = require('./package.json');
 const broad = new Set(['bin', 'docs', 'scripts', 'templates', '.agents']);

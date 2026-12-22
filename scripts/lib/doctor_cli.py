@@ -670,6 +670,12 @@ def git_hooks_diagnostics(h, root=None):
                 data = data[size + 1:]
     return classify_git_hooks(h, layout, str(hooks_dir), installed, reference, committed)
 
+def _terminal_safe(value):
+    """Render control characters visibly without altering printable path characters."""
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode("ascii")
+                   for c in str(value))
+
+
 def openspec_write_diagnostics(h):
     """Advisory worktree and workflow checks; a lock exempts only its checkout."""
     warnings, notes = [], []
@@ -694,10 +700,10 @@ def openspec_write_diagnostics(h):
                                          "--untracked-files=all", "--", "openspec/"],
                                         capture_output=True, check=True)
             except (OSError, subprocess.CalledProcessError) as exc:
-                notes.append(f"OpenSpec worktree check unavailable for {worktree}: {exc}")
+                notes.append(f"OpenSpec worktree check unavailable for {_terminal_safe(worktree)}: {_terminal_safe(exc)}")
                 continue
             if status.stdout:
-                warnings.append(f"uncommitted openspec/ changes in worktree {worktree}")
+                warnings.append(f"uncommitted openspec/ changes in worktree {_terminal_safe(worktree)}")
     except (OSError, subprocess.CalledProcessError) as exc:
         notes.append(f"OpenSpec worktree check unavailable: {exc}")
     workflows = h.ROOT / ".github/workflows"

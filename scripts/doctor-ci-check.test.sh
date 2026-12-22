@@ -95,20 +95,34 @@ with tempfile.TemporaryDirectory(prefix="doctor-ci-") as temp:
     git("commit", "-qm", "tracked fixture")
     other = temp_dir / "other worktree"
     third = temp_dir / "third worktree"
+    unusual = temp_dir / "worktree\n\x1b[31m"
     git("worktree", "add", "--detach", str(other))
     git("worktree", "add", "--detach", str(third))
+    git("worktree", "add", "--detach", str(unusual))
     (repo / "openspec/tracked.md").write_text("planner edit\n")
     (other / "openspec/tracked.md").write_text("stray edit\n")
     (third / "openspec/new file.md").write_text("untracked\n")
+    (unusual / "openspec/tracked.md").write_text("stray edit\n")
     locks = repo / ".nogging/locks"
     locks.mkdir(parents=True, exist_ok=True)
     (locks / "planning.lock").write_text(json.dumps({"checkout": str(repo)}))
     res = doctor()
     stray = [line for line in res.stdout.splitlines() if line.startswith("WARN  uncommitted openspec/")]
-    assert len(stray) == 2 and any(str(other) in line for line in stray), stray
+    assert len(stray) == 3 and any(str(other) in line for line in stray), stray
     assert any(str(third) in line for line in stray), stray
+    escaped = str(unusual).replace("\n", r"\n").replace("\x1b", r"\x1b")
+    assert any(escaped in line for line in stray), stray
+    assert "\x1b" not in res.stdout and str(unusual) not in res.stdout, res.stdout
     assert all(str(repo) not in line for line in stray), stray
     assert res.returncode == base_code
+    moved = temp_dir / "temporarily moved"
+    unusual.rename(moved)
+    res = doctor()
+    unavailable = [line for line in res.stdout.splitlines()
+                   if line.startswith("NOTE  OpenSpec worktree check unavailable for ")]
+    assert len(unavailable) == 1 and escaped in unavailable[0], unavailable
+    assert "\x1b" not in res.stdout and str(unusual) not in res.stdout, res.stdout
+    moved.rename(unusual)
     (locks / "planning.lock").unlink()
     res = doctor()
     assert any(str(repo) in line for line in res.stdout.splitlines()
