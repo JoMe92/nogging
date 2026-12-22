@@ -20,18 +20,18 @@ import { registerView } from '../router.js';
 import { message } from '../messages.js';
 import { el, clear } from '../dom.js';
 import {
-  button, card, chip, emptyState, field, notice, pageHeading, setBusy, setField, textarea,
+  button, card, chip, emptyState, notice, pageHeading, setBusy,
 } from '../components.js';
 import { plainText, statusLabel } from '../ticket-format.js';
 import { asArray, fieldsList, planSection, relatedSection, resultsSection, textSection } from './ticket-plan-results.js';
 export { relatedItem, planSection, resultsSection } from './ticket-plan-results.js';
-import { releaseSection } from './ticket-release-review.js';
-export { releaseSection } from './ticket-release-review.js';
+import { commentsKey, releaseSection, reviewSection } from './ticket-release-review.js';
+export { commentsKey, releaseSection, reviewSection } from './ticket-release-review.js';
 import { readJson } from '../ticket-read.js';
 import { planConfirmation, planPanel, planProgress } from '../ticket-plan.js';
 import { resultsPanel } from '../ticket-results.js';
 import { liveIndex, releaseConfirmation, releaseProgress, scopeChoices } from '../ticket-release.js';
-import { NOT_SIGNED, acceptConfirmation, acceptFields, rejectFields, noteFacts, reviewPanel, reviewProgress } from '../ticket-review.js';
+import { acceptConfirmation, acceptFields, rejectFields, reviewPanel, reviewProgress } from '../ticket-review.js';
 import { nextStep, stageTimeline } from '../ticket-stage.js';
 import { createLiveClient } from '../live.js';
 import { browserDeps, networkError, runAction } from '../actions.js';
@@ -41,88 +41,14 @@ import { STAGES, workStage } from '../work-stage.js';
 import { sessionState } from '../format.js';
 import { changesHref } from '../diff-reader.js';
 import { chatHref } from '../chat-choices.js';
-import { clearComments, clearsComments, commentRef, loadComments, quoteComments, storageKey } from '../diff-comments.js';
+import { clearComments, clearsComments, commentRef, loadComments } from '../diff-comments.js';
 import { attachWorkRecord } from '../ticket-work-record.js';
 import { createTicketPoll, holdsRepaint } from '../ticket-poll.js';
 import { POLL_MS } from './board.js';
 import {
   createSendBackKeys, rejectNow, sendBackConfirmation,
-  sendBackOffer, sendBackProgress,
+  sendBackProgress,
 } from '../ticket-sendback.js';
-
-/** The browser key of a ticket's diff comments: per ticket and plan commit. */
-export const commentsKey = (ticket) => storageKey(String(ticket?.id ?? ''), ticket?.plan?.integration?.plan_commit);
-
-/**
- * The review section of a human ticket (console-board-actions Decisions 5 and 6): "Accept" with
- * the line that it signs nothing, "Reject" with a note field, its byte counter and one button and
- * no destination choice (console-simple-new-chat task 12), "Back to planner" and "Back to Leads"
- * at stage `rejected`, and the review rounds as text. `onAccept(event)`, `onReject(note, event)`
- * and `onSendBack(destination, event)`
- * are what pressing them does; each confirms first. Null when there is nothing to offer and
- * nothing recorded.
- */
-export function reviewSection(ticket, { onAccept = null, onReject = null, onSendBack = null, liveState = null, comments = [] } = {}) {
-  const panel = reviewPanel(ticket);
-  const offer = sendBackOffer(ticket, liveState);
-  if (!panel.shown && !offer.leads) return null;
-  const section = el('section', { class: 'detail-section ticket-review', 'aria-labelledby': 'ticket-review', 'data-review': '' },
-    el('h2', { id: 'ticket-review' }, message('ticket.review')));
-  if (panel.accept) {
-    section.append(
-      el('p', { class: 'plan-offer' },
-        button({ label: message('ticket.accept'), variant: 'primary', class: 'review-accept', 'data-action': 'ticket.accept',
-          on: onAccept ? { click: onAccept } : null })),
-      el('p', { class: 'detail-none review-unsigned' }, NOT_SIGNED));
-  }
-  if (panel.reject) {
-    // The counter keeps its own class (a test reads it); the field's problem slot is the shared one.
-    const count = el('p', { id: 'review-note-count', class: 'field-count' });
-    const note = textarea({ name: 'note', rows: '4' });
-    const noteField = field({ id: 'review-note', label: message('ticket.reviewNote'), control: note, live: true });
-    note.setAttribute('aria-describedby', 'review-note-problem review-note-count');
-    noteField.append(count);
-    const reject = button({ label: message('ticket.reject'), variant: 'danger', class: 'review-reject', 'data-action': 'ticket.reject' });
-    const check = () => {
-      const facts = noteFacts(note.value);
-      count.textContent = facts.count;
-      setField(noteField, { problem: note.value ? facts.problem : '' });
-      reject.disabled = !facts.ready;
-      return facts;
-    };
-    note.addEventListener('input', check);
-    reject.addEventListener('click', (event) => {
-      if (check().ready && onReject) onReject(note.value, event);
-    });
-    // The owner's diff comments (TASK-CAX-006): pressing quotes them under the owner's own text.
-    // It only fills the field; the reject below, its confirmation and limits stay as they are.
-    const quote = comments.length
-      ? el('p', { class: 'plan-offer' }, button({ label: message('ticket.quoteComments', { count: comments.length }), class: 'review-quote-comments',
-        on: { click: () => { note.value = quoteComments(note.value, comments); check(); note.focus?.(); } } }))
-      : null;
-    if (quote) section.append(quote);
-    section.append(
-      noteField,
-      el('p', { class: 'plan-offer' }, reject));
-    check();
-  }
-  if (offer.planner || offer.leads) {
-    const press = (destination) => (onSendBack ? { click: (event) => onSendBack(destination, event) } : null);
-    section.append(...[el('p', { class: 'ds-actions plan-offer review-sendback' },
-      offer.planner
-        ? button({ label: message('ticket.backPlanner'), class: 'sendback-planner', 'data-action': 'ticket.plan', on: press('planner') })
-        : null,
-      button({ label: message('ticket.backLeads'), class: 'sendback-leads', 'data-action': 'ticket.rework', on: press('leads') })),
-    offer.rework
-      ? el('p', { class: 'detail-none' }, message('ticket.reworkWaits', { id: offer.rework.id }))
-      : null].filter(Boolean));
-  }
-  section.append(el('h3', null, message('ticket.reviewRounds')),
-    panel.rounds.length === 0
-      ? el('p', { class: 'detail-none' }, message('ticket.noVerdict'))
-      : el('ul', { class: 'related-list review-rounds' }, panel.rounds.map((line) => el('li', { class: 'related' }, line))));
-  return section;
-}
 
 const MARKS = Object.freeze({ past: '✓', current: '●', later: '○', skipped: '–' });
 const SECTION_OF = Object.freeze({
