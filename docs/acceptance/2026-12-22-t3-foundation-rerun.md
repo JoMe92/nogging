@@ -60,9 +60,12 @@ them a failed step, are discoveries on `SPEC-loutv`.
 
 ## What was emulated or differs from the task line
 
-- **Scratch T3 server.** The task line asks for the running T3 server. This session runs in its
-  own PID namespace, where `t3` reports no running server, so the Product Owner directed a
-  separate scratch server with its own base directory. The host's T3 server, `~/.t3` and its
+- **Scratch T3 server.** The task line asks for the running host T3 server, from a Lead that
+  sees the host's processes. This run deviates from that. This session runs in its own PID
+  namespace, where `t3` reports no running server, so the Orchestration Agent decided to use a
+  separate scratch server with its own base directory. The Product Owner had given only general
+  permission to run the live test and decide how; the Product Owner did not choose this
+  deviation and should weigh it when signing. The host's T3 server, `~/.t3` and its
   projects and threads were not read, used or changed. The scratch base directory is
   non-default, which is the case TASK-T3F-009 fixed. A default `~/.t3/worktrees/` path was not
   exercised in this run; the source-based tests cover it.
