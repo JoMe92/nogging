@@ -6,7 +6,7 @@
 
 ## 2. A present module that fails to import is not reported as missing
 
-- [ ] TASK-AIB-002 [standard] [security] [~30 loc: below the range, security fix] `nogg recover`, `doctor`, `api`, `ticket` and the Console readers say "not installed" only when their own module file is missing; any other import error reaches the caller unchanged; see design Decision 2. Tests: small (per loader: own module missing, another missing, plain error). Check: `module_loader_test.py`, `recover_cli_test.py`, `console_sources_cli_test.py`, `console_send_cli_test.py`.
+- [ ] TASK-AIB-002 [standard] [security] [~30 loc: below the range, security fix] `nogg recover`, `doctor`, `api`, `ticket` and the Console readers say "not installed" only when their own module file is missing; any other import error reaches the caller unchanged; see design Decision 2; the Lead may add `name='recover_cli'` to the one `recover_cli_test.py` fixture (line 168), assertions unchanged, with a `Test-Integrity:` trailer. Tests: small (per loader: own module missing, another missing, plain error). Check: `module_loader_test.py`, `recover_cli_test.py`, `console_sources_cli_test.py`, `console_send_cli_test.py`.
 
 ## 3. A conversation ID that is not a UUID never reaches a glob
 
@@ -14,4 +14,4 @@
 
 ## Dependencies
 
-- TASK-AIB-001, TASK-AIB-002 and TASK-AIB-003 share no file (`scripts/lib/caller_authority_test.py`; `scripts/nogg` with `scripts/lib/module_loader_test.py` and two existing tests; `scripts/lib/orchestrator_cli.py` with its test) and have no dependency.
+- TASK-AIB-001, TASK-AIB-002 and TASK-AIB-003 share no file (`scripts/lib/caller_authority_test.py`; `scripts/nogg` with `scripts/lib/module_loader_test.py` and three existing tests (`recover_cli_test.py`, `console_sources_cli_test.py`, `console_send_cli_test.py`); `scripts/lib/orchestrator_cli.py` with its test) and have no dependency.
