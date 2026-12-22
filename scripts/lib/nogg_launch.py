@@ -707,7 +707,7 @@ def main(argv):
         sys.exit(reader(argv[2]))
     path = argv[1]
     keep_unbuffered()
-    if any(arg in BOUNDARY_COMMANDS for arg in argv[2:3]):
+    if any(arg in BOUNDARY_COMMANDS for arg in argv[2:3]) or argv[2:4] == ["t3", "setup"]:
         boundary()
         if commit_check(path, argv[2:]):
             sys.exit(0)
