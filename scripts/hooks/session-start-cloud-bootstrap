@@ -32,7 +32,7 @@ fi
 
 if ! command -v bd >/dev/null 2>&1; then
   echo "nogging: installing bd v${bd_version}..." >&2
-  curl -fsSL "https://raw.githubusercontent.com/gastownhall/beads/main/scripts/install.sh" | bash
+  curl -fsSL "https://raw.githubusercontent.com/gastownhall/beads/v${bd_version}/scripts/install.sh" | bash
 fi
 
 # Matches the Beads integration's own convention (docs/architecture.md,
