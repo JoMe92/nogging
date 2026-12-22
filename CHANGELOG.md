@@ -20,6 +20,7 @@ and GitHub Releases for that history.
 ### Security
 
 - `scripts/bootstrap` and the cloud session-start hook now check each downloaded nvm, dolt or bd installer against a SHA-256 pinned beside its version, and refuse (naming the tool and both digests, exiting non-zero) a download that differs. (TASK-SH-002)
+- Pin `tar` to `^8.1.5` through a `package.json` override so `npm audit` reports no high-severity finding on the dev dependency tree. (TASK-SH-003)
 
 ## [3.69.0] - 2026-12-22
 
