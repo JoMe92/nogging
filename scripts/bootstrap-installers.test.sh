@@ -52,8 +52,11 @@ run_step whole ensure_dolt
 grep -Eq '^bootstrap: dolt +installed ' "$scratch/out" || fail 'Dolt step not reported'
 check_cleanup
 
+: > "$scratch/urls"
 run_step whole ensure_bd
 pin=$(NOGGING_BOOTSTRAP_NO_MAIN=1 sh -c '. "$1"; echo "$BD_VERSION"' sh "$bootstrap")
 [[ $(<"$scratch/version") == "$pin" ]] || fail 'bd installer did not receive VERSION'
+expected="https://raw.githubusercontent.com/gastownhall/beads/v${pin}/scripts/install.sh"
+[[ $(<"$scratch/urls") == "$expected" ]] || fail "unexpected bd installer URL: $(<"$scratch/urls")"
 check_cleanup
 echo 'PASS: bootstrap installer downloads'

@@ -371,11 +371,8 @@ ensure_bd() {
   case "$installed" in
     1.2.*) report_step "bd" "skipped" "bd $installed already satisfies 1.2.x"; return ;;
   esac
-  # Beads' own install script does not publish a per-tag URL the way dolt
-  # does (confirmed during planning: only its `main`-branch raw path
-  # resolves); the version pin is passed through VERSION for the script to
-  # honor itself.
-  run_installer bd "https://raw.githubusercontent.com/gastownhall/beads/main/scripts/install.sh" \
+  # The pinned Beads release tag resolves to its own installer.
+  run_installer bd "https://raw.githubusercontent.com/gastownhall/beads/v${BD_VERSION}/scripts/install.sh" \
     VERSION="$BD_VERSION"
   action="installed"
   [ -n "$installed" ] && action="upgraded"
