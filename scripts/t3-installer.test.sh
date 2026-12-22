@@ -81,5 +81,35 @@ try {
   cli('remove');
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(projectFile)), { custom: true, scripts: [other] });
   console.log('ok   - T3 installer merge, preservation, removal and dry run');
+  // Medium: a fresh repository, `init` with its hooks, then the two commits exactly as the next steps print
+  // them, run without --no-verify. The first is the install-writer scaffold, the second the rest of the payload.
+  const fresh2 = path.join(work, 'two-commits');
+  fs.mkdirSync(fresh2);
+  const sh = (args, env = {}) => spawnSync(args[0], args.slice(1), { cwd: fresh2, encoding: 'utf8', env: { ...process.env, ...env } });
+  assert.strictEqual(sh(['git', 'init', '-q', '-b', 'develop']).status, 0);
+  sh(['git', 'config', 'user.email', 'installer@example.invalid']);
+  sh(['git', 'config', 'user.name', 'Installer']);
+  const init2 = spawnSync(process.execPath, [path.join(root, 'bin/cli.js'), 'init', '--no-beads', '--no-systemd'], { cwd: fresh2, encoding: 'utf8' });
+  assert.strictEqual(init2.status, 0, init2.stderr);
+  const steps = init2.stdout.split('\n').filter((l) => /^ {2}\d+\. /.test(l));
+  const scaffoldAt = steps.findIndex((l) => /NOGGING_WRITER=install git commit/.test(l));
+  const payloadAt = steps.findIndex((l) => /bd create "Install Nogging" -t task --silent/.test(l) && /\[<bead-id>\]/.test(l));
+  assert(scaffoldAt >= 0 && payloadAt === scaffoldAt + 1, `the scaffold commit, then the payload commit:\n${steps.join('\n')}`);
+  const printed = (line) => [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+  const scaffoldCmd = printed(steps[scaffoldAt]).find((c) => c.startsWith('git add openspec'));
+  const payloadCmd = printed(steps[payloadAt]).find((c) => c.startsWith('git add -A') && c.includes('git commit'));
+  assert(scaffoldCmd && payloadCmd);
+  const first = sh(['bash', '-c', scaffoldCmd]);
+  assert.strictEqual(first.status, 0, first.stderr);
+  // The commit-msg hook asks `bd` about the token's Bead and allows the commit where `bd` is unreachable
+  // (--no-beads), so a token of the tracker's shape stands in for the one `bd create` prints.
+  const untokened = sh(['bash', '-c', payloadCmd.replace(' [<bead-id>]', '')]);
+  assert.notStrictEqual(untokened.status, 0, 'the hooks are live: a payload commit without the token is refused');
+  const second = sh(['bash', '-c', payloadCmd.replace('<bead-id>', 'SPEC-inst1')]);
+  assert.strictEqual(second.status, 0, second.stderr);
+  assert(!/--no-verify/.test(`${scaffoldCmd}\n${payloadCmd}`));
+  assert.match(sh(['git', 'log', '--format=%s']).stdout, /chore\(install\): add the Nogging payload \[SPEC-inst1\]/);
+  assert.strictEqual(sh(['git', 'status', '--porcelain']).stdout.trim(), '', 'the two commits hold the whole payload');
+  console.log('ok   - init next steps: scaffold commit, then payload commit, both through the hooks');
 } finally { fs.rmSync(work, { recursive: true, force: true }); }
 NODE

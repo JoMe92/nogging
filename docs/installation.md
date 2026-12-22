@@ -227,7 +227,8 @@ installer's; only the stable shapes are described here.
    `fix:` line.
 4. **Next steps** — a numbered list. After `init`: resolve any gaps, run
    `./scripts/nogg doctor`, commit the scaffold through the
-   [install writer](#the-first-install-commit), then start your first plan with `/plan` in Claude
+   [install writer](#the-first-install-commit), create one Bead for the install and commit the rest of
+   the payload with its token in the subject, then start your first plan with `/plan` in Claude
    Code or `./scripts/nogg worktree plan <planning-id> <description>`. When
    the repository holds `t3.json`, one more step names "Import from t3.json" in the T3
    project settings (one time) and the by-hand `./scripts/nogg t3 setup` until then; see
@@ -261,6 +262,23 @@ with history but no `openspec/` qualifies, an orphan or older branch of an estab
 repository does not. Every modification, deletion, other `openspec/` path and any commit
 after `openspec/` exists is refused with the index untouched, and so is a `HEAD` the hook
 cannot read, so the boundary is no weaker afterwards. A Bead is not needed for this one commit.
+
+Once `openspec/` exists, every other commit is an execution commit and its subject needs a real
+Bead token. The rest of the payload (tool scripts, hooks, docs, configuration) therefore goes in
+a second commit, made with one Bead for the install, again without `--no-verify`:
+
+```bash
+bd create "Install Nogging" -t task --silent        # prints the Bead ID, e.g. SPEC-abc
+git status                                          # look first: leave out files that are not from the install
+git add -A
+git commit -m "chore(install): add the Nogging payload [SPEC-abc]"
+```
+
+`git add -A` also stages your own untracked files, such as a `.env`. Read `git status` first and,
+if it lists any that are not from the install, stage the install's files by path instead.
+
+`init` prints both commits, in this order, as its next steps; use the ID `bd create` printed in
+place of `<bead-id>`. Close the Bead when the commit is made.
 
 ## After `init`
 

@@ -13,6 +13,16 @@ file is reported and left untouched. The entry is `./scripts/nogg t3 setup`, run
 synchronously: it checks the linked worktree, Beads access and Git hooks, then
 prints the next commands. It never starts or restarts Dolt.
 
+**Two first commits.** `init` leaves the payload uncommitted and prints how to commit it
+through the hooks, without `--no-verify`. First the scaffold, with the `install` writer
+(`git add openspec && NOGGING_WRITER=install git commit -m "chore(install): scaffold openspec" -m
+"Nogging-Writer: install"`). Then one Bead for the install, `bd create "Install Nogging" -t task
+--silent`, and the rest of the payload with its token in the subject:
+`git add -A && git commit -m "chore(install): add the Nogging payload [<bead-id>]"`. Read
+`git status` first: `git add -A` also stages your own untracked files, such as a `.env`, so leave out
+any file that is not from the install and stage the rest by path. The Installation guide of the
+Nogging package (`docs/installation.md`) describes the same two commits under "The first install commit".
+
 **One-time import.** T3 0.1.17 reads the scripts of `t3.json` only after a person
 uses **Import from t3.json** in the project's settings in T3, once per project;
 until then T3 runs no setup script. Nogging does not write T3's data to do this

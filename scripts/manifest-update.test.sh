@@ -401,6 +401,19 @@ try {
     for (const command of ['update', 'remove']) assert.doesNotMatch(text(command), /NOGGING_WRITER=install/);
   });
 
+  check('Init next steps list the scaffold commit, then the install Bead and the payload commit with its token', () => {
+    const nextsteps = require(path.join(root, 'bin/lib/nextsteps'));
+    const ctx = { slug: 'consumer', units: [], version: 'next', review: [], nightlyWorktree: null };
+    const items = (command) => nextsteps.nextStepItems(ctx, command, [], process.env).map((i) => i.text);
+    const init = items('init');
+    const scaffold = init.findIndex((t) => /NOGGING_WRITER=install git commit/.test(t));
+    assert(scaffold >= 0);
+    assert.match(init[scaffold + 1], /bd create "Install Nogging"[^\n]*git commit -m "[^"]*\[<bead-id>\]"/);
+    assert.match(init[scaffold + 1], /never `--no-verify`/);
+    assert.doesNotMatch(init[scaffold + 1], /git commit[^\n]*--no-verify/);
+    for (const command of ['update', 'remove']) assert.doesNotMatch(items(command).join('\n'), /bd create/);
+  });
+
   check('Init next steps name the one-time T3 import and the by-hand setup only when t3.json is present', () => {
     const nextsteps = require(path.join(root, 'bin/lib/nextsteps'));
     const target = path.join(work, `t3-${++count}`);

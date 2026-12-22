@@ -17,6 +17,13 @@ const TRACKER_GAP = 'uninitialized tracker (run `bd init`)';
 const INSTALL_COMMIT_ITEM = 'Commit the scaffold through the hooks (first commit only, never `--no-verify`): ' +
   '`git add openspec && NOGGING_WRITER=install git commit -m "chore(install): scaffold openspec" ' +
   '-m "Nogging-Writer: install"`';
+// The rest of the payload is no scaffold: after the install commit, `openspec/` exists, so the execution
+// rule applies and the commit subject needs a real Bead token. One Bead covers the whole install.
+const PAYLOAD_COMMIT_ITEM = 'Create one Bead for the install and commit the rest of the payload through the hooks, ' +
+  'with its token in the subject (never `--no-verify`): `bd create "Install Nogging" -t task --silent` ' +
+  'prints the Bead ID. Look at `git status` first and leave out files that are not from the install ' +
+  '(your own, such as a `.env`): stage by path instead of `git add -A`. For a clean tree: ' +
+  '`git add -A && git commit -m "chore(install): add the Nogging payload [<bead-id>]"`';
 // T3 0.1.17 runs the t3.json setup script only after a person uses "Import from t3.json" in the
 // project settings, once per project. Nogging never writes T3's data to do it, so until then the
 // setup is run by hand in a new worktree (t3-foundation, Decision 8).
@@ -185,6 +192,7 @@ function nextStepItems(ctx, command, gaps = [], env = process.env) {
     resolve();
     required.push(doctorItem);
     required.push(INSTALL_COMMIT_ITEM);
+    required.push(PAYLOAD_COMMIT_ITEM);
     if (ctx.targetRoot && fs.existsSync(path.join(ctx.targetRoot, 't3.json'))) required.push(T3_IMPORT_ITEM);
     required.push(
       `Start your first plan: \`/plan\` in Claude Code, or \`${PLAN_COMMAND}\`. ` +
