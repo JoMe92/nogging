@@ -162,7 +162,7 @@ done
 # T3 is optional and its project configuration is advisory.
 cat >"$work/bin/t3" <<'EOF'
 #!/bin/sh
-echo 't3 0.1.17'
+echo 't3 v0.1.17'
 EOF
 chmod +x "$work/bin/t3"
 printf '%s\n' '{"scripts":[{"name":"build"}]}' >"$work/g/repo/t3.json"
