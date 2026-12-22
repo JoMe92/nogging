@@ -24,10 +24,15 @@ root="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}
 # together when the compatibility baseline moves.
 bd_version="1.2.2"
 dolt_version="2.3.1"
+# SHA-256 of the installer each pinned version downloads; a differing download
+# is deleted and never run. Bump the digest with its version (see
+# docs/compatibility.md, "Updating an installer digest").
+bd_installer_sha256="766c3f7b5bc62f58feb4af7c5255dc4e44c1401398c17e5c299d94b17cdfcb19"
+dolt_installer_sha256="7035dda0f7314d813118af43bb21bab80b959b132c1d3d13e702f4910de8bda9"
 
 installer_dir=''
 install_tool() {
-  local tool=$1 url=$2 file
+  local tool=$1 url=$2 pinned=$3 file actual
   if [[ -z $installer_dir ]]; then
     installer_dir=$(mktemp -d)
     trap 'rm -rf -- "$installer_dir"' EXIT
@@ -37,17 +42,24 @@ install_tool() {
     echo "nogging: could not download the $tool installer" >&2
     exit 1
   fi
+  actual=$(sha256sum "$file")
+  actual=${actual%% *}
+  if [[ $actual != "$pinned" ]]; then
+    rm -f -- "$file"
+    echo "nogging: refusing the $tool installer: SHA-256 mismatch (pinned $pinned, downloaded $actual); not run" >&2
+    exit 1
+  fi
   bash "$file"
 }
 
 if ! command -v dolt >/dev/null 2>&1; then
   echo "nogging: installing dolt v${dolt_version}..." >&2
-  install_tool dolt "https://github.com/dolthub/dolt/releases/download/v${dolt_version}/install.sh"
+  install_tool dolt "https://github.com/dolthub/dolt/releases/download/v${dolt_version}/install.sh" "$dolt_installer_sha256"
 fi
 
 if ! command -v bd >/dev/null 2>&1; then
   echo "nogging: installing bd v${bd_version}..." >&2
-  install_tool bd "https://raw.githubusercontent.com/gastownhall/beads/v${bd_version}/scripts/install.sh"
+  install_tool bd "https://raw.githubusercontent.com/gastownhall/beads/v${bd_version}/scripts/install.sh" "$bd_installer_sha256"
 fi
 
 # Both tools print '<tool> version <release>' before any build details.

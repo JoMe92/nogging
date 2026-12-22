@@ -7,7 +7,7 @@
   Tests: small (Python, pure, fixture Bead JSON): "Terminal control characters are removed" (ESC and OSC in title, dependency title, status, assignee), "Bidirectional characters are removed", "The title is marked as data", ordinary text and spacing unchanged.
   Check: scripts/lib/bead_context_test.py; scripts/lib/hidden_chars_test.py; scripts/bead-context-hooks.test.sh. Branch fix/security-bead-context-clean.
 
-- [ ] TASK-SH-002 [standard] [security] [~90 loc: security fix] The bootstrap script and the cloud session-start hook refuse a downloaded nvm, dolt or bd installer whose SHA-256 differs from the digest pinned beside its version.
+- [x] TASK-SH-002 [standard] [security] [~90 loc: security fix] The bootstrap script and the cloud session-start hook refuse a downloaded nvm, dolt or bd installer whose SHA-256 differs from the digest pinned beside its version.
   Per the `installer-pinning` requirement.
   scripts/bootstrap (nvm, dolt, bd) and scripts/hooks/session-start-cloud-bootstrap (dolt, bd) hold each digest next to its version constant, hash the downloaded file before `bash` runs it, and on a mismatch delete it, print the tool and both digests and exit non-zero. No other file under templates/ or bin/ carries a copy (checked at planning time; re-check and update any that do). Bumping a version bumps its digest.
   Docs: a note on updating digests with a version bump in docs/compatibility.md, a CHANGELOG.md line.
