@@ -2,7 +2,7 @@
 
 ## 1. The installers run whole
 
-- [ ] TASK-ABS-001 [standard] [security] [~30 loc: below the range, one installer fix] `scripts/bootstrap` downloads the nvm, Dolt and `bd` installers to a temporary file and runs one only after `curl` succeeded; a failed or cut download runs nothing, names the tool on stderr and stops; design Decision 1. Tests: medium (stub curl, a cut download), red first, in new `scripts/bootstrap-installers.test.sh`. Check: that file and `scripts/bootstrap-summary.test.sh`.
+- [x] TASK-ABS-001 [standard] [security] [~30 loc: below the range, one installer fix] `scripts/bootstrap` downloads the nvm, Dolt and `bd` installers to a temporary file and runs one only after `curl` succeeded; a failed or cut download runs nothing, names the tool on stderr and stops; design Decision 1. Tests: medium (stub curl, a cut download), red first, in new `scripts/bootstrap-installers.test.sh`. Check: that file and `scripts/bootstrap-summary.test.sh`.
 
 ## 2. The bd installer is pinned
 

@@ -246,6 +246,23 @@ EOF
   fi
 }
 
+# Keep partial responses away from bash, even in shells without pipefail.
+installer_dir=''
+run_installer() {
+  # run_installer <tool> <url> [NAME=value ...]
+  if [ -z "$installer_dir" ]; then
+    installer_dir=$(mktemp -d) || exit 1
+    trap 'rm -rf -- "$installer_dir"' EXIT
+  fi
+  installer_file="$installer_dir/$1-install.sh"
+  if ! curl -fsSL "$2" -o "$installer_file"; then
+    echo "bootstrap: could not download the $1 installer" >&2
+    exit 1
+  fi
+  shift 2
+  env "$@" bash "$installer_file"
+}
+
 # --- Step 2: Node via nvm ----------------------------------------------------
 # docs/compatibility.md's baseline is Node 22 or any newer major; each is
 # satisfying (Decision 4: a range match, not an exact patch match). A
@@ -267,7 +284,7 @@ ensure_node() {
 
   nvm_dir="${NVM_DIR:-$HOME/.nvm}"
   if [ ! -s "$nvm_dir/nvm.sh" ]; then
-    curl -fsSL "https://raw.githubusercontent.com/nvm-sh/nvm/${NVM_VERSION}/install.sh" | bash
+    run_installer nvm "https://raw.githubusercontent.com/nvm-sh/nvm/${NVM_VERSION}/install.sh"
   fi
   export NVM_DIR="$nvm_dir"
   # shellcheck disable=SC1091
@@ -340,7 +357,7 @@ ensure_dolt() {
     2.3.*) report_step "dolt" "skipped" "dolt $installed already satisfies 2.3.x"; return ;;
   esac
   # Pinned to dolt's own exact release-tag install script, never "latest".
-  curl -fsSL "https://github.com/dolthub/dolt/releases/download/v${DOLT_VERSION}/install.sh" | bash
+  run_installer dolt "https://github.com/dolthub/dolt/releases/download/v${DOLT_VERSION}/install.sh"
   action="installed"
   [ -n "$installed" ] && action="upgraded"
   report_step "dolt" "$action" "now $(dolt version 2>/dev/null | head -n1) (was: ${installed:-none})"
@@ -358,8 +375,8 @@ ensure_bd() {
   # does (confirmed during planning: only its `main`-branch raw path
   # resolves); the version pin is passed through VERSION for the script to
   # honor itself.
-  curl -fsSL "https://raw.githubusercontent.com/gastownhall/beads/main/scripts/install.sh" \
-    | VERSION="$BD_VERSION" bash
+  run_installer bd "https://raw.githubusercontent.com/gastownhall/beads/main/scripts/install.sh" \
+    VERSION="$BD_VERSION"
   action="installed"
   [ -n "$installed" ] && action="upgraded"
   report_step "bd" "$action" "now $(bd version 2>/dev/null | head -n1) (was: ${installed:-none})"
