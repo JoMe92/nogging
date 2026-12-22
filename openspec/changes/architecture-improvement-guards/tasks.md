@@ -2,7 +2,7 @@
 
 ## 1. The operator-lock trust path and the session-name check have small tests
 
-- [ ] TASK-AIB-001 [standard] [security] [~0 loc: tests only, no production code] A private orchestrator lock with a live holder vouches for the host namespace; a group- or world-writable, symlinked, malformed or mismatched lock vouches for nothing; a caller whose session name differs from the proven record is refused; see design Decision 1. Tests: small (one case per lock shape; the name refusals). Check: `scripts/lib/caller_authority_test.py`.
+- [x] TASK-AIB-001 [standard] [security] [~0 loc: tests only, no production code] A private orchestrator lock with a live holder vouches for the host namespace; a group- or world-writable, symlinked, malformed or mismatched lock vouches for nothing; a caller whose session name differs from the proven record is refused; see design Decision 1. Tests: small (one case per lock shape; the name refusals). Check: `scripts/lib/caller_authority_test.py`.
 
 ## 2. A present module that fails to import is not reported as missing
 

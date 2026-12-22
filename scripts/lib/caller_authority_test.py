@@ -1,6 +1,7 @@
 """Exercise caller authority with synthetic process evidence, without unshare."""
 import importlib.machinery
 import importlib.util
+import json
 import os
 from pathlib import Path
 import sys
@@ -152,6 +153,86 @@ class HostOperatorTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         return patcher.start()
 
+    def lock_path(self):
+        # Only the lock can establish 'launch': no session record, and PID 1
+        # is in 'root'. Keep the live holder distinct from the caller's ancestors.
+        self.records.return_value = []
+        self.namespaces[53] = 'launch'
+        return self.store / 'orchestrator.lock'
+
+    def write_lock(self, mode=0o600):
+        path = self.lock_path()
+        holder = dict(pid=53, pid_start='100', pid_ns='launch')
+        path.write_text(json.dumps(holder))
+        path.chmod(mode)
+        return path
+
+    def assert_namespace_refusal(self):
+        with self.assertRaisesRegex(RuntimeError, 'PID namespace launch.*refusing pause'):
+            nogg.require_host_operator(self.store, 'pause')
+
+    def test_private_lock_with_live_holder_vouches_for_caller(self):
+        self.write_lock()
+        self.assertEqual(nogg.require_host_operator(self.store, 'pause'), 'operator')
+
+    def test_foreign_owned_private_lock_cannot_vouch_for_caller(self):
+        path = self.write_lock()
+        with mock.patch.object(os, 'getuid', return_value=path.stat().st_uid + 1):
+            self.assert_namespace_refusal()
+
+    def test_dead_lock_holder_cannot_vouch_for_caller(self):
+        self.write_lock()
+        nogg.process_start.return_value = None
+        self.assert_namespace_refusal()
+
+    def test_unreadable_lock_cannot_vouch_for_caller(self):
+        path = self.write_lock(mode=0o000)
+        # Privileged runners can read mode 0000. Force the same failure there.
+        if os.access(path, os.R_OK):
+            with mock.patch.object(Path, 'read_text', side_effect=PermissionError) as read:
+                self.assert_namespace_refusal()
+                read.assert_called_once_with()
+        else:
+            self.assert_namespace_refusal()
+
+    def test_group_writable_lock_cannot_vouch_for_caller(self):
+        self.write_lock(mode=0o620)
+        self.assert_namespace_refusal()
+
+    def test_world_writable_lock_cannot_vouch_for_caller(self):
+        self.write_lock(mode=0o602)
+        self.assert_namespace_refusal()
+
+    def test_symlink_to_valid_private_lock_cannot_vouch_for_caller(self):
+        path = self.write_lock()
+        target = path.rename(self.store / 'private.lock')
+        path.symlink_to(target)
+        self.assert_namespace_refusal()
+
+    def test_directory_in_place_of_lock_cannot_vouch_for_caller(self):
+        self.lock_path().mkdir(mode=0o700)
+        self.assert_namespace_refusal()
+
+    def test_truncated_lock_cannot_vouch_for_caller(self):
+        path = self.write_lock()
+        path.write_text(path.read_text()[:-1])
+        self.assert_namespace_refusal()
+
+    def test_list_containing_valid_holder_cannot_vouch_for_caller(self):
+        path = self.write_lock()
+        path.write_text(f'[{path.read_text()}]')
+        self.assert_namespace_refusal()
+
+    def test_reused_lock_pid_cannot_vouch_for_caller(self):
+        self.write_lock()
+        nogg.process_start.return_value = '101'
+        self.assert_namespace_refusal()
+
+    def test_lock_holder_in_another_namespace_cannot_vouch_for_caller(self):
+        self.write_lock()
+        self.namespaces[53] = 'other'
+        self.assert_namespace_refusal()
+
     def test_live_launch_vouches_for_matching_caller(self):
         self.assertEqual(nogg.require_host_operator(self.store, 'pause'), 'operator')
         self.records.assert_called_once_with(self.store)
@@ -196,6 +277,48 @@ class HostOperatorTests(unittest.TestCase):
             with self.assertRaises(RuntimeError) as caught:
                 nogg.require_host_operator(self.store, 'pause')
         self.assertEqual(str(caught.exception), reason)
+
+
+class CallingSessionRecordTests(unittest.TestCase):
+    def setUp(self):
+        self.a = dict(name='a', state='running', session_pid=42, session_pid_start='100')
+        self.b = dict(name='b', state='running', session_pid=43, session_pid_start='200')
+        self.records = [self.b, self.a]
+        environment = mock.patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop('NOGG_SESSION_NAME', None)
+        # Same PID, different start: neither record is proven by default.
+        ancestors = mock.patch.object(nogg, 'process_ancestors', return_value=[(42, '99')])
+        self.ancestors = ancestors.start()
+        self.addCleanup(ancestors.stop)
+
+    def caller(self):
+        return nogg.calling_session_record(self.records, purpose='pause')
+
+    def test_matching_name_returns_proven_session(self):
+        self.ancestors.return_value = [(42, '100')]
+        os.environ['NOGG_SESSION_NAME'] = 'a'
+        self.assertIs(self.caller(), self.a)
+
+    def test_name_cannot_override_proven_session(self):
+        self.ancestors.return_value = [(42, '100')]
+        os.environ['NOGG_SESSION_NAME'] = 'b'
+        with self.assertRaisesRegex(RuntimeError, 'names b but this process runs inside a; refusing pause'):
+            self.caller()
+
+    def test_known_name_without_proof_is_refused(self):
+        os.environ['NOGG_SESSION_NAME'] = 'a'
+        with self.assertRaisesRegex(RuntimeError, 'session a is not running this process.*refusing pause'):
+            self.caller()
+
+    def test_unknown_name_without_proof_is_refused(self):
+        os.environ['NOGG_SESSION_NAME'] = 'unknown'
+        with self.assertRaisesRegex(RuntimeError, 'unknown is not a known supervised session.*refusing pause'):
+            self.caller()
+
+    def test_no_proof_and_no_name_returns_none(self):
+        self.assertIsNone(self.caller())
 
 
 if __name__ == '__main__':
