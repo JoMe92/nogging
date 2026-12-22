@@ -1,3 +1,5 @@
+> **Note 2026-12-22, change `t3-remove-console`:** the Console is removed, and with it the only place that approves a Pi web search, so TASK-T3R-007 removes `web_search` and its host broker. The repository analysis of TASK-PLR-002 and TASK-PLR-004 stays. TASK-PLR-003 (SPEC-khsg) is void as written; a later planning session drops the search requirements from this change's delta and re-plans its acceptance for repository analysis only, before it is archived.
+
 ## Why
 
 Pi has a bounded `web_fetch` tool for reading a supplied public URL, but it cannot search the web

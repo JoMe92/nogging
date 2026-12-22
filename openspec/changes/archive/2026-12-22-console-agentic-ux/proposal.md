@@ -1,5 +1,7 @@
 # The Console as the place to build software with agents
 
+> **Withdrawn 2026-12-22 by change `t3-remove-console`** (stage 2 of the T3 rebuild, epic SPEC-9nrk5). The Product Owner ordered the Console and the dashboard removed, so the remaining tasks are void and this change is archived without applying its spec deltas. Its open Beads are named in `t3-remove-console/design.md` for the operator to close.
+
 ## Why
 
 The Product Owner asked (2026-12-15) how the Console can be designed better and how it can let a

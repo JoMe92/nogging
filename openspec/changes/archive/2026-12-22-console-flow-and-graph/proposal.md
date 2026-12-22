@@ -1,3 +1,5 @@
+> **Withdrawn 2026-12-22 by change `t3-remove-console`** (stage 2 of the T3 rebuild, epic SPEC-9nrk5). Every task was delivered, but the Product Owner ordered the Console and the dashboard removed, so this change is archived without applying its spec deltas. A delta that still describes kept behaviour is carried into `t3-remove-console`.
+
 ## Why
 
 The Console (stages one to five: `nogging-console`, `console-tickets`, `console-board-actions`,

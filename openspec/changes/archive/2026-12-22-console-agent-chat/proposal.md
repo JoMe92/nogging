@@ -1,5 +1,7 @@
 # Console chat for supervised agents
 
+> **Withdrawn 2026-12-22 by change `t3-remove-console`** (stage 2 of the T3 rebuild, epic SPEC-9nrk5). The Product Owner ordered the Console and the dashboard removed, so the remaining tasks are void and this change is archived without applying its spec deltas. Its open Beads are named in `t3-remove-console/design.md` for the operator to close.
+
 ## Why
 
 The Console already shows the Orchestrator conversation, protected reply flow and local dictation. The owner needs the same per-agent chat for recorded Planner and Lead sessions, with a safe path for Claude, Codex and Pi transcripts, so agent work can be read and deliberately steered from the existing Console.

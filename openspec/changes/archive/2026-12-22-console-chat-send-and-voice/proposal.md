@@ -1,5 +1,7 @@
 # Secure Console chat sending and voice input
 
+> **Withdrawn 2026-12-22 by change `t3-remove-console`** (stage 2 of the T3 rebuild, epic SPEC-9nrk5). The Product Owner ordered the Console and the dashboard removed, so the remaining tasks are void and this change is archived without applying its spec deltas. Its open Beads are named in `t3-remove-console/design.md` for the operator to close.
+
 ## Why
 
 The Console can read the Orchestration Agent conversation but cannot reply from a phone. The Product Owner approved tailnet-only HTTPS for phone access, a short step-up login on an enrolled device before sending, local speech recognition first, and cloud speech recognition only as an explicitly enabled fallback. The existing read-only chat boundary must become a deliberate, auditable send path without changing dispatch, loops, session wake or inbox behavior.
