@@ -353,11 +353,58 @@ with tempfile.TemporaryDirectory(prefix="nogg install ") as tmp:
     # After openspec/ exists the same claim grants nothing.
     (fresh / "openspec/project.md").write_text("changed\n")
     git(fresh, "add", "openspec")
-    refused("an install claim that modifies the scaffold", install, "refuses a commit once HEAD holds openspec/")
+    refused("an install claim that modifies the scaffold", install, "has held openspec/")
     git(fresh, "reset", "-q"); git(fresh, "checkout", "-q", "--", ".")
     (fresh / "openspec/extra.md").write_text("x\n")
     git(fresh, "add", "openspec")
-    refused("an install claim once openspec/ exists", install, "refuses a commit once HEAD holds openspec/")
+    refused("an install claim once openspec/ exists", install, "has held openspec/")
+
+# Medium: an established repository (its history has held openspec/) never gets the install writer back:
+# not from an orphan branch, not from a branch off a commit older than openspec/, not from a broken HEAD.
+with tempfile.TemporaryDirectory(prefix="nogg established ") as tmp:
+    est = Path(tmp) / "est"
+    (est / ".nogging").mkdir(parents=True)
+    (est / "scripts").mkdir()
+    (est / ".nogging/config.json").write_text("{}")
+    for name in ("nogg", "lib", "hooks"):
+        (est / "scripts" / name).symlink_to(source / "scripts" / name)
+    git(est, "init", "-q", "-b", "develop")
+    git(est, "config", "core.hooksPath", str(source / "scripts/hooks"))
+    (est / "code.py").write_text("v = 0\n")
+    git(est, "add", "."); git(est, "commit", "-qm", "chore: seed [SPEC-seed]", "--no-verify")
+    seed = git(est, "rev-parse", "HEAD").stdout.strip()
+    (est / "openspec").mkdir()
+    (est / "openspec/config.yaml").write_text("schema: x\n")
+    git(est, "add", "."); git(est, "commit", "-qm", "docs: plan", "--no-verify")
+    install = {"NOGGING_WRITER": "install"}
+    msg = ["-m", "chore(install): scaffold openspec", "-m", "Nogging-Writer: install"]
+    def stage_scaffold():
+        (est / "openspec").mkdir(exist_ok=True)
+        (est / "openspec/config.yaml").write_text("schema: y\n")
+        git(est, "add", "openspec")
+    def refused_here(desc, phrase):
+        before, head = index(est), git(est, "rev-parse", "HEAD", check=False).stdout
+        result = git(est, "commit", "-q", *msg, check=False, env=install)
+        ok(result.returncode != 0 and phrase in result.stderr, f"{desc} is refused", result.stderr)
+        ok(index(est) == before and git(est, "rev-parse", "HEAD", check=False).stdout == head,
+           f"{desc}: nothing was committed and the index is untouched")
+    git(est, "checkout", "-q", "--orphan", "orphan")
+    git(est, "rm", "-rfq", "--cached", ".")
+    stage_scaffold()
+    refused_here("an install claim from an orphan branch of an established repository", "has held openspec/")
+    git(est, "reset", "-q"); git(est, "checkout", "-q", "-f", "develop"); git(est, "clean", "-qfd")
+    git(est, "checkout", "-q", "-b", "older", seed)
+    stage_scaffold()
+    refused_here("an install claim from a branch off a commit older than openspec/", "has held openspec/")
+    git(est, "reset", "-q"); git(est, "checkout", "-q", "-f", "develop"); git(est, "clean", "-qfd")
+    # A HEAD that is neither a commit nor an unborn branch fails closed.
+    git(est, "checkout", "-q", "older"); stage_scaffold()
+    (est / ".git/refs/heads/older").write_text("0" * 40 + "\n")
+    broken = nogg(est, "writer-check", "install")
+    ok(broken.returncode != 0 and "writer-check: refused" in broken.stderr and "unborn" in broken.stderr,
+       "a broken HEAD is refused, not read as unborn", broken.stderr)
+    (est / ".git/refs/heads/older").write_text(seed + "\n")
+    git(est, "reset", "-q"); git(est, "checkout", "-q", "-f", "develop"); git(est, "clean", "-qfd")
 
 # Medium: the very first commit of a repository with no HEAD at all.
 with tempfile.TemporaryDirectory(prefix="nogg unborn ") as tmp:

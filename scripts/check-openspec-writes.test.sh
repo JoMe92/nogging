@@ -193,5 +193,24 @@ git add -A; git commit -qm 'chore: scaffold [SPEC-abc]' -m 'Nogging-Writer: plan
 printf 'schema: x\n' > openspec/config.yaml
 git add -A; git commit -q "${install_msg[@]}"
 reject 'install trailer once the parent holds openspec/ fails'
+# An established base: the install trailer grants nothing where the base tree already holds openspec/.
+git checkout -q -f -B work base
+mkdir openspec; printf '# P\n' > openspec/project.md
+git add -A; git commit -qm 'docs: plan [SPEC-abc]' -m 'Nogging-Writer: planning'
+git branch established
+git checkout -q -f -B work base
+mkdir openspec; printf 'schema: x\n' > openspec/config.yaml
+git add -A; git commit -q "${install_msg[@]}"
+if "$check_script" established >"$work/out" 2>&1; then echo 'FAIL: install on a branch off a pre-openspec commit'; exit 1; fi
+echo 'ok - install trailer on a branch off a pre-openspec commit fails against an established base'
+git checkout -q -f --orphan orphan
+git rm -rfq --cached . >/dev/null; git clean -qfdx
+mkdir openspec; printf 'schema: x\n' > openspec/config.yaml
+git add -A; git commit -q "${install_msg[@]}"
+if "$check_script" established >"$work/out" 2>&1; then echo 'FAIL: install from an orphan root'; exit 1; fi
+echo 'ok - install trailer on an orphan root fails against an established base'
+"$check_script" base >"$work/out" 2>&1 || { echo 'FAIL: install into a project with history'; /bin/cat "$work/out"; exit 1; }
+echo 'ok - install into an existing project with history but no openspec/ still passes'
+git checkout -q -f work
 if "$check_script" missing-ref >"$work/out" 2>&1; then echo 'FAIL: invalid base'; exit 1; else code=$?; fi
 [[ $code -eq 2 ]]; echo 'ok - invalid base is an error'

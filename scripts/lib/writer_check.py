@@ -249,13 +249,34 @@ def install_delta_refusal(entries, head_paths):
     return None if seen else "finds no scaffold file added under openspec/"
 
 
+def _install_head_state(root):
+    """`(unborn, refusal)`. HEAD is unborn only when it names a branch that does not exist; any other
+    failure to read it is a refusal, never an unborn repository."""
+    git = lambda *args: subprocess.run([*TASK_TICK_GIT, *args], cwd=root, capture_output=True, text=True,
+                                       timeout=30, env=_task_tick_git_env(True))
+    if git("rev-parse", "--verify", "--quiet", "HEAD^{commit}").returncode == 0:
+        return False, None
+    named = git("symbolic-ref", "-q", "HEAD")
+    ref = named.stdout.strip()
+    if named.returncode != 0 or not ref:
+        return False, "cannot read HEAD: it is neither a commit nor an unborn branch"
+    if git("show-ref", "--verify", "--quiet", ref).returncode != 1:
+        return False, f"cannot read HEAD: {ref} exists but names no readable commit, not an unborn branch"
+    return True, None
+
+
 def _install_writer_refusal(root):
     """Why the install writer claim fails here, or None: the first scaffold commit only."""
     if [e for e in _git_out(root, "ls-files", "-u", "-z").split("\0") if e]:
         return "commits an index that holds unresolved conflict entries"
-    unborn = subprocess.run([*TASK_TICK_GIT, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"], cwd=root,
-                            capture_output=True, text=True, timeout=30,
-                            env=_task_tick_git_env(True)).returncode != 0
+    unborn, refusal = _install_head_state(root)
+    if refusal:
+        return refusal
+    # An orphan or older branch of an established repository has no openspec/ in HEAD either: any ref
+    # whose history has ever held openspec/ ends the first-commit exemption.
+    held = _git_out(root, "rev-list", "-1", "--all", "--full-history", "--", ":(top,icase)openspec").strip()
+    if held:
+        return f"refuses a repository whose history has held openspec/ (commit {held[:12]}); only the very first scaffold commit qualifies"
     head_paths = [] if unborn else [p for p in _git_out(root, "ls-tree", "-r", "-z", "--name-only", "HEAD").split("\0") if p]
     if unborn:
         entries = []

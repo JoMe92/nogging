@@ -23,10 +23,12 @@ def has_install_line(message):
         rb"(^|\n)[Nn]ogging-[Ww]riter:[ \t\r\n\v\f]*install[ \t\r\n\v\f]*($|\n)", message))
 
 
-def is_install(commit, changes):
+def is_install(commit, changes, base):
     """The first scaffold commit of a fresh `init` (t3-foundation, Decision 8): it adds
     openspec/config.yaml and/or openspec/project.md as regular files onto a parent that
-    holds nothing under openspec/ (or no parent at all), and changes no other openspec/ path."""
+    holds nothing under openspec/ (or no parent at all), in a range whose base tree holds nothing
+    under openspec/ either, so an orphan root or an old branch of an established repository never
+    qualifies; it changes no other openspec/ path."""
     seen = set()
     for metadata, path in changes:
         old_mode, new_mode, _old_oid, _new_oid, status = metadata[1:].split()
@@ -39,8 +41,8 @@ def is_install(commit, changes):
     parents = git(b"rev-list", b"--parents", b"-n", b"1", commit).split()[1:]
     if len(parents) > 1:
         return False
-    if parents:
-        names = git(b"ls-tree", b"-r", b"-z", b"--name-only", parents[0]).split(b"\0")
+    for tree in [*parents, base]:
+        names = git(b"ls-tree", b"-r", b"-z", b"--name-only", tree).split(b"\0")
         if any(n.lower().split(b"/", 1)[0] == b"openspec" for n in names if n):
             return False
     return True
@@ -109,7 +111,7 @@ def main():
             message = git(b"log", b"-1", b"--format=%B", commit)
             if has_writer_line(message):
                 continue
-            if has_install_line(message) and is_install(commit, changes):
+            if has_install_line(message) and is_install(commit, changes, base):
                 continue
             subject = git(b"log", b"-1", b"--format=%s", commit).rstrip(b"\n")
             if is_tick(changes, subject):
