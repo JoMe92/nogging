@@ -6,6 +6,7 @@ import io
 import json
 import os
 import sys
+import tempfile
 import unittest
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
@@ -15,6 +16,56 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.dont_write_bytecode = True
 import bead_cli as cli  # noqa: E402
+
+
+class DelegateReturnTest(unittest.TestCase):
+    def test_return_validation(self):
+        import bead_writes
+        text = "Commits: abcdef123\nTests: changed passed\nOpen points: none\nPR: none: branch demo committed, not pushed"
+        self.assertEqual(cli.validate_return(text, "SPEC-abc", lambda sha: "feat: work [SPEC-abc]"), text)
+        for bad in (text.replace("Tests:", "Testing:"),
+                    text.replace("changed passed", '{"result": "passed"}'),
+                    text.replace("changed passed", "status: passed\nresult: good")):
+            with self.assertRaises(bead_writes.Refused):
+                cli.validate_return(bad, "SPEC-abc", lambda sha: "feat: work [SPEC-abc]")
+        with self.assertRaises(bead_writes.Refused):
+            cli.validate_return(text.replace('changed passed', 'status: passed\nresult: good\nAll checks passed successfully.'), "SPEC-abc", lambda sha: "feat: work [SPEC-abc]")
+        with self.assertRaises(bead_writes.Refused):
+            cli.validate_return(text.replace('abcdef123', 'abcdef123\nmissing-sha'), "SPEC-abc", lambda sha: "feat: work [SPEC-abc]")
+        for subject in (None, "feat: work [SPEC-other]"):
+            with self.assertRaises(bead_writes.Refused):
+                cli.validate_return(text, "SPEC-abc", lambda sha: subject)
+        with self.assertRaises(bead_writes.Refused):
+            cli.validate_return('{"Commits": "abcdef123"}', "SPEC-abc", lambda sha: "")
+
+    def test_delegate_bounded_and_refusals(self):
+        import bead_context as context
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            change = root / "openspec/changes/demo"
+            change.mkdir(parents=True)
+            (change / "tasks.md").write_text("- [ ] TASK-DEM-001 Work.\n  Per design Decision 1.\n")
+            (change / "design.md").write_text("### Decision 1: Work\n\n" + "Requirement text.\n" * 3000)
+            facts = context.Facts("SPEC-abc", root, issue={"status": "open"}, change="demo",
+                                  task="TASK-DEM-001", git=lambda args: None)
+            host = mock.Mock()
+            host.is_bead_id.return_value = True
+            host.bead_context_module.return_value = context
+            host.bead_context_facts.return_value = facts
+            output = io.StringIO()
+            with mock.patch.object(sys, "stdout", output):
+                cli.bead_delegate_cmd(host, argparse.Namespace(bead_id="SPEC-abc"))
+            self.assertIn("SPEC-abc", output.getvalue())
+            self.assertIn("TASK-DEM-001", output.getvalue())
+            self.assertIn("Requirement text.", output.getvalue())
+            self.assertLessEqual(len(output.getvalue().encode()), context.CAP_BYTES)
+            facts.issue["status"] = "closed"
+            with self.assertRaisesRegex(RuntimeError, "closed"):
+                cli.bead_delegate_cmd(host, argparse.Namespace(bead_id="SPEC-abc"))
+            facts.issue["status"] = "open"
+            facts.task = None
+            with self.assertRaisesRegex(RuntimeError, "mapping"):
+                cli.bead_delegate_cmd(host, argparse.Namespace(bead_id="SPEC-abc"))
 
 
 class BeadCliDelegateTest(unittest.TestCase):

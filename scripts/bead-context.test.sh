@@ -143,6 +143,39 @@ with tempfile.TemporaryDirectory(prefix="nogg bead context ") as directory:
         assert expected in out, (expected, out)
     assert "Gap:" not in out, out
 
+    # The child hand-off is read-only and carries the mapped slice and requirements.
+    env = dict(os.environ, NOGGING_ROOT=str(main), CTX_LOG=str(log), CTX_FIXTURE=str(fixture), CTX_MODE="ok")
+    env.pop("NOGG_SESSION_NAME", None)
+    def command(*args, input=None):
+        return subprocess.run([nogg, "bead", *args], env=env, text=True, input=input,
+                              capture_output=True, cwd=main)
+    handoff = command("delegate", "SPEC-ctx")
+    assert handoff.returncode == 0, handoff.stderr
+    for expected in ("SPEC-ctx", "TASK-DEM-001", "The demo SHALL print the page count.", "Commits:", "PR:"):
+        assert expected in handoff.stdout, (expected, handoff.stdout)
+    issue = json.loads(fixture.read_text())
+    issue["status"] = "closed"
+    fixture.write_text(json.dumps(issue))
+    closed = command("delegate", "SPEC-ctx")
+    assert closed.returncode != 0 and not closed.stdout and "closed" in closed.stderr, closed
+    issue["status"] = "in_progress"
+    fixture.write_text(json.dumps(issue))
+    tree = git(main, "rev-parse", "HEAD^{tree}").strip()
+    first = git(main, "commit-tree", tree, "-m", "feat: first [SPEC-ctx]").strip()
+    second = git(main, "commit-tree", tree, "-p", first, "-m", "feat: second [SPEC-ctx]").strip()
+    wrong = git(main, "commit-tree", tree, "-m", "feat: wrong [SPEC-other]").strip()
+    result = f"Commits: {first} {second}\nTests: commit passed\nOpen points: none\nPR: #12\n"
+    log.write_text("")
+    saved = command("return", "SPEC-ctx", "--file", "-", input=result)
+    assert saved.returncode == 0, saved.stderr
+    updates = [json.loads(line) for line in log.read_text().splitlines() if json.loads(line)[:1] == ["update"]]
+    assert len(updates) == 1 and "return:\n" + result.strip() in updates[0], updates
+    for bad in ("deadbeef1234567890", wrong):
+        log.write_text("")
+        refused = command("return", "SPEC-ctx", "--file", "-", input=result.replace(second, bad))
+        assert refused.returncode != 0 and bad in refused.stderr, refused
+        assert not any(json.loads(line)[:1] == ["update"] for line in log.read_text().splitlines())
+
     # JSON matches the text.
     doc = brief("--json")
     assert doc.returncode == 0, doc.stderr

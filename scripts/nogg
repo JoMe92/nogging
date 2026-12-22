@@ -14388,6 +14388,11 @@ def main():
                            "(nothing without a Bead; a failure is one line and exits 0)")
     bctx.add_argument("--full", action="store_true",
                       help="lift the 16 KiB cap and the 40-line excerpt limit")
+    bdelegate = bead_sub.add_parser("delegate", help="render the bounded task hand-off (read-only)")
+    bdelegate.add_argument("bead_id")
+    breturn = bead_sub.add_parser("return", help="validate and record a delegate return")
+    breturn.add_argument("bead_id")
+    breturn.add_argument("--file", required=True, help="return text file, or - for standard input")
     bprog = bead_sub.add_parser("progress", help="append `progress: <text>` to a Bead's notes (prose, at "
                                 "most 4 KiB; inside a session only its own Bead)")
     bprog.add_argument("bead_id")
@@ -14898,6 +14903,7 @@ def main():
             sys.exit(code)
     elif args.command == "bead":
         {"checks": bead_checks_cmd, "handoff": bead_handoff_cmd, "progress": bead_write_cmd,
+         "return": bead_write_cmd, "delegate": lambda a: _bead_cli().bead_delegate_cmd(WORKTREE_HOST, a),
          "discovery": bead_write_cmd}.get(args.bead_command, bead_context_cmd)(args)
     elif args.command == "evidence":
         code = console_evidence_add(args)

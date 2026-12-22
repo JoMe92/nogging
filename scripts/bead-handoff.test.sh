@@ -55,6 +55,7 @@ cat >"$work/bin/tmux" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 [[ "${1:-}" == "-L" ]] && shift 2
+[[ "${1:-}" == "-N" ]] && shift
 cmd="${1:-}"; shift || true
 d="${TMUX_STUB_DIR:?TMUX_STUB_DIR unset}"; mkdir -p "$d"
 printf '%s %s\n' "$cmd" "$*" >>"$d/calls.log"
@@ -93,6 +94,7 @@ cfg = json.load(open(sys.argv[1]))
 cfg.pop("session_launch_profile", None)
 cfg.pop("session_launch_prompt", None)
 cfg["multi_machine"] = False
+cfg["session_backend"] = "tmux"  # This fixture stubs tmux, not the host's configured backend.
 json.dump(cfg, open(sys.argv[1], "w"), indent=2)
 PY
 cat >"$root/openspec/changes/demo/tasks.md" <<'EOF'

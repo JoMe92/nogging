@@ -150,6 +150,8 @@ the test runs and the next step, each with its source. It only reads. `bead prog
 ./scripts/nogg bead context <id>
 ./scripts/nogg bead context <id> --json
 ./scripts/nogg bead context <id> --section <name> [--full]
+./scripts/nogg bead delegate <id>
+./scripts/nogg bead return <id> --file <path|->
 ./scripts/nogg bead progress <id> "<what is done, what is next>"
 ./scripts/nogg bead discovery <id> [--blocking] "<what was found, the evidence, the follow-up>"
 ./scripts/nogg bead checks <id> [--json]
@@ -167,6 +169,13 @@ a stage, and a commit with the Bead's token on an earlier holder's branch after 
 hand-off is flagged as a late commit. `bead handoff` appends a prose `handoff:` note (owner, Git
 reference, open criteria, evidence, failed attempts, next step) so another runtime continues from
 the brief; only the holding Lead or the operator writes it. See [Work context](work-context.md).
+
+`delegate` prints a bounded, read-only hand-off for an open mapped Bead, including the task,
+requirements, child rules and return format. Give it as one text to the child. `return` reads a
+UTF-8 file (or standard input with `-`), checks the `Commits:`, `Tests:`, `Open points:` and
+`PR:` headings, rejects serialized data, and verifies each listed commit and its Bead token before
+appending one `return:` note. It uses the same caller and directory checks as `progress` and
+writes nothing on refusal.
 
 `progress` appends `progress: <text>`; `discovery` adds the `discovery` label and the prose, and
 `--blocking` also sets the Bead `blocked`. Inside a supervised session only its own Bead, and
