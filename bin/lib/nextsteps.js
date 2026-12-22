@@ -17,6 +17,11 @@ const TRACKER_GAP = 'uninitialized tracker (run `bd init`)';
 const INSTALL_COMMIT_ITEM = 'Commit the scaffold through the hooks (first commit only, never `--no-verify`): ' +
   '`git add openspec && NOGGING_WRITER=install git commit -m "chore(install): scaffold openspec" ' +
   '-m "Nogging-Writer: install"`';
+// T3 0.1.17 runs the t3.json setup script only after a person uses "Import from t3.json" in the
+// project settings, once per project. Nogging never writes T3's data to do it, so until then the
+// setup is run by hand in a new worktree (t3-foundation, Decision 8).
+const T3_IMPORT_ITEM = 'In T3, use "Import from t3.json" in the project settings once, so T3 runs the ' +
+  'Nogging worktree setup; until then run `./scripts/nogg t3 setup` by hand in each new worktree';
 const PLAN_COMMAND = './scripts/nogg worktree plan <planning-id> <description>';
 const DEFAULT_PROBE_TIMEOUT_MS = 3000;
 
@@ -180,6 +185,7 @@ function nextStepItems(ctx, command, gaps = [], env = process.env) {
     resolve();
     required.push(doctorItem);
     required.push(INSTALL_COMMIT_ITEM);
+    if (ctx.targetRoot && fs.existsSync(path.join(ctx.targetRoot, 't3.json'))) required.push(T3_IMPORT_ITEM);
     required.push(
       `Start your first plan: \`/plan\` in Claude Code, or \`${PLAN_COMMAND}\`. ` +
         `Quick Guide: ${quickGuide(ctx.version)}`,

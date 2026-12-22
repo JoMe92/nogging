@@ -400,6 +400,18 @@ try {
     assert.match(text('init'), /NOGGING_WRITER=install git commit[^\n]*Nogging-Writer: install/);
     for (const command of ['update', 'remove']) assert.doesNotMatch(text(command), /NOGGING_WRITER=install/);
   });
+
+  check('Init next steps name the one-time T3 import and the by-hand setup only when t3.json is present', () => {
+    const nextsteps = require(path.join(root, 'bin/lib/nextsteps'));
+    const target = path.join(work, `t3-${++count}`);
+    fs.mkdirSync(target);
+    const ctx = { slug: 'consumer', units: [], version: 'next', review: [], nightlyWorktree: null, targetRoot: target };
+    const text = (command) => nextsteps.nextStepItems(ctx, command, [], process.env).map((i) => i.text).join('\n');
+    assert.doesNotMatch(text('init'), /Import from t3\.json/);
+    fs.writeFileSync(path.join(target, 't3.json'), '{}');
+    assert.match(text('init'), /"Import from t3\.json" in the project settings once[^\n]*\.\/scripts\/nogg t3 setup`? by hand/);
+    for (const command of ['update', 'remove']) assert.doesNotMatch(text(command), /Import from t3\.json/);
+  });
 } finally {
   fs.rmSync(work, { recursive: true, force: true });
 }

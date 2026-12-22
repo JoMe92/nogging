@@ -53,12 +53,25 @@ try {
   fs.mkdirSync(repo);
   const git = spawnSync('git', ['init', '-q'], { cwd: repo, encoding: 'utf8' });
   assert.strictEqual(git.status, 0, git.stderr);
-  const cli = (command) => {
-    const result = spawnSync(process.execPath, [path.join(root, 'bin/cli.js'), command, '--no-beads', '--no-hooks', '--no-systemd'], { cwd: repo, encoding: 'utf8' });
+  const cli = (command, env = process.env) => {
+    const result = spawnSync(process.execPath, [path.join(root, 'bin/cli.js'), command, '--no-beads', '--no-hooks', '--no-systemd'], { cwd: repo, encoding: 'utf8', env });
     assert.strictEqual(result.status, 0, result.stderr);
     return result.stdout;
   };
-  cli('init');
+  // T3's data directory (~/.t3 under a temporary HOME) must stay as it is; other tools the
+  // preflight probes may write elsewhere in HOME, so only the T3 directory is compared.
+  const t3Home = path.join(work, 'home');
+  fs.mkdirSync(path.join(t3Home, '.t3'), { recursive: true });
+  fs.writeFileSync(path.join(t3Home, '.t3', 'state.json'), '{"projects":[]}');
+  const homeSnapshot = () => spawnSync('find', [path.join(t3Home, '.t3'), '-printf', '%p %s %T@\\n'], { encoding: 'utf8' }).stdout;
+  const homeBefore = homeSnapshot();
+  // A stub `t3` stands in for the real launcher, which unpacks its runtime into its own data directory.
+  const stubBin = path.join(work, 'bin');
+  fs.mkdirSync(stubBin);
+  fs.writeFileSync(path.join(stubBin, 't3'), "#!/bin/sh\necho 't3 v0.1.17'\n", { mode: 0o755 });
+  const initOut = cli('init', { ...process.env, HOME: t3Home, PATH: `${stubBin}:${process.env.PATH}` });
+  assert.match(initOut, /"Import from t3\.json" in the project settings once[^\n]*`\.\/scripts\/nogg t3 setup` by hand/);
+  assert.strictEqual(homeSnapshot(), homeBefore, 'init left T3 data untouched');
   const projectFile = path.join(repo, 't3.json');
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(projectFile)).scripts, [script]);
   fs.writeFileSync(projectFile, JSON.stringify({ custom: true, scripts: [other] }));
