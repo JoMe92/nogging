@@ -130,7 +130,8 @@ class ConsoleSourcesTest(unittest.TestCase):
             self.assertTrue(sources.console_automation_signing(self.host, create=False) == written)
 
     def test_missing_reader_named(self):
-        with patch.object(self.cli, '_lib_import', side_effect=ImportError):
+        missing = ModuleNotFoundError(name='console_sources_cli')
+        with patch.object(self.cli, '_lib_import', side_effect=missing):
             with self.assertRaisesRegex(RuntimeError, 'scripts/lib/console_sources_cli.py'):
                 self.cli.console_gh_pr_view(1, 2)
 

@@ -6582,7 +6582,9 @@ def console_evidence_root():
 def console_sources_module():
     try:
         return _lib_import("console_sources_cli")
-    except ImportError as exc:
+    except ModuleNotFoundError as exc:
+        if exc.name != "console_sources_cli":
+            raise
         raise RuntimeError("scripts/lib/console_sources_cli.py is not installed beside scripts/nogg; "
                            "reinstall Nogging to get the Console readers") from exc
 
@@ -6598,7 +6600,9 @@ def console_gh_pr_view(number, timeout):
 def evidence_roadmap_module():
     try:
         return _lib_import("evidence_roadmap_cli")
-    except ImportError as exc:
+    except ModuleNotFoundError as exc:
+        if exc.name != "evidence_roadmap_cli":
+            raise
         raise RuntimeError("scripts/lib/evidence_roadmap_cli.py is not installed beside scripts/nogg; "
                            "reinstall Nogging to get the evidence and roadmap commands") from exc
 
@@ -6818,7 +6822,9 @@ def console_send_module_cli():
     the image-copy helpers (TASK-AKJ-003, TASK-AKJ-004). A missing module fails only these verbs, naming the module."""
     try:
         return _lib_import("console_send_cli")
-    except ImportError:
+    except ModuleNotFoundError as exc:
+        if exc.name != "console_send_cli":
+            raise
         raise RuntimeError("scripts/lib/console_send_cli.py is not installed beside scripts/nogg; "
                            "reinstall Nogging to get the nogg ticket chat-send, answer and intervene verbs") from None
 # Thin delegates: ticket_cli, the stop path and the tests reach these through scripts/nogg.
@@ -6895,7 +6901,9 @@ def ticket_module_cli():
     `nogg ticket` loads it, so no other command compiles it (TASK-AIG-005)."""
     try:
         return _lib_import("ticket_cli")
-    except ImportError:
+    except ModuleNotFoundError as exc:
+        if exc.name != "ticket_cli":
+            raise
         raise RuntimeError("scripts/lib/ticket_cli.py is not installed beside scripts/nogg; "
                            "reinstall Nogging to get the nogg ticket verbs") from None
 # Thin delegates: the tests reach these through scripts/nogg; the host looks every helper up here.
@@ -7005,7 +7013,9 @@ def api_module_cli():
     `nogg api` loads it, so no other command compiles it (TASK-AIH-003)."""
     try:
         module = _lib_import("api_cli")
-    except ImportError:
+    except ModuleNotFoundError as exc:
+        if exc.name != "api_cli":
+            raise
         raise RuntimeError("scripts/lib/api_cli.py is not installed beside scripts/nogg; "
                            "reinstall Nogging to get the nogg api verbs") from None
     module.h = WORKTREE_HOST
@@ -13774,7 +13784,9 @@ def orchestrator_cmd(args):
 def recover_module_cli():
     try:
         return _lib_import("recover_cli")
-    except ImportError as exc:
+    except ModuleNotFoundError as exc:
+        if exc.name != "recover_cli":
+            raise
         raise RuntimeError("scripts/lib/recover_cli.py is not installed beside scripts/nogg; "
                            "reinstall Nogging to get the recover command") from exc
 # Keep the scan's replaceable helper seams while it runs here.
@@ -13946,7 +13958,9 @@ def doctor_module_cli():
     other command still runs. Like worktree_module_cli, it writes no __pycache__."""
     try:
         return _lib_import("doctor_cli")
-    except ImportError as exc:
+    except ModuleNotFoundError as exc:
+        if exc.name != "doctor_cli":
+            raise
         raise RuntimeError("scripts/lib/doctor_cli.py is not installed beside scripts/nogg; "
                            "reinstall Nogging to get the doctor command") from exc
 # doctor_cli looks every helper up here when used, as worktree_cli does (WORKTREE_HOST).
