@@ -82,8 +82,9 @@ scripts/nogg worktree adopt [<path>] --bead <bead-id>     # a Bead you have clai
 
 `<path>` defaults to the current directory. Adopt records the worktree in the
 main checkout's `.nogging/state/worktrees/`, with the origin `t3` when its path
-lies under `/.t3/worktrees/` or `T3CODE_THREAD_ID` is set and not blank, and `git`
-otherwise (a T3 with another base directory keeps worktrees in `<base>/worktrees/`,
+lies under `/.t3/worktrees/` or `T3CODE_THREAD_ID` is set and not blank when it
+adopts, and `git` otherwise (cleanup and `recover` read the record or the path,
+never the caller's environment; a T3 with another base directory keeps worktrees in `<base>/worktrees/`,
 and a T3 thread's shell has the variable; a wrong `t3` only keeps a directory, a
 wrong `git` would delete T3's), and sets the planner or lead
 commit identity, as `worktree plan` or `worktree implement` would. It renames a
