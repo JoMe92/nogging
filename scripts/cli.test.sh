@@ -31,6 +31,9 @@ check "--version matches package" \
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+# update and remove retire a Console or dashboard unit they find in the user unit directory: every
+# run here looks in an empty one of its own, never the host's (t3-remove-console, Decision 3).
+export XDG_CONFIG_HOME="$work/xdg-config"
 
 # --- init into a fresh repo -------------------------------------------------
 repo="$work/fresh"
@@ -329,32 +332,11 @@ if command -v systemd-analyze >/dev/null 2>&1; then
   [[ -z "$verify_out" ]] || echo "$verify_out"
 fi
 
-# The Console's unit is rendered for reference and never suggested: only the operator's own
-# `nogg console service enable` installs and enables it, and `service run` serves nothing
-# without the address that act records.
-csvc="$repo/systemd/nogg-console-fresh.service"
-check "the console unit is rendered" test -f "$csvc"
-check "the console unit runs the recorded service from the checkout" \
-  grep -qx "ExecStart=\"$repo/scripts/nogg\" console service run" "$csvc"
-check "the console unit restarts the Console whenever it ends" grep -qx "Restart=always" "$csvc"
-check "the console unit works from the checkout" grep -qx "WorkingDirectory=$repo" "$csvc"
-check "the console unit can write the worktrees beside the checkout" \
-  grep -qx "ReadWritePaths=\"$(dirname "$repo")\" /tmp -%E/herdr" "$csvc"
-if command -v systemd-analyze >/dev/null 2>&1; then
-  cverify=$(systemd-analyze --user verify "$csvc" 2>&1) || true
-  check "the rendered console unit passes systemd-analyze" test -z "$cverify"
-  [[ -z "$cverify" ]] || echo "$cverify"
-fi
+# The Console's stub unit is no longer rendered (t3-remove-console): `update` retires an old one.
+check "the console unit stub is not rendered" test ! -e "$repo/systemd/nogg-console-fresh.service"
 console_out=$( cd "$work" && mkdir -p unitsteps && cd unitsteps && git init -q && node "$cli" init --no-beads 2>&1 ) || true
 check "init names the units it suggests" grep -q "nogg-sync-unitsteps.timer" <<<"$console_out"
 check "init suggests nothing for the console unit" bash -c '! grep -qi "console" <<<"$1"' _ "$console_out"
-# Worktrees are the checkout's siblings, so the unit makes its parent writable: directly in the
-# home directory that voids ProtectHome, which init warns of (and `service enable` refuses).
-check "init does not warn of the console unit for a checkout one directory down" \
-  bash -c '! grep -q "would make your home directory writable" <<<"$1"' _ "$console_out"
-home_out=$( cd "$work" && mkdir -p homerepo && cd homerepo && git init -q && HOME="$work" node "$cli" init --no-beads --no-hooks 2>&1 ) || true
-check "init warns when the console unit would make the home directory writable" \
-  grep -q "would make your home directory writable" <<<"$home_out"
 check "init installs the Console" test -f "$repo/console/bin/nogg-console.js"
 check "init installs the Console shell" test -f "$repo/console/web/index.html"
 check "init installs the Console guide" test -f "$repo/docs/nogging/console.md"
@@ -1132,8 +1114,8 @@ PY
 
     # A previous release's standalone dashboard is retired by the packed update.
     # One unchanged file is removed, a consumer edit is retained and reported, and
-    # an enabled old unit puts the disable command first in the update steps.
-    mkdir -p "$packrepo/scripts/dashboard/views" "$work/dashboard-update-bin"
+    # an enabled old unit of this checkout is stopped, disabled and deleted (TASK-T3R-005).
+    mkdir -p "$packrepo/scripts/dashboard/views" "$work/dashboard-update-bin" "$work/dashboard-home/config/systemd/user"
     printf 'old dashboard shell\n' > "$packrepo/scripts/dashboard/index.html"
     printf 'consumer dashboard edit\n' > "$packrepo/scripts/dashboard/views/custom.js"
     node - "$manifest" "$packrepo" "$root" <<'NODE'
@@ -1147,19 +1129,19 @@ manifest.files['scripts/dashboard/views/custom.js'] = store.sha256('upstream das
 fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
 NODE
     dashboard_unit="nogg-dashboard-$(basename "$packrepo" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]/-/g; s/--*/-/g; s/^-//; s/-$//').service"
+    printf '[Service]\nWorkingDirectory=%s\n' "$packrepo" >"$work/dashboard-home/config/systemd/user/$dashboard_unit"
     cat > "$work/dashboard-update-bin/systemctl" <<'STUB'
 #!/usr/bin/env bash
-if [[ "${2:-}" == is-enabled && "${3:-}" == "${DASHBOARD_UNIT:?}" ]]; then
-  echo enabled
-  exit 0
-fi
-echo disabled
-exit 3
+printf '%s\n' "$*" >>"${SYSTEMCTL_LOG:?}"
+[[ "${2:-}" == is-enabled ]] && { echo disabled; exit 1; }
+# After `disable --now` the unit no longer runs: the real systemctl answers so, exit 3.
+[[ "${2:-}" == is-active ]] && { echo inactive; exit 3; }
+exit 0
 STUB
     chmod +x "$work/dashboard-update-bin/systemctl"
     rc=0
-    upd_out=$(cd "$packrepo" && PATH="$work/dashboard-update-bin:$PATH" DASHBOARD_UNIT="$dashboard_unit" \
-      node "$pkg/bin/cli.js" update --no-systemd 2>&1) || rc=$?
+    upd_out=$(cd "$packrepo" && PATH="$work/dashboard-update-bin:$PATH" XDG_CONFIG_HOME="$work/dashboard-home/config" \
+      SYSTEMCTL_LOG="$work/dashboard-update.log" node "$pkg/bin/cli.js" update --no-systemd 2>&1) || rc=$?
     check "packed dashboard retirement update exits successfully" [ "$rc" -eq 0 ]
     check "packed update removes an unmodified old dashboard file" \
       test ! -e "$packrepo/scripts/dashboard/index.html"
@@ -1167,8 +1149,11 @@ STUB
       bash -c 'grep -qF "consumer dashboard edit" "$1/scripts/dashboard/views/custom.js" && grep -qF "scripts/dashboard/views/custom.js — retired upstream; kept" <<< "$2"' _ "$packrepo" "$upd_out"
     check "packed update keeps the modified dashboard baseline" \
       node -e "process.exit(require('$manifest').files['scripts/dashboard/views/custom.js'] ? 0 : 1)"
-    check "packed update lists dashboard disable first while its unit is enabled" \
-      bash -c 'first=$(sed -n "/^Next steps$/ { n; p; q; }" <<< "$1"); [[ "$first" == *"./scripts/nogg dashboard service disable"* ]]' _ "$upd_out"
+    check "packed update stops, disables and deletes an old dashboard unit of this checkout" \
+      bash -c 'grep -qx -- "--user disable --now $1" "$2" && test ! -e "$3/$1"' _ "$dashboard_unit" \
+      "$work/dashboard-update.log" "$work/dashboard-home/config/systemd/user"
+    check "packed update no longer asks for dashboard disable" \
+      bash -c '! grep -q "dashboard service disable" <<< "$1"' _ "$upd_out"
 
     # TASK-DRO-006, "Upgrade preserves a stopped Codex selection": the package ships the Codex
     # orchestrator payload, and update and remove keep a saved Codex/happier selection, its

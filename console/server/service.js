@@ -32,9 +32,8 @@ export const DEFAULT_SERVE_PORT = 8443;
 export const EX_CONFIG = 78;
 
 /**
- * The unit, as templates/systemd/nogg-console.service.tmpl holds it (a test keeps the two
- * equal): the installer renders that file into `systemd/`, and `service enable` renders this
- * copy into the user unit directory, since an installed repository carries no templates/.
+ * The unit `service enable` renders into the user unit directory. The installer no longer
+ * renders a stub of it (t3-remove-console); `update` retires an installed one.
  */
 export const UNIT_TEMPLATE = `# The Nogging Console's always-on user service ({{NAME}}). \`nogg console service enable\`,
 # run by the operator at a login terminal, renders this unit into the user unit directory and
@@ -126,7 +125,6 @@ export function passwdHome() {
  * lies in `~/.config` (or `$XDG_CONFIG_HOME`, systemd's %E), `~/.local` or `~/.ssh`, the unit would
  * open your user units, the ~/.local/bin on your PATH or your keys. Both the environment's home
  * and the passwd entry's count, since systemd follows the latter.
- * bin/lib/systemd.js writableParentProblem() is the same check.
  * @param {string} workdir @param {{HOME?: string, XDG_CONFIG_HOME?: string}} [env]
  * @param {string | null} [passwd]
  */

@@ -137,16 +137,6 @@ function unitState(name, env = process.env) {
   return 'unknown';
 }
 
-function unitActive(name, env = process.env) {
-  const r = spawnSync('systemctl', ['--user', 'is-active', name], {
-    encoding: 'utf8',
-    timeout: probeTimeout(env),
-    env,
-    stdio: ['ignore', 'pipe', 'ignore'],
-  });
-  return !r.error && r.status === 0 && (r.stdout || '').trim() === 'active';
-}
-
 // Timers whose service must be linked first, by the unit's name prefix.
 const PAIRED_TIMERS = { 'nogg-loops-': 'loop scheduler', 'nogg-nightly-': 'nightly test' };
 const pairedLabel = (unit) => {
@@ -179,9 +169,19 @@ function nextStepItems(ctx, command, gaps = [], env = process.env) {
   const required = [];
   const optional = [];
   const trackerGap = gaps.some((g) => g.gap === TRACKER_GAP);
-  const dashboard = `nogg-dashboard-${ctx.slug}.service`;
-  const dashboardEnabled = () => Boolean(ctx.slug) &&
-    (unitState(dashboard, env) === 'enabled' || unitActive(dashboard, env));
+  // retire.js: a retired service that could not be stopped, and a Tailscale mapping that is the
+  // operator's own host configuration, come first.
+  const retirementSteps = () => {
+    const done = { failures: [], operatorSteps: [], checkSteps: [], ...(ctx.retirement || {}) };
+    for (const failed of done.failures) {
+      required.push(`Finish retiring the old service: run \`${failed}\` yourself, then run \`${command}\` again ` +
+        'to delete its unit file and secrets.');
+    }
+    for (const step of done.checkSteps) required.push(step);
+    for (const command of done.operatorSteps) {
+      required.push(`End the retired Console's Tailscale Serve mapping yourself (Nogging never runs tailscale): \`${command}\``);
+    }
+  };
   const resolve = () => {
     if (gaps.length === 0) return;
     required.push(`Resolve each gap above, following its fix line${trackerGap ? ' (`bd init` for the tracker)' : ''}.`);
@@ -200,9 +200,7 @@ function nextStepItems(ctx, command, gaps = [], env = process.env) {
     );
     for (const unit of ctx.units) optional.push(enableHint(unit, 'disabled'));
   } else if (command === 'update') {
-    if (dashboardEnabled()) {
-      required.push(`Run \`./scripts/nogg dashboard service disable\` first to end the old dashboard exposure (${dashboard}).`);
-    }
+    retirementSteps();
     const preserved = new Set((ctx.review || []).filter((r) => r.kind === 'preserve').map((r) => r.path));
     if (preserved.size > 0) {
       required.push(`Review each .nogging-new file (${preserved.size}), merge what you want, then delete it.`);
@@ -214,11 +212,7 @@ function nextStepItems(ctx, command, gaps = [], env = process.env) {
       if (state !== 'enabled') optional.push(enableHint(unit, state));
     }
   } else {
-    // `service enable` writes this unit outside the manifest; only its own command
-    // removes it together with the consent, so `remove` names that command.
-    if (dashboardEnabled()) {
-      required.push(`Run \`./scripts/nogg dashboard service disable\` first before removing: ${dashboard} is enabled.`);
-    }
+    retirementSteps();
     for (const unit of ctx.units) {
       const linked = pairedLabel(unit) ? ` ${path.basename(pairedService(unit))}` : '';
       required.push(`Disable ${path.basename(unit.rel)} before the checkout is moved or deleted: ` +

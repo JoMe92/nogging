@@ -149,6 +149,36 @@ function retireFiles(ctx) {
     }
     if (directory && !ctx.dryRun) removeEmptyTree(abs);
   }
+  if (ctx.slug) retireRenderedUnits(ctx);
+}
+
+// The retired-file rule for rendered units (manifest.retiredUnits): one whose text, with this
+// checkout's values put back as placeholders, is a template a release shipped is removed; any
+// other is kept and reported.
+function retireRenderedUnits(ctx) {
+  const { unrender } = require('./systemd');
+  ctx.log.setClass('units');
+  // A service that could not be retired may run from a link to its rendered stub: keep it.
+  const keep = Boolean(ctx.retirement && ctx.retirement.failures.length);
+  for (const unit of manifest.retiredUnits) {
+    const rel = unit.path.replace('{slug}', ctx.slug);
+    const abs = path.join(ctx.targetRoot, rel);
+    let stat;
+    try { stat = fs.lstatSync(abs); } catch (_) { continue; }
+    if (keep) {
+      ctx.log.add('keep', rel, 'retired, kept while its service may still run');
+      continue;
+    }
+    const canonical = stat.isFile() ? unrender(fs.readFileSync(abs, 'utf8'), ctx) : null;
+    if (canonical != null && unit.templates.includes(manifestStore.sha256(canonical))) {
+      if (!ctx.dryRun) fs.unlinkSync(abs);
+      ctx.retiredGone.add(rel);
+      ctx.log.add('remove', rel, 'retired');
+      continue;
+    }
+    ctx.log.add('keep', rel, 'retired, modified');
+    (ctx.review ||= []).push({ kind: 'retired', path: rel });
+  }
 }
 
 function copyDocs(ctx) {

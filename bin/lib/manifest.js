@@ -399,11 +399,22 @@ module.exports = {
       from: 'templates/systemd/nogg-nightly.timer.tmpl',
       to: 'systemd/nogg-nightly-{slug}.timer',
     },
-    // A stub until `nogg console service enable` renders the real unit. systemd.js names
-    // only timers and the orchestrator in the next steps, so nothing suggests enabling it.
+  ],
+
+  // Rendered units a release no longer renders. Rendered units are not in the installed
+  // manifest, so one is unmodified when systemd.js unrender() of its text has the SHA-256 of a
+  // template a release shipped; `update` and `init` then remove it, else keep and report it.
+  retiredUnits: [
     {
-      from: 'templates/systemd/nogg-console.service.tmpl',
-      to: 'systemd/nogg-console-{slug}.service',
+      // The Console's stub unit (t3-remove-console): every templates/systemd/nogg-console.service.tmpl.
+      path: 'systemd/nogg-console-{slug}.service',
+      templates: [
+        '8483f939084ffdffb89447c8a7c4bccdae16f9caaa69136bdef335e5e776ab70',
+        '29e9e1074837e29961e77756054bb259008c9762a9435c62e74c930197df15f5',
+        '81fb193c591246392d17ba48fabaf6eb427e53fe356122c5c84388c1e6552c12',
+        '0c64afc940fba35fb7c8c6ebb089505178f7deca1c931cf9092b9fa5094627ac',
+        'f61f6649549fe7c0e9188b54a3eb8287545afe8eedc9e7b0187baae4fdd609b3',
+      ],
     },
   ],
 };

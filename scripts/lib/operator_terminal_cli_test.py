@@ -68,19 +68,20 @@ class NoggingCallers(unittest.TestCase):
     def test_doctor_names_a_leftover_dashboard_secret_without_fixing_it(self):
         app = nogg()
         with tempfile.TemporaryDirectory() as temp:
-            state = Path(temp) / "state"
-            state.mkdir()
+            root = Path(temp) / "repo"
+            state = root / ".nogging/state/dashboard"
+            state.mkdir(parents=True)
             secret = state / "secret"
             secret.write_text("old secret")
-            paths = app.dashboard_retired_module().Paths(state, Path(temp) / "units", "repo")
-            with mock.patch.object(app, "dashboard_retired_paths", return_value=paths):
-                warnings, notes = app.dashboard_diagnostics()
-            # A leftover secret is a WARN since the reviewed security fix 5333e56f (SPEC-96jf).
+            env = {"HOME": str(Path(temp) / "home"), "XDG_CONFIG_HOME": str(Path(temp) / "config")}
+            # The dashboard lines are now doctor's Console and dashboard leftover check (TASK-T3R-005),
+            # which names `update`, the 4.0 way to retire it.
+            warnings, notes = app.doctor_module_cli().retired_service_diagnostics(root, "repo", env)
             self.assertEqual(notes, [])
             self.assertEqual(len(warnings), 1)
-            self.assertIn("nogg dashboard service disable", warnings[0])
+            self.assertIn("dashboard secrets or service records remain", warnings[0])
+            self.assertIn("`update`", warnings[0])
             self.assertTrue(secret.exists())
-
 
 if __name__ == "__main__":
     unittest.main()

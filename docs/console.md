@@ -2046,9 +2046,9 @@ socket is open and closed again when it cannot be. An act that closes access
 file never keeps the Console open; the command still fails when it cannot record, and a
 rotation then creates no new link.
 
-The installer also renders the same unit as `systemd/nogg-console-<slug>.service` in the
-checkout, for reference; its next steps never suggest it, and enabling that copy by hand
-serves nothing until `service enable` has recorded an address.
+The installer no longer renders a copy of this unit into the checkout: 4.0 retires the Console,
+and `update` stops and deletes an installed unit (see "Upgrading from 3.x: the Console is retired"
+in Nogging's installation guide, `docs/installation.md` in the Nogging repository).
 
 ## Actions
 

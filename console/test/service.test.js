@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { main } from '../bin/nogg-console.js';
 import { createLoginCode } from '../server/login-codes.js';
 import {
-  enable as enableService, EX_CONFIG, readRecord, renderUnit, ServiceRefused, slugify, UNIT_TEMPLATE, unitDir, unitName, unitValue,
+  enable as enableService, EX_CONFIG, readRecord, renderUnit, ServiceRefused, slugify, unitDir, unitName, unitValue,
   writableParentProblem, writeRecord,
 } from '../server/service.js';
 import { makeRoot, REPO_DIR, send } from './helpers/root.js';
@@ -90,7 +90,7 @@ test('the unit is refused when the writable parent would void the confinement', 
   }
 });
 
-test('the installer renders unit values and judges the parent as the Console does', () => {
+test('the installer renders unit values as the Console does', () => {
   const installer = createRequire(import.meta.url)(join(REPO_DIR, 'bin', 'lib', 'systemd.js'));
   const values = ['/srv/a%b', '/srv/plain dir', '/srv/a"b', '/srv/a\\b', '/srv/$HOME', '/srv/a\nb', '/srv/a\rb',
     '/srv/a\x7fb', ' /srv/a', '/srv/a\t'];
@@ -101,15 +101,6 @@ test('the installer renders unit values and judges the parent as the Console doe
     try { cli = installer.unitValue(value, 'checkout path'); } catch { cli = 'refused'; }
     assert.equal(cli, console, JSON.stringify(value));
   }
-  const cases = [['/repo', { HOME: '/home/op' }], ['/home/op/repo', { HOME: '/home/op' }], ['/home/repo', { HOME: '/home/op' }],
-    ['/home/op/src/repo', { HOME: '/home/op' }], ['/srv/repo', {}], ['/home/op/.config/repo', { HOME: '/home/op' }],
-    ['/home/op/.local/share/repo', { HOME: '/home/op' }], ['/home/op/.ssh/repo', { HOME: '/home/op' }],
-    ['/srv/cfg/repo', { XDG_CONFIG_HOME: '/srv/cfg' }], ['/home/pw/repo', { HOME: '/home/op' }, '/home/pw']];
-  for (const [workdir, env, passwd = null] of cases) {
-    assert.equal(installer.writableParentProblem(workdir, env, passwd), writableParentProblem(workdir, env, passwd), workdir);
-  }
-  // By default both take the passwd entry's home.
-  assert.equal(installer.writableParentProblem('/srv/repo', {}), writableParentProblem('/srv/repo', {}));
   // Every installer unit gets the same values: a newline or a quote is refused, % escaped.
   const ctx = { slug: 's', repoName: 'r' };
   assert.equal(installer.render('WorkingDirectory={{WORKDIR}}\nReadWritePaths="{{WORKTREES}}"', { ...ctx, targetRoot: '/srv/a%b/r' }),
@@ -120,9 +111,6 @@ test('the installer renders unit values and judges the parent as the Console doe
   assert.throws(() => installer.render('Description={{NAME}}', { ...ctx, targetRoot: '/srv/r', repoName: 'a\nb' }), /cannot carry safely/);
 });
 
-test('the template file is the unit the Console renders', () => {
-  assert.equal(readFileSync(join(REPO_DIR, 'templates', 'systemd', 'nogg-console.service.tmpl'), 'utf8'), UNIT_TEMPLATE);
-});
 
 test('unit name and directory', () => {
   assert.equal(slugify('My Repo_2'), 'my-repo-2');

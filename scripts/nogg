@@ -6555,8 +6555,6 @@ def dashboard_caller(purpose, *, terminal=True):
         stdout_tty = False
     return {"refusal": refusal, "session": session, "session_error": error,
             "stdout_tty": stdout_tty}
-def dashboard_diagnostics():
-    return dashboard_retired_module().doctor_lines(dashboard_retired_paths(), dashboard_retired_module().Host())
 def read_login_cgroup(path=Path("/proc/self/cgroup"), systemd=Path("/run/systemd/system")):
     """Compatibility wrapper; the cgroup reader lives in operator_terminal."""
     return operator_terminal_module().read_login_cgroup(path, systemd)
