@@ -145,5 +145,11 @@ for rel in .claude/commands/plan.md .codex/prompts/plan.md .pi/prompts/plan.md t
   if grep -q 'planner-handoff' "$root/$rel"; then bad "$rel still names the retired planner-handoff skill"
   else ok "$rel no longer names the planner-handoff skill"; fi
 done
+# lean-instruction-set TASK-LIS-005: the three /plan commands offer the planning skill and
+# `planning-interview`, not the OpenSpec explore skill TASK-LIS-004 removed.
+for rel in .claude/commands/plan.md .codex/prompts/plan.md .pi/prompts/plan.md; do
+  if grep -q 'openspec-explore' "$root/$rel"; then bad "$rel still names the retired openspec-explore skill"
+  else ok "$rel no longer names the openspec-explore skill"; fi
+done
 
 exit "$fail"

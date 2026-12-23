@@ -23,6 +23,17 @@ budget_rows=(
   ".nogging/launch-prompts/loop.md 40 -"
   "templates/t3/roles/orchestrator.md 60 -"
   ".nogging/launch-prompts/orchestrator.md 161 9908 until TASK-T3R-010: 100 lines and 6500 bytes plus its 61 lines and 3408 bytes of Console text"
+  ".claude/commands/orchestrate.md 137 - until TASK-T3R-010: 100 lines plus its 37 Console lines"
+  ".codex/prompts/orchestrate.md 120 - until TASK-T3R-010: 100 lines plus its 20 Console lines"
+)
+
+# Glob rows (lean-instruction-set TASK-LIS-005, design Decision 6): every file the pattern matches
+# stays within its line limit. The two orchestrate.md files have the interim rows above.
+glob_rows=(
+  ".claude/agents/*.md 45"
+  ".claude/commands/*.md 60"
+  ".codex/prompts/*.md 60"
+  ".pi/prompts/*.md 60"
 )
 
 # Retired wording (lean-instruction-set TASK-LIS-001, design Decisions 1 and 6): the seven
@@ -138,6 +149,45 @@ check_skills() {
   done
 }
 
+# check_reviewer <dir>: the code reviewer keeps every item of the test-value checklist that test-policy
+# "The code reviewer checks test value" requires (TASK-LIS-005); its wording is the contract.
+reviewer_items=("Duplicated tests" "Mirror tests" "Wrong level" "Source-text assertions"
+                "Per-case setup for input validation" "_v2" "Reruns" "Second packed or installed path"
+                "Wording tests" "Variant matrices")
+check_reviewer() {
+  local dir=$1 f=$1/.claude/agents/code-reviewer.md item
+  [[ -f $f ]] || return 0
+  for item in "${reviewer_items[@]}"; do
+    grep -qF -- "$item" "$f" || echo ".claude/agents/code-reviewer.md: the test-value checklist lacks \"$item\""
+  done
+}
+
+# check_limits <dir>: the line and byte budget rows, the glob rows and the reviewer's checklist.
+check_limits() {
+  local dir=$1 f n b
+  local row rel max_lines max_bytes note
+  for row in "${budget_rows[@]}"; do
+    read -r rel max_lines max_bytes note <<<"$row"
+    f=$dir/$rel
+    [[ -f $f ]] || { echo "$rel: missing"; continue; }
+    n=$(wc -l <"$f"); b=$(wc -c <"$f")
+    ((n <= max_lines)) || echo "$rel: $n lines, the limit is $max_lines lines${note:+ ($note)}"
+    [[ $max_bytes == - ]] || ((b <= max_bytes)) || echo "$rel: $b bytes, the limit is $max_bytes bytes${note:+ ($note)}"
+  done
+  local glob limit g
+  for row in "${glob_rows[@]}"; do
+    read -r g limit <<<"$row"
+    for f in "$dir"/$g; do
+      [[ -f $f ]] || continue
+      rel=${f#"$dir"/}
+      [[ ${rel##*/} == orchestrate.md ]] && continue # its interim row above
+      n=$(wc -l <"$f")
+      ((n <= limit)) || echo "$rel: $n lines, the limit is $limit lines"
+    done
+  done
+  check_reviewer "$dir"
+}
+
 # check_root <dir>: print one line per violation, naming the file and its size.
 # check_citations <dir>: every section a doc or instruction file cites as `AGENTS.md` § "<name>" or
 # `AGENTS.md` *<name>* is a heading of AGENTS.md, and, for a page shipped under docs/nogging/,
@@ -182,15 +232,7 @@ check_root() {
     [[ ! -e $dir/$f ]] || echo "$f: present, and it would hide AGENTS.md from Claude Code; move its text to AGENTS.md"
   done
   check_claude_notes "$dir"
-  local row rel max_lines max_bytes note
-  for row in "${budget_rows[@]}"; do
-    read -r rel max_lines max_bytes note <<<"$row"
-    f=$dir/$rel
-    [[ -f $f ]] || { echo "$rel: missing"; continue; }
-    n=$(wc -l <"$f"); b=$(wc -c <"$f")
-    ((n <= max_lines)) || echo "$rel: $n lines, the limit is $max_lines lines${note:+ ($note)}"
-    [[ $max_bytes == - ]] || ((b <= max_bytes)) || echo "$rel: $b bytes, the limit is $max_bytes bytes${note:+ ($note)}"
-  done
+  check_limits "$dir"
   check_skills "$dir"
   check_wording "$dir"
   check_citations "$dir"
@@ -218,7 +260,8 @@ fixture() {
   local p
   for p in orchestrator autonomous planning no-autonomous-claim loop; do printf 'prompt\n' >"$d/.nogging/launch-prompts/$p.md"; done
   printf -- '---\npaths:\n  - "x/**"\n---\n\nbody\n' >"$d/.claude/rules/x.md"
-  mkdir -p "$d/templates/t3/roles"
+  mkdir -p "$d/templates/t3/roles" "$d/.claude/agents" "$d/.claude/commands" "$d/.codex/prompts" "$d/.pi/prompts"
+  printf 'command\n' >"$d/.claude/commands/orchestrate.md"; printf 'command\n' >"$d/.codex/prompts/orchestrate.md"
   printf 'role\n' >"$d/templates/t3/roles/orchestrator.md"
   printf '## Nogging\n\nWhere Beads'\'' own guidance (`bd prime`) differs, these rules apply. A session launched for one Bead stops; one without a fixed Bead moves on. A Lead never merges its own pull request.\n\n### Tool notes\n\n- **Claude Code.** %s\n' "${claude_notes#- }" >"$d/templates/agents-block.md"
   printf '%s' "$d"
@@ -279,6 +322,28 @@ d=$(fixture "at-t3-role"); lines 60 >"$d/templates/t3/roles/orchestrator.md"
 expect_clean "$d" "A 60-line T3 orchestrator role passes"
 d=$(fixture "no-t3-role"); rm "$d/templates/t3/roles/orchestrator.md"
 expect_flag "$d" "templates/t3/roles/orchestrator.md: missing" "A missing T3 orchestrator role is named"
+# The reviewer definition and the commands (TASK-LIS-005): the 45th and 60th line pass, the next one
+# fails naming the file, its size and the limit; each orchestrate.md has its interim row.
+for row in ".claude/agents/code-reviewer.md 45" ".claude/commands/plan.md 60" ".codex/prompts/plan.md 60" \
+           ".pi/prompts/plan.md 60" ".claude/commands/sync-now.md 60" ".pi/prompts/discovery-review.md 60" \
+           ".claude/commands/orchestrate.md 137" ".codex/prompts/orchestrate.md 120"; do
+  read -r rel limit <<<"$row"
+  d=$(fixture "over-${rel//\//-}"); lines $((limit + 1)) >"$d/$rel"
+  grep -Fq -- "$rel: $((limit + 1)) lines, the limit is $limit lines" <<<"$(check_limits "$d")" || fail "A file one line over its limit fails: $rel"
+  d=$(fixture "at-${rel//\//-}"); lines "$limit" >"$d/$rel"
+  [[ -z $(check_limits "$d" | grep -F 'lines, the limit') ]] || fail "A file at its limit passes: $rel"
+done
+d=$(fixture orchestrate-interim); lines 138 >"$d/.claude/commands/orchestrate.md"
+grep -Fq "until TASK-T3R-010" <<<"$(check_limits "$d")" || fail "An orchestrate.md interim row is named until TASK-T3R-010"
+printf 'ok   - A 46-line code reviewer and a 61-line plan.md fail the check, naming the limit\n'
+d=$(fixture reviewer); cp "$root/.claude/agents/code-reviewer.md" "$d/.claude/agents/code-reviewer.md"
+[[ -z $(check_limits "$d") ]] || fail "The shipped code reviewer keeps its checklist"
+for item in "${reviewer_items[@]}"; do
+  grep -vF -- "$item" "$root/.claude/agents/code-reviewer.md" >"$d/.claude/agents/code-reviewer.md"
+  grep -Fq -- "the test-value checklist lacks \"$item\"" <<<"$(check_limits "$d")" || fail "A reviewer without the item $item fails the check"
+done
+printf 'ok   - The code reviewer keeps every item of the test-value checklist\n'
+
 d=$(fixture interim); lines 51 >"$d/.nogging/launch-prompts/autonomous.md"
 grep -Fq "until TASK-T3R-010" <<<"$(check_root "$d")" || fail "An interim row is named until TASK-T3R-010"
 d=$(fixture longblock); for _ in $(seq $((81 - $(wc -l <"$work/good/templates/agents-block.md")))); do printf 'line\n' >>"$d/templates/agents-block.md"; done
