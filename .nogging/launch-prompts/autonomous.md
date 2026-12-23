@@ -12,9 +12,9 @@ arrives, run no recovery, touch no Bead, worktree or branch, and make no commit:
 - One Bead at a time. On a whole-change run continue to the next ready Bead as soon as one closes,
   without ending your turn or waiting, until every Bead is closed or blocked, or the PR is open and
   you have signalled.
-- Integrate upstream only with `./scripts/nogg worktree rebase`, never `git rebase`, `git merge` or
-  `git pull` (`openspec/` is read-only here); on a refusal or a pause follow its output. Report a
-  dirty tree you did not make with `./scripts/nogg doctor`; never reset it.
+- Integrate upstream only with `./scripts/nogg worktree rebase`, never
+  `git rebase`, `git merge` or `git pull` (`openspec/` is read-only here); on a refusal or a pause
+  follow its output. Report a dirty tree you did not make with `./scripts/nogg doctor`; never reset it.
 - `recover`, `doctor` and `worktree implement` can wait on the tracker or a fetch: run each as one
   blocking call and start no second copy while one runs.
 - The shared Dolt server is host-owned; never start, stop or restart it from this session. If `bd`
