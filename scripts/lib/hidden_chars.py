@@ -6,7 +6,7 @@ annotation characters and the tag characters), ``Zl`` (line separator) or ``Zp``
 separator). Every Python module that cleans or refuses text the Console shows the Product Owner,
 or sends to an agent, takes the rule from here and keeps its own choices: whether a line feed or a
 tab survives, whether a hidden character is removed, replaced or refuses the input, and its length
-limits. ``console/web/hidden-chars.js`` holds the same rule for the Console scripts.
+limits.
 """
 
 from __future__ import annotations

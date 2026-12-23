@@ -1047,14 +1047,6 @@ class ReaderTests(unittest.TestCase):
             self.assertEqual(proc.wait(timeout=10), 2)
             self.assertIn(b"not started", proc.stderr.read())
 
-    def test_the_verb_list_matches_the_console(self):
-        sys.path.insert(0, os.path.dirname(self.LAUNCHER))
-        import re
-        import nogg_reader
-        source = (Path(self.LAUNCHER).parents[2] / "console" / "server" / "nogg-client.js").read_text()
-        verbs = set(re.findall(r"'([a-z-]+)'", re.search(r"export const API_VERBS = Object.freeze\(\[(.*?)\]", source).group(1)))
-        self.assertEqual(nogg_reader.READ_VERBS, verbs - {"caller", "watch"})
-
 
 class ReaderUnitTests(unittest.TestCase):
     """The reader's fork guard, identity and library compile, in process."""

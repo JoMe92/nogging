@@ -386,8 +386,7 @@ check "the console unit stub is not rendered" test ! -e "$repo/systemd/nogg-cons
 console_out=$( cd "$work" && mkdir -p unitsteps && cd unitsteps && git init -q && node "$cli" init --no-beads 2>&1 ) || true
 check "init names the units it suggests" grep -q "nogg-sync-unitsteps.timer" <<<"$console_out"
 check "init suggests nothing for the console unit" bash -c '! grep -qi "console" <<<"$1"' _ "$console_out"
-check "init installs the Console" test -f "$repo/console/bin/nogg-console.js"
-check "init installs the Console shell" test -f "$repo/console/web/index.html"
+check "init installs no Console tree" test ! -e "$repo/console"
 check "init installs the Console guide" test -f "$repo/docs/nogging/console.md"
 
 # A repository named after a unit keeps its units' next steps apart.
@@ -877,14 +876,14 @@ PY
       node -e "const m=require('$manifest'); process.exit(m.manifest_version===1 && m.nogging_version===require('$root/package.json').version ? 0 : 1)"
     check "packed manifest records the codex rules floor" \
       node -e "process.exit(require('$manifest').files['.codex/rules/nogging.rules'] ? 0 : 1)"
-    # The installed Console (folded in from the retired packed-console suite, design
-    # Decision 12): it names the version of the install record, and `nogg console` serves
-    # its login page on loopback and refuses data without a login.
-    if command -v python3 >/dev/null 2>&1 && [ -f "$packrepo/console/bin/nogg-console.js" ]; then
+    # The installed read API (the Console that read it is gone, t3-remove-console): it names the
+    # version of the install record and answers within its packed schemas.
+    check "the packed install has no Console tree" test ! -e "$packrepo/console"
+    if command -v python3 >/dev/null 2>&1; then
       con_env=(env -u NOGG_SESSION -u TMUX -u TMUX_PANE HOME="$work/home" TMUX_TMPDIR="$work/tmux" NOGGING_ROOT="$packrepo")
       mkdir -p "$work/home" "$work/tmux"
       version_doc=$(cd "$packrepo" && "${con_env[@]}" ./scripts/nogg api version 2>&1) || version_doc=
-      check "the installed Console names the version of the install record" \
+      check "the installed nogg api names the version of the install record" \
         python3 -c "import json,sys; d=json.loads(sys.argv[1])['data']; sys.exit(0 if d['nogging_version']=='$expected_version' else 1)" "$version_doc"
       # The Graph's read (console-flow-and-graph TASK-CFG-006): the packed `nogg api graph` answers
       # from a stub `bd` that logs every call, with the graph, its layout and no person in it.
@@ -913,178 +912,6 @@ assert [c['id'] for c in data['clusters']] == ['change:packed-graph'], data['clu
 assert 'someone@example.org' not in sys.argv[1] and 'owner' not in sys.argv[1]" "$graph_doc"
       check "the installed nogg api graph reads bd read-only" \
         bash -c '[ -s "$1" ] && ! grep -qv -e "^--readonly --sandbox list " "$1"' _ "$work/packbd.log"
-      mkfifo "$work/console.out"
-      (cd "$packrepo" && exec "${con_env[@]}" ./scripts/nogg console --port 0 >"$work/console.out" 2>"$work/console.err" </dev/null) &
-      console_pid=$!
-      exec 3<"$work/console.out"
-      listening=; read -r -t 30 -u 3 listening || true
-      check "the installed Console listens on loopback" \
-        grep -Eq '^Nogging Console listening on http://127\.0\.0\.1:[0-9]+/$' <<<"$listening"
-      con_url=${listening##* on }
-      check "the installed Console serves its login page and refuses data without a login" \
-        node -e "
-          (async () => {
-            const base = process.argv[1];
-            const page = await fetch(base);
-            if (page.status !== 200 || !(await page.text()).includes('<title>Nogging Console</title>')) process.exit(1);
-            const data = await fetch(new URL('/api/v1/sessions', base));
-            process.exit(data.status === 401 ? 0 : 1);
-          })().catch(() => process.exit(1));" "$con_url"
-      # The Chat-first Console: the packed install includes the complete web tree, `/` and `#/chat`
-      # select Chat, Cockpit routes remain addressable, and every read still needs a login.
-      check "the installed Console serves Chat and Cockpit and refuses their data without a login" \
-        node --input-type=module - "$con_url" "file://$packrepo/console/web" "$root" "$packrepo/console/web" <<'NODE'
-import { createRequire } from 'node:module';
-import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { extname, join } from 'node:path';
-const base = process.argv[2];
-const get = (path) => fetch(new URL(path, base));
-const html = await (await get('/')).text();
-const loaded = [...html.matchAll(/(?:src|href)="(\/[^"]+\.(?:js|css))"/g)].map((m) => m[1]);
-// TASK-CERCHAT-002: a stamped page loads its scripts and styles under its build's /b/<id>/ prefix.
-const prefix = html.match(/<meta name="nogging-console-build" content="([0-9a-f]{12})">/)?.[1];
-if (!prefix || !loaded.every((url) => url.startsWith(`/b/${prefix}/`))) throw new Error('the page does not load its build-scoped assets');
-const assets = loaded.map((url) => url.slice(`/b/${prefix}`.length));
-if (!assets.includes('/views/cockpit.js')) throw new Error('the shell does not load the Cockpit view');
-const requiredAssets = ['/app.js', '/shell.js', '/router.js', '/views/chat.js', '/views/planner.js', '/css/shell.css'];
-if (!requiredAssets.every((asset) => assets.includes(asset))) throw new Error('the packed shell omits a Chat/Devices asset');
-for (const asset of [...loaded, ...assets]) {
-  const answer = await get(asset);
-  if (answer.status !== 200) throw new Error(`GET ${asset} answered ${answer.status}`);
-}
-// router.js imports navigation.js, so it is loaded from the packed copy's files, not from a data: URL.
-const answered = await get('/router.js');
-if (answered.status !== 200) throw new Error(`GET /router.js answered ${answered.status}`);
-const { parseRoute, sectionOf, SECTIONS, BOTTOM_BAR } = await import(`${process.argv[3]}/router.js`);
-const { bottomCurrent } = await import(`${process.argv[3]}/shell.js`);
-const rootRoute = parseRoute('#/');
-if (rootRoute.view !== 'chat' || rootRoute.params.default !== '1') throw new Error(`#/ opens ${JSON.stringify(rootRoute)}`);
-if (parseRoute('').view !== 'chat') throw new Error('an empty hash no longer opens Chat');
-// TASK-AIZ-001: chat.js imports its row presentation from chat-rows.js; the packed copy serves and loads it.
-if ((await get('/chat-rows.js')).status !== 200) throw new Error('the packed Console omits chat-rows.js');
-const rows = await import(`${process.argv[3]}/chat-rows.js`);
-if (typeof rows.messageNode !== 'function' || (await import(`${process.argv[3]}/chat.js`)).safeChatText !== rows.safeChatText) throw new Error('chat.js does not use the packed chat-rows.js');
-// TASK-AJA-001: chat.js re-exports its status presentation from chat-status.js; the packed copy serves and loads it.
-if ((await get('/chat-status.js')).status !== 200) throw new Error('the packed Console omits chat-status.js');
-const status = await import(`${process.argv[3]}/chat-status.js`);
-if (typeof status.createWorkingLine !== 'function' || (await import(`${process.argv[3]}/chat.js`)).questionLine !== status.questionLine) throw new Error('chat.js does not use the packed chat-status.js');
-if (sectionOf(rootRoute) !== 'chat' || bottomCurrent(rootRoute) !== 'chat') throw new Error('root does not select Chat');
-const chatRoute = parseRoute('#/chat');
-if (chatRoute.view !== 'chat' || chatRoute.params.default !== '1') throw new Error(`#/chat opens ${JSON.stringify(chatRoute)}`);
-if (sectionOf(chatRoute) !== 'chat' || bottomCurrent(chatRoute) !== 'chat') throw new Error('#/chat does not select Chat');
-if (parseRoute('#/chat/%2e%2e').view !== 'not-found') throw new Error('unsafe chat name accepted');
-const namedChat = parseRoute('#/chat/nogg-orchestrator-codex');
-if (namedChat.view !== 'chat' || namedChat.params.name !== 'nogg-orchestrator-codex') throw new Error('named chat route changed');
-// console-chat-first-stage-1: four destinations at every width; Design keeps its address but no entry.
-const navigation = SECTIONS.map(({ label, href }) => [label, href]);
-const expectedNavigation = [['Chat', '#/'], ['Wartet auf dich', '#/cockpit'], ['Arbeit', '#/board'], ['Mehr', '#/more']];
-if (JSON.stringify(navigation) !== JSON.stringify(expectedNavigation)) throw new Error('navigation changed');
-if (BOTTOM_BAR.map(({ label }) => label).join() !== 'Chat,Wartet,Arbeit,Mehr') throw new Error('phone bar changed');
-if (parseRoute('#/more').view !== 'more' || (await get('/views/more.js')).status !== 200) throw new Error('the packed Console omits the Mehr page');
-const parentCases = [
-  ['#/chat/nogg-orchestrator-codex', 'chat', 'chat'], ['#/session/sf-lead-1', 'work', 'work'],
-  ['#/ticket/SPEC-ab12', 'work', 'work'], ['#/planner/0123456789abcdef0123456789abcdef', 'work', 'work'], ['#/planner/new?q=x', 'work', 'work'],
-  ['#/devices', 'more', 'more'], ['#/design', null, null], ['#/more/delivery', 'more', 'more'], ['#/more/discoveries', 'more', 'more'],
-];
-for (const [hash, parent, phone] of parentCases) {
-  const route = parseRoute(hash);
-  if (sectionOf(route) !== parent || bottomCurrent(route) !== phone) throw new Error(`${hash} has the wrong navigation parent`);
-}
-// TASK-CFS-002: the Cockpit has no sub-pages; Lieferung & Verbrauch has four tabs, old addresses redirect.
-if (parseRoute('#/cockpit').view !== 'cockpit') throw new Error('#/cockpit does not open Wartet auf dich');
-for (const page of ['delivery', 'usage', 'release', 'health']) {
-  const route = parseRoute(`#/more/${page}`);
-  if (route.view !== 'delivery' || route.params.page !== page) throw new Error(`#/more/${page} opens ${JSON.stringify(route)}`);
-}
-if ((await get('/views/delivery.js')).status !== 200) throw new Error('the packed Console omits Lieferung & Verbrauch');
-const redirects = { '#/cockpit/delivery': '#/more/delivery', '#/cockpit/discoveries': '#/more/discoveries', '#/cockpit/usage': '#/more/usage',
-  '#/cockpit/release': '#/more/release', '#/dashboard?range=90d&group=week': '#/more/delivery?range=90d&group=week', '#/dashboard/usage': '#/more/usage' };
-for (const [hash, to] of Object.entries(redirects)) {
-  const route = parseRoute(hash);
-  if (route.view !== 'redirect' || route.params.to !== to) throw new Error(`${hash} opens ${JSON.stringify(route)}`);
-}
-if (parseRoute('#/cockpit/unknown').view !== 'not-found') throw new Error('#/cockpit/unknown is not "not found"');
-const cockpitRoute = parseRoute('#/cockpit');
-if (sectionOf(cockpitRoute) !== 'attention' || bottomCurrent(cockpitRoute) !== 'attention') throw new Error('Cockpit selection changed');
-const sourceRoot = process.argv[4];
-const packedWeb = process.argv[5];
-const require = createRequire(join(sourceRoot, 'package.json'));
-const manifest = require(join(sourceRoot, 'bin/lib/manifest.js'));
-const { collectPackageFiles } = require(join(sourceRoot, 'bin/lib/manifest-store.js'));
-const packageFiles = require(join(sourceRoot, 'package.json')).files;
-if (!manifest.verbatimDirs.some(({ from, to }) => from === 'console' && to === 'console')) {
-  throw new Error('the install manifest does not copy the Console directory');
-}
-if (!packageFiles.includes('console')) throw new Error('package.json does not pack the Console directory');
-function filesUnder(directory, prefix = '') {
-  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-    if (entry.name.startsWith('.')) return [];
-    const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
-    return entry.isDirectory() ? filesUnder(join(directory, entry.name), relative) : entry.isFile() ? [relative] : [];
-  });
-}
-const sourceWeb = join(sourceRoot, 'console/web');
-const packageFileMap = collectPackageFiles(sourceRoot, manifest);
-const webFiles = filesUnder(sourceWeb);
-for (const relative of webFiles) {
-  if (!packageFileMap[`console/web/${relative}`]) throw new Error(`install manifest omits console/web/${relative}`);
-}
-const installedManifest = JSON.parse(readFileSync(join(packedWeb, '../../.nogging/installed-manifest.json'), 'utf8'));
-const manifestWebFiles = Object.keys(installedManifest.files).filter((path) => path.startsWith('console/web/'));
-if (manifestWebFiles.length !== webFiles.length) throw new Error('installed manifest does not list the complete Console web tree');
-for (const relative of webFiles) {
-  const source = join(sourceWeb, relative);
-  const installed = join(packedWeb, relative);
-  if (!existsSync(installed)) {
-    throw new Error(`packed Console web file is missing or differs: ${relative}`);
-  }
-  const contents = readFileSync(installed);
-  if (!readFileSync(source).equals(contents)) throw new Error(`packed Console web file differs: ${relative}`);
-  const recordedDigest = installedManifest.files[`console/web/${relative}`];
-  const actualDigest = createHash('sha256').update(contents).digest('hex');
-  if (recordedDigest !== actualDigest) throw new Error(`installed manifest does not record ${relative}`);
-  if (['.html', '.js', '.css', '.svg', '.png', '.woff2', '.txt', '.webmanifest'].includes(extname(relative))) {
-    const response = await get('/' + relative.split('/').map(encodeURIComponent).join('/'));
-    if (response.status !== 200) throw new Error(`packed Console does not serve ${relative}: ${response.status}`);
-    const served = Buffer.from(await response.arrayBuffer());
-    // The server stamps the build into index.html and sw.js (its build id and shell list) at startup.
-    if (relative === 'sw.js' && (served.includes('__NOGGING_') || !served.includes('const BUILD = '))) throw new Error('served worker is not stamped');
-    if (relative !== 'index.html' && relative !== 'sw.js' && !contents.equals(served)) throw new Error(`served Console asset differs: ${relative}`);
-  }
-}
-for (const verb of ['attention', 'health', 'usage', 'delivery', 'discoveries', 'release', 'roadmap']) {
-  const answer = await get(`/api/v1/${verb}`);
-  if (answer.status !== 401) throw new Error(`GET /api/v1/${verb} without a cookie answered ${answer.status}`);
-}
-const chatData = await get('/api/v1/chat/nogg-orchestrator-codex');
-if (chatData.status !== 401) throw new Error(`GET /api/v1/chat without a cookie answered ${chatData.status}`);
-const chatEvents = await get('/api/v1/chat/nogg-orchestrator-codex/events?cursor=0');
-if (chatEvents.status !== 401) throw new Error(`GET /api/v1/chat/events without a cookie answered ${chatEvents.status}`);
-if (chatData.headers.has('set-cookie') || chatEvents.headers.has('set-cookie')) throw new Error('an unauthenticated chat read set a cookie');
-const refusal = await chatData.json();
-if (!refusal.error) throw new Error('unauthenticated chat refusal has no error response');
-if (Object.hasOwn(refusal, 'data')) throw new Error('unauthenticated chat response disclosed data');
-NODE
-      # #/agents and #/graph: the packed shell serves both views and the Graph's model, its router
-      # maps both addresses (and the old #/overview) to them, and the graph's data needs a login.
-      check "the installed Console serves #/agents and #/graph" \
-        node --input-type=module -e "
-          const [base, web] = process.argv.slice(1);
-          const { parseRoute, SECTIONS } = await import(web + '/router.js');
-          for (const asset of ['/views/agents.js', '/views/graph.js', '/graph-model.js', '/router.js']) {
-            const res = await fetch(new URL(asset, base));
-            if (res.status !== 200) throw new Error(asset + ' ' + res.status);
-          }
-          const views = ['#/agents', '#/overview', '#/graph'].map((hash) => parseRoute(hash).view);
-          if (views.join() !== 'agents,agents,graph') throw new Error(views.join());
-          if (!['Arbeit', 'Mehr'].every((label) => SECTIONS.some((entry) => entry.label === label))) throw new Error('nav');
-          const graph = await fetch(new URL('/api/v1/graph', base));
-          if (graph.status !== 401) throw new Error('graph ' + graph.status);" \
-        "$con_url" "file://$packrepo/console/web"
-      kill -TERM "$console_pid" 2>/dev/null || true
-      wait "$console_pid" 2>/dev/null || true
-      exec 3<&-
 
       # The Cockpit's reads (TASK-CKP-008): each `nogg api` verb behind a Cockpit page answers with
       # one document that satisfies the packed copy's own schema. `bd` is a stub that answers only

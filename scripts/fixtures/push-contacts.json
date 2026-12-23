@@ -1,5 +1,5 @@
 {
-  "_comment": "Push contacts (console.notifications_contact) and the verdict both the Python rule (scripts/lib/console_api.py valid_contact) and the Console's rule (console/server/notifications/push.js validContact) must give; architecture-improvements-16 Decision 3; architecture-improvements-17 Decision 3 (printable ASCII, a mailto: local part of letters, digits, . _ + - only).",
+  "_comment": "Push contacts (console.notifications_contact) and the verdict the Python rule (scripts/lib/console_api.py valid_contact) must give; printable ASCII, a mailto: local part of letters, digits, . _ + - only.",
   "accepted": [
     "mailto:ops@example.org",
     "https://example.org",
@@ -38,7 +38,7 @@
     "http://example.org",
     "https://",
     "https://example.org/\u0007",
-    "https://example.org/\u0085",
+    "https://example.org/",
     "javascript:alert(1)",
     "MAILTO-ish",
     "",
@@ -53,9 +53,9 @@
     "mailto:a#b@example.org",
     "mailto:a%0Ab@example.org",
     "mailto:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.org",
-    "mailto:\ufeffops@example.org",
-    "https://example.org/\ufeff",
-    "https://example.org/\u00a0",
-    "https://example.org/\u00e9"
+    "mailto:﻿ops@example.org",
+    "https://example.org/﻿",
+    "https://example.org/ ",
+    "https://example.org/é"
   ]
 }

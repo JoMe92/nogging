@@ -118,12 +118,6 @@ class ResultsTests(unittest.TestCase):
         self.assertEqual(self.gh_calls, [(1, 6), (2, 2)])
         self.assertEqual([b["pr"]["ci"] for b in data["beads"]], ["passing", "passing", "unknown"])
 
-    def test_the_gh_budget_stays_inside_the_console_client_timeout(self):
-        client = (LIB.parents[1] / "console/server/nogg-client.js").read_text()
-        timeout_ms = int(re.search(r"timeoutMs: ([\d_]+),", client).group(1).replace("_", ""))
-        # Beads reads and the rest of `nogg api ticket` need room too: at least 10 s of it.
-        self.assertLessEqual(results.GH_BUDGET + 10, timeout_ms / 1000)
-
     def test_several_prs_are_asked_in_parallel_once_each(self):
         beads = [{"bead_id": f"SPEC-a{n}", "notes": f"PR #{n % 3 + 1}", "signal": None} for n in range(6)]
         data = results.results_data(beads, self.sources(cache=False))
