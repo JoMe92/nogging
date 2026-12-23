@@ -18,6 +18,15 @@ and GitHub Releases for that history.
   Code matches. These denies also reach the old orchestrator session until it is retired.
   (TASK-TCO-001)
 
+### Planner hand-off for a T3 chat
+
+- `nogg plan delegate <brief-bead> <planning-id> <description>` prints the one text a T3 `delegate_task`
+  planner child gets for an open brief Bead, and `nogg plan return <brief-bead> --file <path>|-` checks the
+  planner's return (change, planning commits on local `develop`, materialized Beads of that change, open
+  questions) and records it as a `return:` note on the brief Bead; a refusal names the wrong part and writes
+  nothing. The hand-offs of `plan delegate` and `bead delegate` each carry one line on how a child treats a
+  message the Product Owner writes into its chat. (TASK-TCO-002)
+
 ### 4.0 migration for installed repositories (breaking)
 
 - Nogging no longer writes `CLAUDE.md`. `update` takes the Nogging block out of it and deletes the
