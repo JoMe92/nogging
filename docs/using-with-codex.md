@@ -417,7 +417,7 @@ that file, so installing it removes the sandbox as a boundary on that host.
 ## Specialists
 
 Codex has **no in-process subagent mechanism** — there is no Codex equivalent
-of Claude Code's Task tool, the six `.claude/agents/*.md` specialists are not
+of Claude Code's Task tool, the code reviewer (`.claude/agents/code-reviewer.md`) is not
 ported, and there is no MCP bridge. A Codex Lead Agent therefore either:
 
 - does the isolated implementation or review slice **inline**, under the same

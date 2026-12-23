@@ -56,7 +56,7 @@ reverses is distribution (see *Concept vs. implementation*).
 | Semantic | Planning Agent (persona), Product Owner | `openspec/**` | a deliberate planning session holding `.nogging/locks/planning.lock` |
 | Mechanical | the sync timer | task checkboxes, `execution-log.md`, `.nogging/state/**` | `scripts/nogg sync`, every 30 s, facts only |
 
-Execution — the Main Worker persona and the specialists it delegates to — writes
+Execution — the Main Worker persona and the code reviewer it may ask — writes
 only Beads and code, never `openspec/**`.
 
 ### The bridge: `scripts/nogg`
@@ -109,10 +109,9 @@ ready` or the list of missing prerequisites. Target-owned content
   archives.
 - **Planning Agent** and **Main Worker** — two personas of the top-level
   session, not subagents. The Planning Agent writes OpenSpec in a locked
-  session; the Main Worker claims Beads, delegates, commits, closes.
-- **Specialists** — six real subagents (`architect`, `ui-ux-designer`,
-  `backend-engineer`, `frontend-engineer`, `code-reviewer`, `test-runner`)
-  invoked through the Task tool, each scoped to one claimed Bead.
+  session; the Main Worker claims Beads, implements, commits, closes.
+- **Code reviewer** — the one specialist subagent (`code-reviewer`), invoked
+  through the Task tool, scoped to one claimed Bead and advisory only.
 - **Sync timer** — a systemd user timer firing `scripts/nogg sync` every
   30 s. It mirrors facts and makes local commits only; it never pushes, closes
   Beads, or archives.
@@ -152,8 +151,8 @@ ready` or the list of missing prerequisites. Target-owned content
 The installer and the base structure are in place: a target repository can run
 `npx github:JoMe92/nogging#<tag> init` and reach a ready-to-plan state. On top
 of that, Nogging ships the operator commands (`/plan`, `/discovery-review`,
-`/sync-now`, `/orchestrate`), the six specialist agents and the Lead Agent
-delegation model, supervised and remotely observable agent sessions, isolated
+`/sync-now`, `/orchestrate`), the code reviewer and the Lead Agent
+review model, supervised and remotely observable agent sessions, isolated
 worktrees, the Orchestration Agent, and a reproducible acceptance procedure
 ([Acceptance](acceptance.md)).
 

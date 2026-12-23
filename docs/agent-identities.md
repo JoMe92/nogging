@@ -16,7 +16,7 @@ before activating a configuration.
 ## Register one App per persona
 
 1. Choose an exact persona key from `.nogging/config.json`'s `personas` roster,
-   such as `lead`, `planner`, or `backend-engineer`. Keep that key as the local
+   such as `lead`, `planner`, or `code-reviewer`. Keep that key as the local
    slug. Choose a unique GitHub App name, for example `your-org-nogging-lead`;
    the GitHub App slug may differ from the local persona key.
 2. In the owning GitHub account or organization's **Settings → Developer

@@ -20,7 +20,7 @@ multi-machine, agent state and work sizing. The commands that read them are desc
 | `name` | string | the repository name | Project name written by the installer. Informational. |
 | `nogging_version` | string | the installed release | Release recorded by the installer. `update` reads it to pick the right baseline for upgrades; do not edit it by hand. |
 | `beads_command` | string | `bd` | Executable used for every Beads call. Required by the scripts; change it only to point at a wrapper or a non-standard install path. |
-| `personas` | object | the ten-entry roster | Commit identities per role (`planner`, `lead`, `orchestrator`, `sync`, `architect`, `ux-reviewer`, `backend-engineer`, `frontend-engineer`, `code-reviewer`, `test-runner`), each `{"name": …, "email": …}`. A missing or incomplete entry makes the command that needs it fail instead of committing under another identity. |
+| `personas` | object | the five-entry roster | Commit identities per role (`planner`, `lead`, `orchestrator`, `sync`, `code-reviewer`), each `{"name": …, "email": …}`. A missing or incomplete entry makes the command that needs it fail instead of committing under another identity. An installed config may keep entries for the five specialists Nogging no longer ships; they do no harm. |
 | `change_states` | array of strings | `["open", "done", "archived"]` | The lifecycle states a change directory moves through. Scaffolded for reference; the scripts do not read it. |
 
 ## Sync

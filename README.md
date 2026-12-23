@@ -280,7 +280,7 @@ LLM process. The Main Worker and specialist agents must never edit `openspec/`.
 
 The **Product Owner** decides what is built; the **Planning Agent** turns that
 into an OpenSpec change; the **Lead Agent** executes the Beads tasks and may
-delegate to six specialists; an optional **Orchestration Agent** drives both.
+ask the code reviewer for a review; an optional **Orchestration Agent** drives both.
 The [communication model](docs/guide-diagrams.md#communication-model) ([full-size image](docs/brand/guide-communication-model.png))
 and the [tool map](docs/guide-diagrams.md#tool-map) ([full-size image](docs/brand/guide-tool-map.png))
 draw who talks to whom and what runs on top of what, each with a text version.

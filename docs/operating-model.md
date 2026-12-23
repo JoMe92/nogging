@@ -53,14 +53,12 @@ there. For each Bead the Lead Agent follows this path:
    `openspec/changes/<name>/tasks.md`, plus the referenced spec excerpt under
    `specs/`. The Lead Agent does not read the whole `proposal.md` / `design.md`.
 6. Read the code context from the repo itself.
-7. **Decide: implement directly or delegate.** For genuinely isolated work the
-   Lead Agent delegates to exactly one of the six specialists in
-   `.claude/agents/` via the Task tool, passing the Bead ID, the task slice, and
-   the spec excerpt. Delegating trivial work loses context, so it is the
-   exception. `architect` and `code-reviewer` are advisory; `ui-ux-designer`
-   produces a specification; `backend-engineer` / `frontend-engineer` implement;
-   `test-runner` runs and extends tests.
-8. Request tests and a review pass (`test-runner`, `code-reviewer`) as needed.
+7. **Implement.** The Lead Agent does the implementation, UI, design and test
+   work of the Bead itself.
+8. Ask for a review pass as needed: the one specialist, the code reviewer
+   (`.claude/agents/code-reviewer.md` through the Task tool), gets the diff with
+   the Bead ID, the task slice and the spec excerpt and returns findings ranked
+   by severity.
 9. If a specialist surfaces a plan-relevant finding, the Lead Agent records the
    discovery (`bd update <id> --add-label discovery --append-notes "<prose>"`;
    `--status blocked` if it blocks: a session launched for one Bead then signals
@@ -105,9 +103,9 @@ A specialist owns none of steps 2, 8, or 9: claiming, closing, status changes,
 the evidence note, and the commits stay with the Lead Agent. See *Specialist
 delegation* and the Claude Code *Tool notes* in `AGENTS.md` and the definitions in `.claude/agents/`.
 
-The six specialists in `.claude/agents/` are a **Claude Code** mechanism — they
-are Task-tool subagents and are not ported to Codex, and there is no MCP bridge
-exposing them. A **Codex** Lead Agent has no in-process subagent mechanism, so
+The code reviewer in `.claude/agents/` is a **Claude Code** mechanism — it is a
+Task-tool subagent and is not ported to Codex, and there is no MCP bridge
+exposing it. A **Codex** Lead Agent has no in-process subagent mechanism, so
 it either does the isolated work inline under the same constraints, or — when
 the operator wants a separate observable process — starts one with
 `scripts/nogg session launch --agent codex --role specialist:<type>
@@ -125,7 +123,7 @@ reimplement the planning lock, discovery sorting, or sync.
 
 | Command | May do | May **not** do |
 | --- | --- | --- |
-| `/plan` (`plan.md`) | Allocate `plan/<planning-id>/<description>` from updated `origin/develop`, then in that isolated worktree run `plan-begin` → discovery review → conditional archive (if `doctor` reports a change ready — `openspec archive <change>`, review the merged `specs/`, `validate`, commit as `planning`) → design dialogue → author/revise → `validate <change>` → commit `openspec/` as the `planning` writer → `materialize <change>` → wire Beads dependencies explicitly → fast-forward integrate into `develop` → `plan-end` from the planning worktree → `worktree cleanup` from the surviving canonical checkout (`plan-end` always precedes worktree retirement; validation is `./scripts/nogg validate <change>` plus `openspec validate <change> --strict --no-interactive`). If cleanup refuses, the planner reports the hand-off — `./scripts/nogg session stop <name>`, then `./scripts/nogg worktree cleanup <record>` from the canonical checkout — and stops, which is the normal end for a Codex planner. A supervised planner (`session launch --role planning --planning-id <id> --description <desc>`) gets its worktree at launch, stays idle until kickoff and acquires the canonical, session-owned planning lock itself. The commit precedes `materialize`, so a crash between them never leaves Beads without a committed spec (`materialize` is idempotent). Consult the `architect` specialist for architecture questions. | Write planning artifacts in the shared checkout; force or release a planning lock another session holds; pre-acquire the lock for a child planner; claim an associated Bead; clean a dirty or unintegrated planning worktree; do execution work; or auto-delete an orphaned Bead. |
+| `/plan` (`plan.md`) | Allocate `plan/<planning-id>/<description>` from updated `origin/develop`, then in that isolated worktree run `plan-begin` → discovery review → conditional archive (if `doctor` reports a change ready — `openspec archive <change>`, review the merged `specs/`, `validate`, commit as `planning`) → design dialogue → author/revise → `validate <change>` → commit `openspec/` as the `planning` writer → `materialize <change>` → wire Beads dependencies explicitly → fast-forward integrate into `develop` → `plan-end` from the planning worktree → `worktree cleanup` from the surviving canonical checkout (`plan-end` always precedes worktree retirement; validation is `./scripts/nogg validate <change>` plus `openspec validate <change> --strict --no-interactive`). If cleanup refuses, the planner reports the hand-off — `./scripts/nogg session stop <name>`, then `./scripts/nogg worktree cleanup <record>` from the canonical checkout — and stops, which is the normal end for a Codex planner. A supervised planner (`session launch --role planning --planning-id <id> --description <desc>`) gets its worktree at launch, stays idle until kickoff and acquires the canonical, session-owned planning lock itself. The commit precedes `materialize`, so a crash between them never leaves Beads without a committed spec (`materialize` is idempotent). Ask architecture questions in the design dialogue and `planning-interview`. | Write planning artifacts in the shared checkout; force or release a planning lock another session holds; pre-acquire the lock for a child planner; claim an associated Bead; clean a dirty or unintegrated planning worktree; do execution work; or auto-delete an orphaned Bead. |
 | `/discovery-review` (`discovery-review.md`) | Run `scripts/nogg discoveries` and render its index unchanged (blocking first); show the notes under review with `scripts/nogg discoveries --show <id>...`, at most ten IDs per call. Per discovery, offer: carry into a `/plan` session, acknowledge via `scripts/nogg discoveries --ack <id>`, or leave pending. | Acquire the planning lock. Create or modify any file under `openspec/`. |
 | `/sync-now` (`sync-now.md`) | Run `scripts/nogg sync --now`: signal a resident sync daemon if one exists, else run one reconciliation pass directly. | Retry, loop, or `--force` when the 30-second timer holds the sync lock — report the contention and stop. |
 
@@ -922,10 +920,10 @@ From any plain SSH shell (no `TERM`, no tmux client needed). This table is parti
 
 ### Relationship to Task-tool specialists
 
-The specialist roster (`specialist-agents-and-skills`) defines the six
-specialists as **Task-tool subagents of the Lead Agent's session**. That is
-still the default: when the Lead Agent delegates an isolated implementation or
-review pass, it does so **in process** with the Task tool. Those calls do not
+The specialist roster (`specialist-agents`) defines the one specialist, the
+code reviewer, as a **Task-tool subagent of the Lead Agent's session**. That is
+still the default: when the Lead Agent asks for a review pass, it does so **in
+process** with the Task tool. Those calls do not
 get their own backend session or metadata record — they run inside the Lead
 Agent's supervised session, share its launch profile, and are visible in
 that session's own log.

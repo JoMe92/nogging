@@ -60,7 +60,7 @@ Claude Code subagents are Markdown files with YAML frontmatter, stored for
 example in `.claude/agents/`, each running "in its own context window with a
 custom system prompt, specific tool access, and independent permissions". The
 `tools` field is an allowlist and `disallowedTools` a denylist. Nogging ships
-six specialist subagents of exactly this kind (see `.claude/agents/`), so
+one specialist subagent of exactly this kind, the code reviewer (see `.claude/agents/`), so
 subagents are part of Nogging, not an alternative to it. What plain subagents
 do not give you is the surrounding structure: an approved plan, durable
 claims that survive a session ending, one worktree per piece of work, a

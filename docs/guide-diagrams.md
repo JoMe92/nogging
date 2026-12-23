@@ -84,7 +84,7 @@ means `./scripts/nogg`.
 
 ## Communication model
 
-[![Communication model diagram. The Product Owner decides and approves. An optional Orchestration Agent launches and steers sessions. The Planning Agent writes OpenSpec and creates Beads. The Lead Agent claims a Bead, delegates, commits and closes it. Specialists advise or implement but never commit. A mechanical sync mirrors closed Beads into OpenSpec. The text below gives the same content.](brand/guide-communication-model.png)](brand/guide-communication-model.png)
+[![Communication model diagram. The Product Owner decides and approves. An optional Orchestration Agent launches and steers sessions. The Planning Agent writes OpenSpec and creates Beads. The Lead Agent claims a Bead, implements it, commits and closes it. The code reviewer advises but never commits. A mechanical sync mirrors closed Beads into OpenSpec. The text below gives the same content.](brand/guide-communication-model.png)](brand/guide-communication-model.png)
 
 [Open the full-size communication model diagram](brand/guide-communication-model.png). Details:
 [Operating model](operating-model.md#roles) and
@@ -96,12 +96,10 @@ means `./scripts/nogg`.
   this yourself.
 - **Planning Agent.** Works in its own worktree with the planning lock held. Writes and validates
   OpenSpec, turns tasks into Beads and never implements code.
-- **Lead Agent** (also called the Main Worker). Claims one ready Bead, delegates isolated slices,
-  validates, commits, closes the Bead and records discoveries. It never writes `openspec/`.
-- **Specialists**, each on one claimed Bead. Advisory, returning text only: `architect`,
-  `ui-ux-designer` and `code-reviewer`. Implementing, editing files but never committing:
-  `backend-engineer`, `frontend-engineer` and `test-runner` (tests only). None of them claims or
-  closes a Bead or commits; the Lead does.
+- **Lead Agent** (also called the Main Worker). Claims one ready Bead, implements it, may ask for a
+  review, validates, commits, closes the Bead and records discoveries. It never writes `openspec/`.
+- **Code reviewer**, the one specialist, on one claimed Bead. Advisory, returning findings only;
+  it never claims or closes a Bead or commits; the Lead does.
 - **Stores.** OpenSpec holds what was agreed, Beads what is happening, Git what was implemented
   (commits carry the `[<id>]` token). Planning writes OpenSpec and creates Beads; the Lead claims
   and closes Beads and commits to Git. Planning and the Lead meet only in OpenSpec and Beads.
