@@ -4,26 +4,16 @@ description: Force an immediate Nogging reconciliation instead of waiting for th
 
 # /sync-now — reconcile now
 
-Trigger a reconciliation pass immediately rather than waiting for the
-30-second `nogg-sync.timer` tick.
-
-## Step
-
-Run:
+Reconcile now instead of waiting for the 30-second `nogg-sync.timer` tick:
 
 ```bash
 scripts/nogg sync --now
 ```
 
-That single command encapsulates all three cases:
-
-- **Resident daemon running** — if `.nogging/state/sync.pid` names a live
-  process it is sent `SIGUSR1` and asked to reconcile now. No daemon exists
-  under the current oneshot timer; this path is kept for a future one.
-- **No daemon** — a reconciliation pass runs directly (the normal path today).
-- **Sync lock held by the timer** — the command prints that the lock is held
-  and exits without retrying. The timer finishes its pass within a few seconds
-  and the next tick reconciles anything left. Surface that message to the
-  operator and stop; do not loop and do not pass `--force`.
+- **Resident daemon running** (`.nogging/state/sync.pid` names a live process): it is sent `SIGUSR1`
+  and reconciles now.
+- **No daemon**: a pass runs directly (the normal path).
+- **Sync lock held by the timer**: the command says so and exits without retrying. Surface that
+  message and stop; do not loop and do not pass `--force`. The next tick reconciles what is left.
 
 Report the command's output to the operator.
