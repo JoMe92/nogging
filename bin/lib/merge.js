@@ -18,6 +18,26 @@ const GUARD_ENTRY = {
   ],
 };
 
+// The deny rules every Claude chat carries, T3's included (t3-chat-orchestration TASK-TCO-001):
+// the Claude spelling of the command floor (`FLOOR_COMMANDS` in scripts/nogg, which
+// scripts/floor-parity.test.sh checks against this list and the tracked `.claude/settings.json`)
+// and reads and edits of T3's and Nogging's secret files. `Edit(...)` covers every file-writing
+// tool, so no `Write(...)` or `MultiEdit(...)` rule is added: Claude Code reports those as never
+// matching. `mkfs.*` takes no `:*` because Claude Code reads the `*` of `mkfs.*:*` literally.
+// Nothing here covers `~/.t3/worktrees/`, where T3's chats work.
+const SECRET_PATHS = [
+  '~/.t3/userdata/**',
+  '~/.local/state/nogging/bytecode.key',
+  '**/.nogging/state/console/**',
+  '//**/.nogging/state/console/**',
+];
+const CLAUDE_DENY_RULES = [
+  'Bash(rm -rf:*)', 'Bash(rm -fr:*)', 'Bash(rm -Rf:*)', 'Bash(rm -fR:*)', 'Bash(rm -r -f:*)',
+  'Bash(rm -f -r:*)', 'Bash(rm --recursive --force:*)', 'Bash(sudo:*)', 'Bash(dd:*)',
+  'Bash(mkfs:*)', 'Bash(mkfs.*)', 'Bash(shutdown:*)', 'Bash(reboot:*)',
+  ...['Read', 'Edit'].flatMap((tool) => SECRET_PATHS.map((p) => `${tool}(${p})`)),
+];
+
 // The `SessionStart` entry that hands a supervised Claude Code session its Bead brief
 // (`nogg bead context --hook claude`, agent-work-context design Decision 5) at start,
 // resume and compaction. It is this repository's own entry, shipped as is.
@@ -71,7 +91,7 @@ function retiredHookMarkers(ctx) {
 }
 
 // Ensure .claude/settings.json wires the PreToolUse OpenSpec guard and the SessionStart
-// brief hook exactly once each and drops the entry of every retired hook whose file is
+// brief hook and carries every CLAUDE_DENY_RULES entry exactly once each, and drops the entry of every retired hook whose file is
 // gone, leaving every other setting and hook untouched.
 function mergeClaudeSettings(ctx) {
   const rel = '.claude/settings.json';
@@ -94,6 +114,15 @@ function mergeClaudeSettings(ctx) {
     );
 
   let changed = false;
+  const perms = data.permissions && typeof data.permissions === 'object' && !Array.isArray(data.permissions)
+    ? data.permissions : null;
+  const deny = Array.isArray(perms && perms.deny) ? perms.deny : [];
+  const missing = CLAUDE_DENY_RULES.filter((rule) => !deny.includes(rule));
+  if (missing.length) {
+    data.permissions = perms || {};
+    data.permissions.deny = [...deny, ...missing];
+    changed = true;
+  }
   if (!hasMarker(GUARD_MARKER)) {
     pre.push(JSON.parse(JSON.stringify(GUARD_ENTRY)));
     changed = true;
@@ -474,6 +503,7 @@ module.exports = {
   GUARD_MARKER,
   GUARD_ENTRY,
   CLAUDE_BRIEF_ENTRY,
+  CLAUDE_DENY_RULES,
   CODEX_HOOKS,
   namesBriefHook,
   hasHook,

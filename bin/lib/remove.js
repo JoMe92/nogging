@@ -5,7 +5,7 @@ const path = require('path');
 
 const manifest = require('./manifest');
 const {
-  GUARD_MARKER, CODEX_HOOKS, namesBriefHook, CLAUDE_FILES, eolOf, markerBlocks, spliceBlocks, readOwnText, leftAlone, UNPAIRED,
+  GUARD_MARKER, CLAUDE_DENY_RULES, CODEX_HOOKS, namesBriefHook, CLAUDE_FILES, eolOf, markerBlocks, spliceBlocks, readOwnText, leftAlone, UNPAIRED,
 } = require('./merge');
 const { skillFiles } = require('./ceremony');
 const { MANIFEST_REL_PATH } = require('./manifest-store');
@@ -98,9 +98,18 @@ function removeClaudeGuard(ctx) {
   const rel = '.claude/settings.json';
   const full = path.join(ctx.targetRoot, rel);
   const data = readJson(full);
-  if (!data?.hooks || typeof data.hooks !== 'object') return;
+  if (!data || typeof data !== 'object') return;
   const removed = [];
-  const pre = data.hooks.PreToolUse;
+  // Only the deny rules Nogging adds go; the target's own rules and every other permission stay.
+  const deny = data.permissions?.deny;
+  if (Array.isArray(deny) && deny.some((rule) => CLAUDE_DENY_RULES.includes(rule))) {
+    const left = deny.filter((rule) => !CLAUDE_DENY_RULES.includes(rule));
+    if (left.length) data.permissions.deny = left;
+    else delete data.permissions.deny;
+    if (!Object.keys(data.permissions).length) delete data.permissions;
+    removed.push('Nogging Claude deny rules');
+  }
+  const pre = data.hooks && typeof data.hooks === 'object' ? data.hooks.PreToolUse : undefined;
   if (Array.isArray(pre)) {
     const kept = pre.filter((entry) => !(
       Array.isArray(entry?.hooks) && entry.hooks.some((hook) =>
@@ -113,7 +122,7 @@ function removeClaudeGuard(ctx) {
     }
   }
   // The brief hook runs the scripts/nogg this removal deletes, so it goes with it.
-  const start = data.hooks.SessionStart;
+  const start = data.hooks && typeof data.hooks === 'object' ? data.hooks.SessionStart : undefined;
   const kept = Array.isArray(start) ? dropHooks(start, (command) => namesBriefHook(command, 'claude')) : null;
   if (kept) {
     data.hooks.SessionStart = kept;

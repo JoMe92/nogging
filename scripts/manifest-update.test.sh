@@ -261,6 +261,7 @@ try {
   const HOOK_ENTRY = { matcher: 'Bash', hooks: [{ type: 'command', command: '"$CLAUDE_PROJECT_DIR"/' + HOOK }] };
   const GUARD_ENTRY = { matcher: 'Edit|Write', hooks: [{ type: 'command', command: '"$CLAUDE_PROJECT_DIR"/scripts/hooks/pre-tool-use-openspec-guard' }] };
   const merge = require(path.join(root, 'bin/lib/merge'));
+  const removeLib = require(path.join(root, 'bin/lib/remove'));
   function retiredRepo({ content = 'old hook\n', recorded = 'old hook\n' } = {}) {
     const dir = path.join(work, `retired-${++count}`);
     fs.mkdirSync(path.join(dir, '.git'), { recursive: true });
@@ -326,6 +327,60 @@ try {
     const after = snapshot(dir);
     updateRetired(dir);
     assert.deepStrictEqual(snapshot(dir), after);
+  });
+
+  // --- TASK-TCO-001: the Claude deny rules in a target's settings --------
+  function denyRepo(settings) {
+    const dir = path.join(work, `deny-${++count}`);
+    fs.mkdirSync(path.join(dir, '.git'), { recursive: true });
+    fs.mkdirSync(path.join(dir, '.nogging'), { recursive: true });
+    if (settings !== undefined) {
+      fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
+      fs.writeFileSync(path.join(dir, '.claude/settings.json'), JSON.stringify(settings, null, 2) + '\n');
+    }
+    return dir;
+  }
+  const readSettings = (dir) => JSON.parse(fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8'));
+  const mergeSettings = (dir) => merge.mergeClaudeSettings(install.makeContext({ targetRoot: dir }));
+  check('The Claude denies are added to an absent settings file', () => {
+    const dir = denyRepo();
+    mergeSettings(dir);
+    assert.deepStrictEqual(readSettings(dir).permissions.deny, merge.CLAUDE_DENY_RULES);
+  });
+  check('The Claude denies join the target\'s own deny rule and keep its other settings', () => {
+    const dir = denyRepo({ model: 'sonnet', permissions: { allow: ['Bash(npm test:*)'], deny: ['Bash(npm publish:*)'] } });
+    mergeSettings(dir);
+    const s = readSettings(dir);
+    assert.deepStrictEqual(s.permissions.deny, ['Bash(npm publish:*)', ...merge.CLAUDE_DENY_RULES]);
+    assert.deepStrictEqual(s.permissions.allow, ['Bash(npm test:*)']);
+    assert.strictEqual(s.model, 'sonnet');
+  });
+  check('Running the merge twice adds each Claude deny once, and a rule already there is not repeated', () => {
+    const dir = denyRepo({ permissions: { deny: ['Bash(sudo:*)', 'Bash(npm publish:*)'] } });
+    mergeSettings(dir);
+    const once = snapshot(dir);
+    mergeSettings(dir);
+    assert.deepStrictEqual(snapshot(dir), once);
+    const deny = readSettings(dir).permissions.deny;
+    assert.strictEqual(new Set(deny).size, deny.length);
+    assert.strictEqual(deny.filter((r) => r === 'Bash(sudo:*)').length, 1);
+  });
+  check('No Claude deny covers T3 worktrees, and none is a rule Claude Code reports as dead', () => {
+    for (const rule of merge.CLAUDE_DENY_RULES) {
+      assert.ok(!rule.includes('.t3/worktrees'), rule);
+      assert.ok(!/^(Write|MultiEdit)\(/.test(rule), rule);
+      assert.ok(!/\*:\*\)$/.test(rule), rule);
+    }
+  });
+  check('remove takes out only the Claude denies Nogging adds', () => {
+    const dir = denyRepo({ permissions: { deny: ['Bash(npm publish:*)'] } });
+    mergeSettings(dir);
+    removeLib.removeInstallation(install.makeContext({ targetRoot: dir }));
+    assert.deepStrictEqual(readSettings(dir).permissions.deny, ['Bash(npm publish:*)']);
+    const bare = denyRepo();
+    mergeSettings(bare);
+    removeLib.removeInstallation(install.makeContext({ targetRoot: bare }));
+    assert.strictEqual(readSettings(bare).permissions, undefined);
   });
 
   check('An unmodified retired directory is removed while local files are reported and kept', () => {
