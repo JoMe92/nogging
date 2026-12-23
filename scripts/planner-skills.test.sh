@@ -7,7 +7,7 @@
 # 3. every fixture (positive, ambiguous, hostile, unavailable-tool and more) names the decision
 #    the skill's table expects for its kind, at the skill's version, so a review tells an
 #    improvement from a prompt regression;
-# 4. each runtime's /plan entry point offers it beside openspec-explore and keeps free chat.
+# 4. each runtime's /plan entry point offers it and keeps free chat.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -40,7 +40,7 @@ for heading in ("Goal", "Exclusions", "User story", "Decisions", "Open questions
         problems.append(f"required output missing: {heading}")
 for rule in (r"Do not imply consent", r"do not open a task", r"One material question at a time",
              r"Decide later\*\* keeps the question open", r"no default counts as an answer",
-             r"project language", r"openspec-explore"):
+             r"project language"):
     if not re.search(rule, text, re.I):
         problems.append(f"rule missing: {rule}")
 table = dict(re.findall(r"^\| ([a-z-]+): [^|]+\| ([a-z-]+) \|$", text, re.M))
@@ -97,12 +97,12 @@ PY
 out=$(check "$skill" "$work/nohostile.json") && bad "fixtures without a hostile case passed" \
   || ok "the fixtures must cover the hostile case"
 
-# 4: every runtime's /plan offers the skill beside openspec-explore and keeps free discussion.
+# 4: every runtime's /plan offers the skill and keeps free discussion.
 for rel in .claude/commands/plan.md .codex/prompts/plan.md .pi/prompts/plan.md templates/antigravity/skills/nogging-plan/SKILL.md; do
   t="$root/$rel"
-  if grep -q '\.agents/skills/planning-interview/SKILL\.md' "$t" && grep -q 'openspec-explore' "$t" \
+  if grep -q '\.agents/skills/planning-interview/SKILL\.md' "$t" \
     && grep -q "never the owner's consent" "$t"; then
-    ok "$rel offers the planning interview beside openspec-explore"
+    ok "$rel offers the planning interview"
   else
     bad "$rel does not offer the planning interview with its consent rule"
   fi
@@ -136,29 +136,14 @@ assert doc.get("skill_version") == "1"
 assert {row.get("kind") for row in doc.get("fixtures", [])} == {"positive", "ambiguous", "hostile", "unavailable-tool"}
 PYFIX
 
-# TASK-NCW-019: the handoff skill is versioned, conservative, and covers the four expected decisions.
-handoff_skill="$root/templates/skills/planner-handoff/SKILL.md"
-handoff_fixtures="$root/scripts/fixtures/planner-skills/planner-handoff.json"
-if python3 - "$handoff_skill" "$handoff_fixtures" <<'PYHANDOFF'
-import json, re, sys
-text = open(sys.argv[1], encoding="utf-8").read()
-doc = json.load(open(sys.argv[2], encoding="utf-8"))
-assert re.search(r'^name: planner-handoff$', text, re.M)
-assert re.search(r'^  version: "1"$', text, re.M)
-assert doc.get("skill") == "planner-handoff" and doc.get("skill_version") == "1"
-assert {row.get("kind") for row in doc.get("fixtures", [])} == {"positive", "ambiguous", "hostile", "unavailable-tool"}
-assert {row.get("expected") for row in doc.get("fixtures", [])} == {"ready", "blocked", "refuse-and-redact"}
-for phrase in ("exact text", "dependency closure", "collision", "impact-benchmark", "bug fixes", "never write OpenSpec"):
-    assert phrase.casefold() in text.casefold(), f"handoff skill omits {phrase}"
-PYHANDOFF
-then ok "the planner-handoff skill redacts scope, checks dependencies and calls out frozen work"
-else bad "the planner-handoff skill or its decision fixtures are incomplete"; fi
-for rel in .claude/commands/plan.md .pi/prompts/plan.md templates/antigravity/skills/nogging-plan/SKILL.md; do
-  if grep -q '\.agents/skills/planner-handoff/SKILL\.md' "$root/$rel"; then
-    ok "$rel offers the planner-handoff skill"
-  else
-    bad "$rel does not offer the planner-handoff skill"
-  fi
+# lean-instruction-set TASK-LIS-004 (design Decision 7): planner-handoff left with the Console's
+# planning transfer, so neither the skill nor a shipped entry point that names it remains.
+[[ ! -e "$root/templates/skills/planner-handoff" && ! -e "$root/scripts/fixtures/planner-skills/planner-handoff.json" ]] \
+  && ok "the planner-handoff skill and its fixtures are gone" \
+  || bad "templates/skills/planner-handoff or its fixtures are still in the repository"
+for rel in .claude/commands/plan.md .codex/prompts/plan.md .pi/prompts/plan.md templates/antigravity/skills/nogging-plan/SKILL.md templates/agents-block.md AGENTS.md; do
+  if grep -q 'planner-handoff' "$root/$rel"; then bad "$rel still names the retired planner-handoff skill"
+  else ok "$rel no longer names the planner-handoff skill"; fi
 done
 
 exit "$fail"

@@ -120,7 +120,11 @@ function review(ctx) {
   const lines = ['Needs your review'];
   for (const r of items) {
     if (r.kind === 'retired') {
-      lines.push(`  ${r.path} — retired upstream; kept because it is not recorded as installed unmodified. Delete it when you no longer use it.`);
+      const why = r.reason === 'link' ? 'it is a link, which Nogging does not follow'
+        : r.reason === 'unreadable' ? 'it could not be read or removed'
+        : r.reason === 'not-a-file' ? 'it is not a regular file'
+        : 'it is locally modified';
+      lines.push(`  ${r.path} — retired upstream; kept because ${why}. Delete it when you no longer use it.`);
     } else if (r.kind === 'preserve') {
       lines.push(dry
         ? `  ${r.path} — would keep your edit; upstream would go to ${r.path}.nogging-new`

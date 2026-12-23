@@ -335,7 +335,8 @@ module.exports = {
   ],
 
   // Shipped paths a release no longer ships. `update` removes one that still matches
-  // its recorded digest and keeps (and reports) a modified one. `hookMarker` names the
+  // its recorded digest (installed manifest, or a release baseline without one), keeps and
+  // reports a modified one, and leaves alone one it never recorded (install.js retireFiles). `hookMarker` names the
   // Claude Code hook whose `.claude/settings.json` entry goes with the file.
   retired: [
     {
@@ -351,6 +352,20 @@ module.exports = {
     { path: 'scripts/lib/dashboard_service.py' },
     { path: 'scripts/lib/dashboard_slow_sources.py' },
     { path: 'scripts/lib/dashboard_sources.py' },
+    // The skills Nogging no longer ships (lean-instruction-set TASK-LIS-004, design Decision 7):
+    // OpenSpec's six workflow skills and their target marker, bd's own Beads skill, and
+    // planner-handoff from every skill root. A directory entry covers the files recorded under it;
+    // `openspec init` or `bd setup codex` brings the upstream skills back.
+    { path: '.agents/skills/openspec-apply-change/' },
+    { path: '.agents/skills/openspec-archive-change/' },
+    { path: '.agents/skills/openspec-explore/' },
+    { path: '.agents/skills/openspec-propose/' },
+    { path: '.agents/skills/openspec-sync-specs/' },
+    { path: '.agents/skills/openspec-update-change/' },
+    { path: '.agents/skills/.openspec-target' },
+    { path: '.agents/skills/beads/' },
+    { path: '.agents/skills/planner-handoff/' },
+    { path: '.claude/skills/planner-handoff/' },
   ],
 
   // Marker block maintained inside AGENTS.md, and the import-only block in a CLAUDE.md

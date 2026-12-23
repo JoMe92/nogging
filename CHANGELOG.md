@@ -34,6 +34,12 @@ and GitHub Releases for that history.
   not pair up, is left unchanged with a warning. (TASK-LIS-002)
 - The Nogging skills are now installed under `.claude/skills/` and `.agents/skills/` in every
   mode. (TASK-LIS-002)
+- `update` removes the unmodified OpenSpec workflow skills, `.agents/skills/.openspec-target`, the
+  Beads skill and `planner-handoff`, which Nogging no longer ships, and a skill directory once it is
+  left empty. Unmodified means it matches the installed manifest or, without one, a release
+  baseline. An edited copy, a link and an unreadable file are kept and named; a link is never
+  followed; a same-named file Nogging did not record stays. Run `openspec init` or `bd setup
+  codex` to get the upstream skills back. (TASK-LIS-004)
 - `doctor` no longer warns about a block that does not match the mode. (TASK-LIS-002)
 - Rules that changed: `nogg test bead` runs in CI. A Lead pushes its own branch and opens a pull
   request, and never self-merges. A one-Bead session stops on a blocking discovery. There is no

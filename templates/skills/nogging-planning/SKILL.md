@@ -5,86 +5,56 @@ description: Running a planning session - the lane (fast, lite or full), the lit
 
 # Planning: lanes, formats and the planning session
 
-Only the Planning Agent writes `openspec/`, and only during a planning session
-that holds the canonical `.nogging/locks/planning.lock`. The operator entry
-point is `/plan` (`.claude/commands/plan.md`, `.codex/prompts/plan.md`,
-`.pi/prompts/plan.md`); the supervised launch prompt is
-`.nogging/launch-prompts/planning.md`. Those prompts carry the full step list
-and win over this summary.
+Only the Planning Agent writes `openspec/`, holding `.nogging/locks/planning.lock`.
+The `/plan` commands and `.nogging/launch-prompts/planning.md` win over this summary.
 
 ## The lane
 
-`./scripts/nogg ceremony` prints the mode in effect. Under `always-full`
-every task takes the full spec. Otherwise triage picks the lane, by fixed
-rules and from stated facts only:
-`./scripts/nogg triage "<description>" [--kind …] [--files <n>]`.
+`./scripts/nogg ceremony` prints the mode; under `always-full` every task is full.
+Otherwise `./scripts/nogg triage "<description>" [--kind …] [--files <n>]` picks:
 
-- **Fast** — a small bug, refactor, test or configuration change in one or two
-  files. No change is written: `./scripts/nogg quick "<title>" --accept
-  "<criterion>" …` creates one Bead with three to five acceptance criteria.
-- **Lite** — three or more files, or facts missing. `./scripts/nogg lite
-  <change>` scaffolds it while you hold the planning lock. A lite change is a
-  `proposal.md` with the completeness sections (goal, non-goals, acceptance
-  criteria as WHEN/THEN scenarios, edge cases, constraints, affected areas,
-  validation, risks) plus a short `tasks.md`. `./scripts/nogg validate` scores
-  the sections and sends a spec under the minimum score back to the planner.
-- **Full** — a feature, a pipeline, a public interface, anything touching
-  security, or anything unclear: `proposal.md`, `design.md`, the spec deltas
-  under `specs/` and `tasks.md`.
+- **Fast**: a small fix, refactor, test or config change in one or two files.
+  `./scripts/nogg quick "<title>" --accept "<criterion>" …` makes one Bead with
+  three to five criteria; no change is written.
+- **Lite**: three or more files, or facts missing. `./scripts/nogg lite <change>`
+  scaffolds a `proposal.md` with the completeness sections and a short `tasks.md`.
+- **Full**: a feature, a public interface, security, anything unclear:
+  `proposal.md`, `design.md`, `specs/` deltas and `tasks.md`.
 
-A missing kind or file estimate never gives the fast lane. A fast-lane Bead
-that outgrows its limits comes back labelled `needs-spec`: triage it again as
-lite or full.
+A missing kind or file count never gives the fast lane; a `needs-spec` Bead goes
+back through triage.
 
-## Writing tasks
+## Tasks
 
-- Write behaviour and how it is checked, not function names, internal
-  identifiers or constants. File paths, command lines, flags and configuration
-  keys are what a user sees and stay allowed.
-- **Sizing.** A task is a vertical slice within `task_sizing.bead_prod_lines`
-  (`./scripts/nogg task-sizing` prints the range). Every task line carries an
-  estimate tag `[~N loc]` counting production lines, tests excluded. A task
-  outside the range states its reason in the tag, for example
-  `[~80 loc: security fix]`; a task above the maximum is split.
-- **`Tests:`** names the scenarios to test and gives each a size: `small`
-  (in process, under a second each), `medium` (local processes and temporary
-  repositories, seconds each) or `large` (a packed install or a real
-  multi-process flow, only where nothing smaller shows it). A documentation
-  task says `Tests: none (<reason>)`. See `docs/nogging/testing-policy.md`.
-- **`Check:`** names the suites or test files the task affects, never the full
-  suite (bare `scripts/test`, a whole suite, `nogg test full`), which is CI's
-  job. `validate` and `materialize` refuse such a `Check:` on a task that has
-  no Bead yet.
-- Wire Beads dependencies explicitly (`bd dep add`); never infer them from
-  task order.
+- Write behaviour and its check; paths, commands, flags and config keys, not functions.
+- Size a vertical slice within `task_sizing.bead_prod_lines`
+  (`./scripts/nogg task-sizing`). Tag each line `[~N loc]`, production lines only;
+  outside the range give the reason (`[~80 loc: security fix]`); split one above it.
+- `Tests:` names each scenario with a size, `small`, `medium` or `large`
+  (`docs/nogging/testing-policy.md`); a documentation task says `Tests: none (<reason>)`.
+- `Check:` names the affected suites or test files, never the full suite;
+  `validate` and `materialize` refuse that.
+- Wire dependencies with `bd dep add <blocked> <blocker>`, never from task order.
 
-## Planning only: the fixed order
+## The fixed order
 
-The Planning Agent first allocates `./scripts/nogg worktree plan
-<planning-id> <description>` from updated `origin/develop` and works only in
-that worktree. A supervised planner gets its worktree at launch:
-`./scripts/nogg session launch --role planning --planning-id <planning-id>
---description <description>`. A bare launch stays idle; an optional `--bead`
-is context only and is never claimed. After kickoff the planner runs
-`plan-begin` itself. That takes the canonical planning lock in the main
-checkout, owned by that session; nobody acquires it on its behalf. It writes
-or revises OpenSpec, validates, commits with `NOGGING_WRITER=planning`,
-materializes Beads (`./scripts/nogg materialize <change>`), wires Beads
-dependencies explicitly, fast-forward integrates the plan into `develop`, and
-then runs `./scripts/nogg plan-end` from the planning worktree (`plan-end`
-always precedes worktree retirement) and, as the very last command, retires the
-clean, integrated worktree with `./scripts/nogg worktree cleanup <record>` from
-the surviving canonical checkout. If cleanup refuses, it does not retry, force
-it or delete files: it reports the hand-off, `./scripts/nogg session stop
-<name>`, then `./scripts/nogg worktree cleanup <record>` from the canonical
-checkout, and stops. Validation names the change: `./scripts/nogg validate <change>`
-plus `openspec validate <change> --strict --no-interactive`, never a bare
-`openspec validate`. The commit precedes `materialize` so a crash between them never leaves Beads
-without a committed spec. Stop, cleanup and recovery never release another
-session's planning lock.
+1. `./scripts/nogg worktree plan <planning-id> <description>` from updated
+   `origin/develop`, and work only there (a supervised planner gets it at launch).
+2. `./scripts/nogg plan-begin` yourself; nobody takes the lock for you.
+3. Review discoveries: `./scripts/nogg discoveries`, then
+   `./scripts/nogg discoveries --show <id>...`, `--ack` for those needing no change.
+4. Write the change; validate with `./scripts/nogg validate <change>` and
+   `openspec validate <change> --strict --no-interactive`, never bare.
+5. Commit with `NOGGING_WRITER=planning` before `./scripts/nogg materialize <change>`,
+   so a crash never leaves Beads without a committed spec; then wire dependencies.
+6. Fast-forward the planning branch into `develop`.
+7. `./scripts/nogg plan-end` from the planning worktree: it always precedes worktree
+   retirement. Last, `./scripts/nogg worktree cleanup <record>` from the canonical
+   checkout; if it refuses, report the hand-off and stop, never force it.
 
-A held planning lock never makes `openspec/` writable for an execution role.
-If an active Bead loses its task mapping, stop and resolve the orphan
-explicitly; do not delete it. Pending discoveries are reviewed at the start of
-the session: `./scripts/nogg discoveries` lists them as an index,
-`./scripts/nogg discoveries --show <id>...` prints their notes, `--ack` acknowledges.
+Stop, cleanup and recovery never release another session's planning lock, and a
+held lock never makes `openspec/` writable for an execution role. An active Bead
+without a task mapping is an orphan: stop and resolve it, never delete it.
+
+**Done**: the change is committed and valid, its Beads materialized and wired, the
+plan on `develop`, the lock released and the worktree retired or handed off.

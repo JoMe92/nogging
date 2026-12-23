@@ -125,7 +125,7 @@ command above.
 
 | Class | Paths | Behaviour |
 | --- | --- | --- |
-| Tool files | `scripts/nogg`, `scripts/session-launch`, `scripts/session-log-writer`, `scripts/install-hooks`, `scripts/test`, shipped `scripts/*.test.sh`, `scripts/hooks/*`, `.agents/skills/**` (Beads and OpenSpec skills), and the Nogging skills under `.claude/skills/` and `.agents/skills/` (see [Instructions and skills](#instructions-and-skills-in-every-ceremonymode)) | copied verbatim; tracked in `.nogging/installed-manifest.json`; unmodified files update cleanly, locally modified files preserved as `<file>.nogging-new` (or overwritten to `<file>.orig` with `--force`); runtime helpers installed executable |
+| Tool files | `scripts/nogg`, `scripts/session-launch`, `scripts/session-log-writer`, `scripts/install-hooks`, `scripts/test`, shipped `scripts/*.test.sh`, `scripts/hooks/*`, `.agents/skills/planning-interview/` and the Antigravity skills, the Nogging skills under `.claude/skills/` and `.agents/skills/` (see [Instructions and skills](#instructions-and-skills-in-every-ceremonymode)) | copied verbatim; tracked in `.nogging/installed-manifest.json`; unmodified files update cleanly, locally modified files preserved as `<file>.nogging-new` (or overwritten to `<file>.orig` with `--force`); runtime helpers installed executable |
 | Reference docs | `docs/nogging/{operating-model,architecture,compatibility,failure-recovery,security-model,using-with-codex,using-with-pi,using-with-antigravity,using-with-herdr,worktree-workflow,model-selection,token-usage}.md` (twelve pages) | copied verbatim; tracked in manifest; locally modified files preserved as `<file>.nogging-new` |
 | Scaffold | `openspec/config.yaml`, `openspec/project.md`, `.nogging/config.json` | written **only when absent** — never overwritten |
 | Merged | `.claude/settings.json`, `.gitignore`, `AGENTS.md`, `.codex/hooks.json`, and a `CLAUDE.md` you keep (never created; see [No `CLAUDE.md`](#no-claudemd-claude-code-reads-agentsmd)) | edited idempotently; your other content is preserved (a `bd`-written `.codex/hooks.json` is never clobbered). `.claude/settings.json` gets the `PreToolUse` OpenSpec guard and the `SessionStart` entry that runs `nogg bead context --hook claude`; `.codex/hooks.json` gets the `SessionStart` entry that runs `nogg bead context --hook codex`, and is created when `bd init` did not write it. Each entry is added once, and one you already have is kept as it is (see [the work context](work-context.md#the-brief-arrives-by-itself)) |
@@ -169,7 +169,7 @@ the session and role rules in one paragraph, the list of skills and a short note
 install the Nogging skills under `.claude/skills/<name>/SKILL.md` and
 `.agents/skills/<name>/SKILL.md`, the same file under both roots and tracked in the manifest like
 every copied file: `nogging-lead-workflow`, `nogging-planning`, `nogging-sessions`,
-`nogging-specialists`, `nogging-recovery`, `source-review` and `planner-handoff`. They carry the
+`nogging-specialists`, `nogging-recovery` and `source-review`. They carry the
 detail that is not in the block, and an agent reads one when its situation arises; a runtime that
 does not load skills by itself reads the file by its path.
 
@@ -339,6 +339,14 @@ with CRLF line breaks keeps them.
   line) is replaced. A local edit inside the markers is replaced as before: edits belong outside
   the markers.
 - The Nogging skills are now installed under `.claude/skills/` and `.agents/skills/` in every mode.
+- `update` removes the unmodified OpenSpec workflow skills (`.agents/skills/openspec-*` and
+  `.agents/skills/.openspec-target`), the Beads skill (`.agents/skills/beads/`) and
+  `planner-handoff` (under both skill roots), and a skill directory once it is left empty. A copy
+  counts as unmodified when it matches the digest in `.nogging/installed-manifest.json`, or, in an
+  install without that manifest, a release baseline. An edited copy is kept and named under *Needs
+  your review*, and so is one that is a link or cannot be read; `update` never follows a link. A
+  same-named file Nogging did not record (one that `openspec init` or `bd setup codex` wrote) is
+  left alone. Run `openspec init` or `bd setup codex` to get the upstream skills back.
 - `doctor` no longer warns about a block that does not match the mode.
 - Rules that changed: `nogg test bead` runs in CI. A Lead pushes its own branch and opens a pull
   request, and never merges it itself. A one-Bead session stops on a blocking discovery. There is

@@ -5,43 +5,39 @@ description: Delegating isolated work to a specialist and running as one - what 
 
 # Specialists and delegation
 
-## What may be delegated
+## Delegating
 
-Isolated implementation or review work may be delegated to a specialist, but
-claiming a Bead, closing it, writing the evidence note, and committing stay
-with the Main Worker, and no delegated context may write `openspec/`.
+Delegate only isolated work: a self-contained slice, a design question, a review
+pass, a test run. Delegation loses context, so it is the exception. Pass the Bead
+ID, the task line and the spec excerpt. Claiming, closing, the evidence note and
+committing stay with the Main Worker, and no delegated context writes `openspec/`.
 
-Delegate only genuinely isolated work: a self-contained slice, a design
-question, a review pass, a test run. Delegating loses context, so it is the
-exception. Pass the specialist the Bead ID, the task slice and the relevant
-spec excerpt.
+## As a specialist
 
-## What a specialist does
-
-A specialist works exactly one already-claimed Bead, returns a structured
-result, and never claims, closes, re-statuses or commits, and never writes
-`openspec/`. A plan-relevant finding from a specialist is recorded as a
-discovery by the Main Worker, not by the specialist.
+Work exactly one already-claimed Bead and return a structured result. Never
+claim, close, re-status or commit, and never write `openspec/`. The Main Worker
+records a plan-relevant finding of yours as a discovery.
 
 ## The trailer
 
-When a specialist's delegated, incorporated work contributes to a commit, add
-a `Co-authored-by: <specialist persona name> <specialist persona email>`
-trailer naming that specialist (roster in `.nogging/config.json`'s `personas`
-key), in addition to the Bead-ID token and the evidence note.
+A commit that holds a specialist's incorporated work adds
+`Co-authored-by: <specialist persona name> <specialist persona email>` for that
+specialist (roster: `personas` in `.nogging/config.json`), besides the `[<bead-id>]`
+token and the evidence note. Work done inline by the Main Worker adds none.
 
-## Dispatch per runtime
+## Dispatch
 
-- **Claude Code.** Specialists are the `.claude/agents/*.md` roster
-  (`architect`, `ui-ux-designer`, `backend-engineer`, `frontend-engineer`,
-  `code-reviewer`, `test-runner`), invoked in process through the Task tool.
-- **Codex.** No in-process subagent mechanism: a specialist run is a separate
-  supervised session, `scripts/nogg session launch --agent codex --role
-  specialist:<type> --bead <id>`, under every specialist boundary rule.
-- **Pi.** No in-process subagent mechanism: a specialist run is a separate
-  supervised session, `scripts/nogg session launch --agent pi --role
-  specialist:<type> --bead <id>`, under every specialist boundary rule.
-- Where a separate session is overkill, the Main Worker does the work inline
-  under the same constraints, and adds no specialist trailer.
+- **Claude Code.** The `.claude/agents/*.md` roster (`architect`,
+  `ui-ux-designer`, `backend-engineer`, `frontend-engineer`, `code-reviewer`,
+  `test-runner`) through the Task tool.
+- **Pi.** In process, through the `specialist` tool
+  (`.pi/extensions/nogging-specialists.ts`).
+- **Codex and Antigravity.** A separate session:
+  `scripts/nogg session launch --agent {codex|agy} --role specialist:<type> --bead <id>`,
+  under every specialist boundary rule.
 
-The `nogging-sessions` skill carries the full notes for each runtime.
+## Done
+
+The specialist's result is back with the Main Worker, nothing was claimed,
+closed or committed by the specialist, and each commit with its work carries the
+trailer.

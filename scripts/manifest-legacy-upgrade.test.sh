@@ -145,6 +145,35 @@ try {
     assert.strictEqual(entry(runInstall(t), rules).action, 'preserve');
   });
 
+  // --- TASK-LIS-004: a legacy install loses the retired skills a release baseline vouches for --
+  check('a legacy install without a manifest whose OpenSpec skill matches the 2.1.0 baseline loses it', () => {
+    const skill = '.agents/skills/openspec-propose/SKILL.md';
+    const explore = '.agents/skills/openspec-explore/SKILL.md';
+    assert.ok(baselines.BASELINES['2.1.0'][skill], 'the 2.1.0 baseline records the OpenSpec skill');
+    // The 2.1.0 bytes left this repository with the skill, so the row stands in for them.
+    const saved = baselines.BASELINES['2.1.0'][skill];
+    baselines.BASELINES['2.1.0'][skill] = store.sha256('openspec propose as 2.1.0 shipped it\n');
+    try {
+      const t = legacyRepo('2.1.0');
+      for (const [rel, text] of [[skill, 'openspec propose as 2.1.0 shipped it\n'], [explore, 'an explore skill of the owner\n']]) {
+        fs.mkdirSync(path.join(t, path.dirname(rel)), { recursive: true });
+        fs.writeFileSync(path.join(t, rel), text);
+      }
+      const ctx = install.makeContext({ targetRoot: t });
+      install.copyVerbatim(ctx);
+      install.retireFiles(ctx);
+      install.recordVersion(ctx);
+      assert.ok(!fs.existsSync(path.join(t, skill)), 'the baseline copy goes');
+      assert.ok(!fs.existsSync(path.join(t, path.dirname(skill))), 'and its emptied directory');
+      assert.strictEqual(entry(ctx, skill).action, 'remove');
+      assert.strictEqual(fs.readFileSync(path.join(t, explore), 'utf8'), 'an explore skill of the owner\n');
+      assert.strictEqual(entry(ctx, explore), undefined, 'a file matching no baseline is not named');
+      assert.ok(!(skill in store.readManifest(t).files));
+    } finally {
+      baselines.BASELINES['2.1.0'][skill] = saved;
+    }
+  });
+
   // --- CLI: --force, usage and report --------------------------------------
   const cli = path.join(root, 'bin/cli.js');
   function nogg(cwd, ...args) {
