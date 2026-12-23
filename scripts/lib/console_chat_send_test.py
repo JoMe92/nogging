@@ -11,7 +11,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import console_chat_send as cs  # noqa: E402
 import console_receipts as store  # noqa: E402
-import console_ticket_grants as grants  # noqa: E402
 
 SENTINEL = "SENTINEL-7f3c-do-not-store"
 KEY = "0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d"
@@ -170,30 +169,6 @@ class ReadTextTests(unittest.TestCase):
             with self.subTest(code=code), self.assertRaises(cs.Refused) as caught:
                 cs.read_text(None if raw is None else io.BytesIO(raw))
             self.assertEqual(caught.exception.code, code)
-
-
-class GrantTests(unittest.TestCase):
-    def test_chat_send_grant_needs_every_field(self):
-        from datetime import datetime, timedelta, timezone
-        now = datetime.now(timezone.utc)
-        granted = {k: v for k, v in fields().items() if k != "text"}
-        doc = {"action": "chat.send", "ticket": None, "params": granted,
-               "created_at": now.isoformat(), "expires_at": (now + timedelta(seconds=60)).isoformat()}
-        grants.check_grant(doc, action="chat.send", ticket=None, plan_commit=None, now=now)
-        # TASK-CCU-001: the text travels on standard input; a grant that holds it is refused.
-        with self.assertRaises(grants.GateRefused):
-            grants.check_grant({**doc, "params": fields()}, action="chat.send", ticket=None, plan_commit=None, now=now)
-        partial = {**doc, "params": {k: v for k, v in granted.items() if k != "digest"}}
-        with self.assertRaises(grants.GateRefused):
-            grants.check_grant(partial, action="chat.send", ticket=None, plan_commit=None, now=now)
-        with self.assertRaises(grants.GateRefused):
-            grants.check_grant(doc, action="chat.send", ticket=None, plan_commit=None, now=now + timedelta(seconds=200))
-
-    def test_gate_needs_a_grant_for_the_console(self):
-        with self.assertRaises(grants.GateRefused):
-            grants.check_gate("chat-send", "unknown", ticket=None)
-        with self.assertRaises(grants.GateRefused):
-            grants.check_gate("chat-send", "session", ticket=None)
 
 
 if __name__ == "__main__":

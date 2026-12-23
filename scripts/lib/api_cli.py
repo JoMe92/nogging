@@ -5,7 +5,7 @@ insights, work record, health, discoveries, graph, release, plan, diff and ticke
 `nogg api` loads this module, so no other command compiles it.
 
 `nogg`'s helpers arrive through the host `h`, set by scripts/nogg when it loads this module:
-the host looks every name up in `nogg` when it is used, as in `ticket_cli`, so the
+the host looks every name up in `nogg` when it is used, as in the other command modules, so the
 configuration, `ORCHESTRATOR_HOME` and a test's replacement are never copied at import. What
 another command also uses (the caller facts, evidence, roadmap, ticket and planner set-up, the
 version data, the session classifier) stays in scripts/nogg; scripts/nogg keeps

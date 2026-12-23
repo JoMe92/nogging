@@ -14,7 +14,7 @@ from typing import Any, Callable, Iterable
 from console_api import clean, record_open
 
 SELECTION_KEYS = ("model", "effort", "provider")
-# A settings request Bead (console_ticket_settings.py): its label and its metadata mark.
+# A settings request Bead (the removed `nogg ticket settings`): its label and its metadata mark.
 SETTINGS_LABEL = "nogg:settings"
 SETTINGS_KEY = "nogg_settings"
 

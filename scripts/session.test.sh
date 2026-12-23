@@ -256,15 +256,15 @@ export BD_KNOWN="SPEC-ddd"
 "$nogg" session launch --role lead --bead SPEC-ddd >/dev/null 2>&1
 name="$(ls "$root/.nogging/state/sessions" | grep '\.json$' | grep -v '\.settings\.json$' | sed 's/\.json$//')"
 rec="$root/.nogging/state/sessions/$name.json"
-# TASK-CHF-005: the stopped Lead's image copies in its own worktree go; the ignore file stays.
+# t3-remove-console (TASK-T3R-008): a stop no longer touches the chat-image folder of the Lead's worktree.
 imgdir="$(record "$rec" working_dir)/.nogging/chat-images"
 mkdir -p "$imgdir"; printf '*\n' >"$imgdir/.gitignore"
 printf 'x' >"$imgdir/$(printf 'a%.0s' {1..32}).jpg"; printf 'y' >"$imgdir/keep.txt"
 
 "$nogg" session stop "$name" --reason "operator asked" >"$out" 2>&1 \
   || { echo "FAIL - stop: errored"; cat "$out"; fail=1; }
-[[ "$(ls -A "$imgdir" | sort | tr '\n' ' ')" == ".gitignore keep.txt " ]] \
-  && echo "ok   - stop: image copies removed, ignore file and other files kept" \
+[[ "$(ls -A "$imgdir" | LC_ALL=C sort | tr '\n' ' ')" == ".gitignore $(printf 'a%.0s' {1..32}).jpg keep.txt " ]] \
+  && echo "ok   - stop: the image folder of the worktree is left alone" \
   || { echo "FAIL - stop: image folder now: $(ls -A "$imgdir")"; fail=1; }
 [[ "$(record "$rec" state)" == "stopped" ]] \
   && echo "ok   - stop: record is in the stopped terminal state" \

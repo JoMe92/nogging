@@ -508,8 +508,6 @@ if command -v npm >/dev/null 2>&1; then
     pkg="$pack/package"
     check "npm pack ships the operator-terminal security module" \
       test -f "$pkg/scripts/lib/operator_terminal.py"
-    check "packed dashboard retirement module imports" \
-      env PYTHONPATH="$pkg/scripts/lib" python3 -c "import dashboard_retired"
     # TASK-AJC-001: a packed chat reader still carries a row's recorded source time.
     check "packed chat reader keeps a row's source time" \
       env PYTHONPATH="$pkg/scripts/lib" python3 -c "import console_api_chat as c; m = c.claude_message({'type': 'user', 'timestamp': '2026-12-14T21:01:02+01:00', 'message': {'role': 'user', 'content': 'hi'}}); assert m and m['time'] == '2026-12-14T20:01:02.000Z', m"
@@ -971,9 +969,11 @@ for private in ("owner", "assignee", "author", "someone@example.org"):
     assert private not in raw, (private, raw)
 PY
       done
-      dashboard_out=$(cd "$packrepo" && "${con_env[@]}" ./scripts/nogg dashboard 2>&1) && dashboard_rc=0 || dashboard_rc=$?
-      check "the installed nogg dashboard refuses with exit 2 and points to the Console" \
-        bash -c '[ "$1" -eq 2 ] && grep -q "#/dashboard" <<<"$2"' _ "$dashboard_rc" "$dashboard_out"
+      for retired in dashboard ticket roadmap evidence; do
+        retired_out=$(cd "$packrepo" && "${con_env[@]}" ./scripts/nogg "$retired" 2>&1) && retired_rc=0 || retired_rc=$?
+        check "the installed nogg $retired is an unknown command" \
+          bash -c '[ "$1" -eq 2 ] && grep -q "invalid choice: .$3." <<<"$2"' _ "$retired_rc" "$retired_out" "$retired"
+      done
       check "the Cockpit reads call bd read-only with Dolt auto-start off" \
         bash -c '[ -s "$1" ] && ! grep -v "^0|--readonly --sandbox " "$1"' _ "$ck/log.bd"
       check "the Cockpit reads probe no provider and fetch nothing" \

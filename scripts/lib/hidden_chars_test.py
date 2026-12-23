@@ -21,7 +21,7 @@ USERS = ("console_api.py", "console_chat_display.py", "console_api_detail.py", "
          "console_api_plan.py", "console_api_usage.py", "console_chat_send.py", "console_intervention.py",
          "console_decision.py", "session_pi_inbox.py",
          "console_api_tickets.py", "console_roadmap_plan.py", "console_ticket_evidence.py",
-         "console_ticket_board.py", "console_automation.py")
+         "console_automation.py")
 
 
 FIXTURE = json.loads((LIB.parent / "fixtures/hidden-chars/cases.json").read_text())
