@@ -126,7 +126,7 @@ if [[ -f "$source_skill" && -f "$source_fixtures" ]] \
 else
   bad "the source-review skill or provider-independent fixtures are incomplete"
 fi
-grep -q "skillsFrom: 'templates/skills'" "$root/bin/lib/manifest.js" \
+grep -q "from: 'templates/skills'" "$root/bin/lib/manifest.js" \
   && ok "the installer ships the source-review skill from its single template" \
   || bad "the installer no longer ships template skills"
 python3 - "$source_fixtures" <<'PYFIX'
