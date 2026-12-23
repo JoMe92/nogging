@@ -62,7 +62,8 @@ and GitHub Releases for that history.
 - Only the `code-reviewer` specialist ships. `update` removes the unmodified `architect`,
   `ui-ux-designer`, `backend-engineer`, `frontend-engineer` and `test-runner` definitions from
   `.claude/agents/`, decided by the installed manifest or a release baseline, and keeps and names
-  an edited one, which no Nogging tool offers any more; a same-named file Nogging did not record
+  an edited one, which no Nogging tool offers any more; Claude Code itself still loads every file
+  in `.claude/agents/`, so delete a kept copy to be rid of it. A same-named file Nogging did not record
   stays. Pi's `specialist` tool and `session launch --agent pi --role specialist:<type>` know only
   `code-reviewer` and refuse any other type. The five personas leave the shipped config; persona
   entries for them in an installed `.nogging/config.json` stay and do no harm. (TASK-LIS-008)

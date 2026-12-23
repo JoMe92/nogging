@@ -56,8 +56,8 @@ write it, including with shell commands.
 `./scripts/nogg recover` before selecting work with `bd ready` (a one-Bead session only reports
 findings on other Beads); never re-implement committed work, and leave a Bead marked
 `owned by session <name>` alone. A Lead implements its claimed Bead itself and may hand the diff to
-the code reviewer with the Bead ID and the task and spec excerpts; claiming, closing, committing,
-the evidence note and reading OpenSpec stay with the Lead, for which `openspec/` stays read-only.
+the code reviewer with the Bead ID and the task and spec excerpts. Claiming, closing, committing
+and the evidence note stay with the Lead, which reads OpenSpec but never writes it.
 The planner works in its own worktree, runs `plan-begin` itself, commits
 before `materialize` and runs `plan-end` before `worktree cleanup`. The Orchestration Agent is
 orchestrate-only by default. With `"multi_machine": true`, a `trusted` or orchestrator session runs

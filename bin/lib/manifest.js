@@ -352,7 +352,8 @@ module.exports = {
     { path: '.claude/skills/planner-handoff/' },
     // The specialist definitions Nogging no longer ships (lean-instruction-set TASK-LIS-008,
     // design Decision 15): only `.claude/agents/code-reviewer.md` stays. An edited copy is kept
-    // and named; no Nogging tool offers it any more.
+    // and named; no Nogging tool offers it any more, but Claude Code itself still loads every file
+    // in .claude/agents, so the owner deletes it to be rid of it.
     { path: '.claude/agents/architect.md' },
     { path: '.claude/agents/backend-engineer.md' },
     { path: '.claude/agents/frontend-engineer.md' },

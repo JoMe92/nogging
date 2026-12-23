@@ -23,8 +23,8 @@ records a plan-relevant finding of yours as a discovery.
 
 A commit that holds a specialist's incorporated work adds
 `Co-authored-by: <specialist persona name> <specialist persona email>` for that
-specialist (roster: `personas` in `.nogging/config.json`). A review edits
-nothing, so it adds none.
+specialist (roster: `personas` in `.nogging/config.json`). The stock code
+reviewer edits nothing, so a commit after a review adds no trailer.
 
 ## Dispatch
 
@@ -38,4 +38,5 @@ nothing, so it adds none.
 ## Done
 
 The review is back with the Lead, nothing was claimed, closed or committed by
-the specialist, and each commit with a specialist's work carries the trailer.
+the specialist, and a commit that holds a specialist's edits, never a review's
+findings, carries the trailer.

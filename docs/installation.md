@@ -350,7 +350,8 @@ with CRLF line breaks keeps them.
 - Only the `code-reviewer` specialist ships. `update` removes the unmodified `architect`,
   `ui-ux-designer`, `backend-engineer`, `frontend-engineer` and `test-runner` definitions from
   `.claude/agents/`, by the same rule, and keeps an edited one, which no Nogging tool offers any
-  more. Pi's `specialist` tool and its out-of-process launch know only `code-reviewer`. Persona
+  more. Claude Code itself still loads every file in `.claude/agents/`, so delete a kept copy to
+  be rid of it. Pi's `specialist` tool and its out-of-process launch know only `code-reviewer`. Persona
   entries for the five in `.nogging/config.json` stay and do no harm.
 - `doctor` no longer warns about a block that does not match the mode.
 - Rules that changed: `nogg test bead` runs in CI. A Lead pushes its own branch and opens a pull

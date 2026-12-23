@@ -54,10 +54,10 @@ fixes only; a task that would add a feature to them is a blocking discovery.
 [failure recovery](docs/failure-recovery.md) (a one-Bead session only reports findings on other
 Beads); never re-implement committed work, and leave a Bead marked `owned by session <name>` alone.
 A Lead implements its claimed Bead itself and may hand the diff to the code reviewer with the Bead
-ID and the task and spec excerpts; claiming, closing, committing, the evidence note and reading
-OpenSpec stay with the Lead, for which `openspec/` stays read-only. The Planning Agent works in its own worktree, runs `plan-begin` itself,
-commits before `materialize`, and runs `plan-end` before `worktree cleanup`. The Orchestration Agent
-(Claude Code or Codex) is orchestrate-only by default. With `"multi_machine": true` a `trusted` or
+ID and the task and spec excerpts. Claiming, closing, committing and the evidence note stay with
+the Lead, which reads OpenSpec but never writes it. The Planning Agent works in its own worktree,
+runs `plan-begin` itself, commits before `materialize`, and runs `plan-end` before
+`worktree cleanup`. The Orchestration Agent (Claude Code or Codex) is orchestrate-only by default. With `"multi_machine": true` a `trusted` or
 orchestrator session runs `bd dolt pull` at start and `bd dolt push` after a Bead write.
 
 ## Working without a Nogging session
