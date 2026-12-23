@@ -1134,6 +1134,8 @@ NODE
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"${SYSTEMCTL_LOG:?}"
 [[ "${2:-}" == is-enabled ]] && { echo disabled; exit 1; }
+# After `disable --now` the unit no longer runs: the real systemctl answers so, exit 3.
+[[ "${2:-}" == is-active ]] && { echo inactive; exit 3; }
 exit 0
 STUB
     chmod +x "$work/dashboard-update-bin/systemctl"
