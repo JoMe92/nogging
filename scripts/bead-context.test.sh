@@ -230,6 +230,22 @@ with tempfile.TemporaryDirectory(prefix="nogg bead context ") as directory:
     assert missing.returncode == 1 and "bead context: no such Bead SPEC-ctx" in missing.stderr, missing
     assert missing.stdout == "", missing.stdout
 
+    # The brief still lists every hard rule of this repository's AGENTS.md (lean-instruction-set
+    # TASK-LIS-002): one line per numbered rule, each with its first sentence and its line.
+    agents = (source / "AGENTS.md").read_text()
+    (main / "AGENTS.md").write_text(agents)
+    numbered = [(index + 1, line) for index, line in enumerate(agents.splitlines())
+                if line[:1].isdigit() and ". " in line[:4]]
+    assert len(numbered) >= 6, numbered
+    out = brief().stdout
+    for at, line in numbered:
+        number = line.split(".", 1)[0]
+        assert f"Hard rule {number} (AGENTS.md:{at}): " in out, (number, at, out)
+    assert ("Hard rule 1 (AGENTS.md:%d): Execution agents (Main Worker and specialists) must not edit "
+            "`openspec/`; only rule 3's `task-done` ticks a box." % numbered[0][0]) in out, out
+    assert "Hard rule 2 (AGENTS.md:%d): Work only on a Bead that has been claimed by the Main Worker." % (
+        numbered[1][0]) in out, out
+
 print("bead context: the brief names its sources and never writes; JSON matches the text; an unreachable "
       "tracker still gives the plan side with exit 3; an unknown Bead is an error")
 PY
