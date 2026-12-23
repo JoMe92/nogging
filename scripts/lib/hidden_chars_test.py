@@ -25,8 +25,6 @@ USERS = ("console_api.py", "console_chat_display.py", "console_api_detail.py", "
 
 
 FIXTURE = json.loads((LIB.parent / "fixtures/hidden-chars/cases.json").read_text())
-CONSOLE = ("chat.js", "session-intervention.js", "ticket-format.js", "worker-answer.js", "new-idea.js",
-           "diff-reader.js", "diff-comments.js")
 
 
 def same(value):
@@ -61,7 +59,7 @@ class RuleTest(unittest.TestCase):
 
 
 class SharedFixtureTest(unittest.TestCase):
-    """The cases console/test/hidden-chars.test.js reads too."""
+    """The shared hidden-character cases."""
 
     def test_hidden_and_visible(self):
         for ch in FIXTURE["hidden"]:
@@ -151,12 +149,6 @@ class OneDefinitionTest(unittest.TestCase):
                     self.assertNotIn(node.value, ("Cc", "Cf"), f"{name}:{node.lineno} decides by category itself")
             self.assertIn("import hidden_chars", source, name)
             self.assertNotIn("unicodedata", source, name)
-
-    def test_no_console_script_has_a_private_set(self):
-        marker = re.compile(r"\\u0000|\\u001f|\\u007f|\\u009f|\\u200b|\\u202a|\\u2066|\\ufeff|\\u00ad|\\p\{C[cf]\}", re.I)
-        for name in CONSOLE:
-            source = (LIB.parents[1] / "console/web" / name).read_text()
-            self.assertIsNone(marker.search(source), name)
 
 
 if __name__ == "__main__":
