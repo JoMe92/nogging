@@ -37,14 +37,69 @@ class ChangeLog {
   }
 }
 
+// Decide whether `rel` (relative to the repository) may be read or written: it must resolve
+// inside the real root of the repository. The path is walked one component at a time. A link,
+// whether the last component or a parent directory, is followed only while its real target
+// stays inside the root; a link that leaves, a dangling link, a link loop or any other path
+// that cannot be resolved is refused. The first component that does not exist ends the walk
+// (what lies below it is created by the write itself, under an ancestor already checked), so
+// a first install is unchanged. Returns null when the path is safe, else the reason.
+function linkRefusal(ctx, rel) {
+  let repo;
+  try {
+    repo = fs.realpathSync(ctx.targetRoot);
+  } catch (err) {
+    return `cannot be resolved (${err.code})`;
+  }
+  const inside = (real) => real === repo || real.startsWith(repo + path.sep);
+  let cur = ctx.targetRoot;
+  for (const part of rel.split(/[\\/]/).filter((p) => p && p !== '.')) {
+    cur = path.join(cur, part);
+    let stat;
+    try {
+      stat = fs.lstatSync(cur);
+    } catch (err) {
+      if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return null;
+      return `cannot be resolved (${err.code})`;
+    }
+    if (!stat.isSymbolicLink()) continue;
+    let real;
+    try {
+      real = fs.realpathSync(cur);
+    } catch (err) {
+      return err.code === 'ENOENT' ? 'is a dangling link' : err.code === 'ELOOP' ? 'is a link loop'
+        : `cannot be resolved (${err.code})`;
+    }
+    if (!inside(real)) return 'resolves outside the repository';
+  }
+  return null;
+}
+
+// True when `rel` may be touched. A refusal is a warning and a `keep` entry, never an error
+// and never a manifest entry, so the run goes on with the same exit status.
+function allowed(rel, ctx) {
+  const why = linkRefusal(ctx, rel);
+  if (why == null) return true;
+  const warning = `${rel} ${why}; Nogging left it unchanged. Replace the link with a regular file or ` +
+    'a link that stays inside the repository, then run `nogg update`.';
+  if (!ctx.warnings.includes(warning)) {
+    ctx.warnings.push(warning);
+    ctx.log.add('keep', rel, why);
+  }
+  return false;
+}
+
 function ensureDir(absDir, ctx) {
-  if (fs.existsSync(absDir)) return;
+  if (fs.existsSync(absDir)) return true;
+  if (!allowed(path.relative(ctx.targetRoot, absDir), ctx)) return false;
   if (!ctx.dryRun) fs.mkdirSync(absDir, { recursive: true });
+  return true;
 }
 
 // Copy managed content using its last accepted upstream digest as the baseline.
 function copyFile(srcAbs, destRel, ctx, { mode } = {}) {
   const destAbs = path.join(ctx.targetRoot, destRel);
+  if (!allowed(destRel, ctx)) return 'keep';
   const next = fs.readFileSync(srcAbs);
   const nextDigest = manifestStore.sha256(next);
   const curDigest = fs.existsSync(destAbs)
@@ -68,6 +123,10 @@ function copyFile(srcAbs, destRel, ctx, { mode } = {}) {
     && (fs.statSync(destAbs).mode & 0o111) === 0;
   const action = repair ? 'update' : state === 'preserve' && ctx.force ? 'force-overwrite' : state;
   const outputAbs = action === 'preserve' ? `${destAbs}.nogging-new` : destAbs;
+  // The by-products are destinations too: a `.nogging-new` or `.orig` that is itself a link
+  // out of the repository is refused, and so is the whole copy.
+  if (action === 'preserve' && !allowed(`${destRel}.nogging-new`, ctx)) return 'keep';
+  if (action === 'force-overwrite' && !allowed(`${destRel}.orig`, ctx)) return 'keep';
   if (repair) {
     if (!ctx.dryRun) fs.chmodSync(destAbs, fs.statSync(destAbs).mode & 0o7777 | 0o111);
   } else if (action !== 'unchanged' && !ctx.dryRun) {
@@ -105,6 +164,7 @@ function copyDir(srcAbs, destRel, ctx) {
 // Write literal content only when the destination is absent.
 function writeIfAbsent(destRel, content, ctx) {
   const destAbs = path.join(ctx.targetRoot, destRel);
+  if (!allowed(destRel, ctx)) return false;
   if (fs.existsSync(destAbs)) {
     ctx.log.add('keep', destRel, 'exists');
     return false;
@@ -120,6 +180,7 @@ function writeIfAbsent(destRel, content, ctx) {
 // Write content, recording create/overwrite/unchanged.
 function writeFile(destRel, content, ctx, { mode } = {}) {
   const destAbs = path.join(ctx.targetRoot, destRel);
+  if (!allowed(destRel, ctx)) return 'keep';
   let action = 'create';
   if (fs.existsSync(destAbs)) {
     action = fs.readFileSync(destAbs, 'utf8') === content ? 'unchanged' : 'overwrite';
@@ -137,6 +198,7 @@ function writeFile(destRel, content, ctx, { mode } = {}) {
 
 function readTarget(destRel, ctx) {
   const destAbs = path.join(ctx.targetRoot, destRel);
+  if (!allowed(destRel, ctx)) return null;
   return fs.existsSync(destAbs) ? fs.readFileSync(destAbs, 'utf8') : null;
 }
 
