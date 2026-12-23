@@ -209,6 +209,38 @@ Code rejects a rule holding the fork bomb's parentheses, so the Claude rules
 cover every other spelling and the fork bomb is refused by the Codex rules and
 the Pi and Antigravity guards only.
 
+### The denies in every Claude chat, T3's included
+
+The tracked `.claude/settings.json` carries the Claude spelling of the command
+floor and `Read` and `Edit` denies for `~/.t3/userdata/**`, the Nogging
+bytecode key (`~/.local/state/nogging/bytecode.key`) and
+`.nogging/state/console/**` (t3-chat-orchestration TASK-TCO-001). They hold in
+every Claude chat that runs in this repository, including a chat T3 starts,
+which is not a Nogging session and gets no launch profile. `nogg init` and
+`nogg update` merge the same rules into a consumer's `.claude/settings.json`,
+once each and beside the consumer's own deny rules and settings; `nogg remove`
+takes out exactly those rules and keeps the rest (a consumer's own rule with
+the same text goes with them). `scripts/floor-parity.test.sh` checks the
+tracked file against the floor list in `scripts/nogg` and against the
+installer's list, so there is one list. `~/.t3/worktrees/` is not covered:
+T3's chats work there.
+
+Claude Code merges project settings into every session started in the
+repository, so these denies **also reach the old `nogg-orchestrator-<slug>`
+session**, whose launch profile deliberately leaves the floor out, until
+stage 3 of SPEC-9nrk5 retires that session. Two spellings differ from the
+launch profiles' older ones, because Claude Code reports them as never
+matching: `Edit(...)` covers every file-writing tool, so there is no
+`Write(...)` or `MultiEdit(...)` rule for the secret paths, and `mkfs.*` is
+`Bash(mkfs.*)`, not `Bash(mkfs.*:*)`.
+
+Their limits: a deny rule is a prefix match on a Bash command and on a tool's
+path. A `cat` of a secret through Bash, a script the agent writes and runs, or
+a command spelled another way is not seen; the fork bomb cannot be written as a
+Claude rule. There is no OS fence in a T3 chat: no `openspec/` mount fence and
+no network or filesystem sandbox. A thread id is an environment claim, not a
+proof. The rule that an agent never prints a credential stays in `AGENTS.md`.
+
 ### The `Bash(*)` merge consequence
 
 This repository's tracked `.claude/settings.json` allows `Bash(*)` (a Product

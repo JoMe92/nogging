@@ -50,7 +50,7 @@
       "Bash(sudo:*)",
       "Bash(dd:*)",
       "Bash(mkfs:*)",
-      "Bash(mkfs.*:*)",
+      "Bash(mkfs.*)",
       "Bash(shutdown:*)",
       "Bash(reboot:*)",
       "Bash(git push --force:*)",
