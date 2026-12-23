@@ -141,6 +141,9 @@ for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony comm
 const removed = /^scripts\/lib\/(api_cli|nogg_reader|console_[a-z_]+|dashboard_[a-z_]+)\.py$/;
 const stillShipped = [...manifest.verbatim, ...packed].filter(file => removed.test(file) || file.startsWith('schemas/console-api/'));
 if (stillShipped.length) throw new Error(`removed read API files still ship: ${[...new Set(stillShipped)].join(', ')}`);
+for (const retired of ['scripts/lib/api_cli.py', 'scripts/lib/console_api.py', 'schemas/console-api/']) {
+  if (!manifest.retired.some(item => item.path === retired)) throw new Error(`update must retire ${retired}`);
+}
 // t3-remove-console (TASK-T3R-006): no Console file ships, and `update` retires the 3.x tree.
 if (manifest.verbatimDirs.some(item => item.from === 'console' || item.to === 'console') ||
     [...packed].some(file => file === 'console' || file.startsWith('console/')) ||
