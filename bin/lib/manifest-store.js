@@ -70,7 +70,20 @@ function validateManifest(manifestObj) {
       throw new Error(`invalid SHA-256 digest for ${relPath}: ${digest}`);
     }
   }
+  if ('claude_deny_rules' in manifestObj) {
+    const rules = manifestObj.claude_deny_rules;
+    if (!Array.isArray(rules) || rules.some((r) => typeof r !== 'string' || r === '')) {
+      throw new Error('claude_deny_rules must be a list of rules');
+    }
+  }
   return true;
+}
+
+// The optional record of the deny rules the installer added to `.claude/settings.json`, so
+// `remove` takes out those and no rule the target had before (t3-chat-orchestration TASK-TCO-001).
+function withDenyRecord(normalized, source) {
+  if (Array.isArray(source.claude_deny_rules)) normalized.claude_deny_rules = [...source.claude_deny_rules];
+  return normalized;
 }
 
 /**
@@ -78,11 +91,11 @@ function validateManifest(manifestObj) {
  */
 function serializeManifest(manifestObj) {
   validateManifest(manifestObj);
-  const normalized = {
+  const normalized = withDenyRecord({
     manifest_version: manifestObj.manifest_version,
     nogging_version: manifestObj.nogging_version,
     files: sortObjectKeys(manifestObj.files),
-  };
+  }, manifestObj);
   return JSON.stringify(normalized, null, 2) + '\n';
 }
 
@@ -97,11 +110,11 @@ function parseManifest(rawJson) {
     throw new Error(`failed to parse manifest JSON: ${err.message}`);
   }
   validateManifest(parsed);
-  return {
+  return withDenyRecord({
     manifest_version: parsed.manifest_version,
     nogging_version: parsed.nogging_version,
     files: sortObjectKeys(parsed.files),
-  };
+  }, parsed);
 }
 
 /**

@@ -39,6 +39,29 @@
       "Bash(*)",
       "WebFetch",
       "WebSearch"
+    ],
+    "deny": [
+      "Bash(rm -rf:*)",
+      "Bash(rm -fr:*)",
+      "Bash(rm -Rf:*)",
+      "Bash(rm -fR:*)",
+      "Bash(rm -r -f:*)",
+      "Bash(rm -f -r:*)",
+      "Bash(rm --recursive --force:*)",
+      "Bash(sudo:*)",
+      "Bash(dd:*)",
+      "Bash(mkfs:*)",
+      "Bash(mkfs.*)",
+      "Bash(shutdown:*)",
+      "Bash(reboot:*)",
+      "Read(~/.t3/userdata/**)",
+      "Read(~/.local/state/nogging/bytecode.key)",
+      "Read(**/.nogging/state/console/**)",
+      "Read(//**/.nogging/state/console/**)",
+      "Edit(~/.t3/userdata/**)",
+      "Edit(~/.local/state/nogging/bytecode.key)",
+      "Edit(**/.nogging/state/console/**)",
+      "Edit(//**/.nogging/state/console/**)"
     ]
   }
 }

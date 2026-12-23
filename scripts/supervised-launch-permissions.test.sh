@@ -55,7 +55,11 @@ with tempfile.TemporaryDirectory(prefix='nogg scoped permissions ') as td:
     for operation in (['init','update'] if shutil.which('node') else []):
         subprocess.run(['node',str(source/'bin/cli.js'),operation,'--no-beads','--no-systemd','--no-hooks'],cwd=root,check=True,stdout=subprocess.DEVNULL)
         actual=json.loads(settings.read_text())
-        assert actual['permissions']==m.merge_supervised_launch_permissions(original,'orchestrator')['permissions']
+        # The target's own deny rule stays first; the installer adds its Claude deny rules once (TASK-TCO-001).
+        want=copy.deepcopy(m.merge_supervised_launch_permissions(original,'orchestrator')['permissions'])
+        rules=json.loads(subprocess.run(['node','-e',"process.stdout.write(JSON.stringify(require(process.argv[1]).CLAUDE_DENY_RULES))",str(source/'bin/lib/merge.js')],check=True,capture_output=True,text=True).stdout)
+        want['deny']=want['deny']+rules
+        assert actual['permissions']==want
         assert actual['autoMode']==original['autoMode']
         assert actual['env']==original['env']
     print('Scoped parent permissions: exact commands, role scope, preservation, idempotence, missing-rule/unsupported-auto notes, installer preservation passed')

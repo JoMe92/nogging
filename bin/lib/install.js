@@ -86,6 +86,10 @@ function prepareInstalledManifest(ctx) {
     // the unaccepted .nogging-new digest. Unknown baselines remain absent.
     files: { ...(ctx.installedManifest ? ctx.installedManifest.files : {}) },
   };
+  // The Claude deny rules a run added stay recorded until `remove`.
+  if (ctx.installedManifest && ctx.installedManifest.claude_deny_rules) {
+    ctx.nextInstalledManifest.claude_deny_rules = [...ctx.installedManifest.claude_deny_rules];
+  }
 }
 
 function recordInstalledManifest(ctx) {
@@ -396,6 +400,7 @@ module.exports = {
   retireFiles,
   copyDocs,
   writeScaffold,
+  prepareInstalledManifest,
   recordVersion,
   installGitHooks,
   initBeads,

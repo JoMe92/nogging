@@ -3054,7 +3054,12 @@ FLOOR_COMMANDS = (
     "rm --recursive --force", "sudo", "dd", "mkfs", "mkfs.*", "shutdown", "reboot",
 )
 FLOOR_FORK_BOMB = ":(){ :|:& };:"
-FLOOR_DENY = [f"Bash({cmd}:*)" for cmd in FLOOR_COMMANDS]
+def floor_deny_entry(cmd):
+    """The Claude deny rule for one floor spelling: `Bash(<cmd>:*)`, except a spelling that
+    holds a `*` itself (`mkfs.*`), where Claude Code reads the `:*` suffix literally and the
+    rule is `Bash(<cmd>)`."""
+    return f"Bash({cmd})" if "*" in cmd else f"Bash({cmd}:*)"
+FLOOR_DENY = [floor_deny_entry(cmd) for cmd in FLOOR_COMMANDS]
 def merge_floor(settings):
     """Return a deep copy of `settings` with FLOOR_DENY unioned into
     `permissions.deny`. Existing deny entries are kept and order is stable;
@@ -3237,7 +3242,7 @@ def local_permission_notes(tracked, local, root, label=".claude/settings.local.j
                     break
         elif rule in tracked_allow:
             found["shadowed"].append(rule)
-    canonical = {f"Bash({cmd}:*)" for cmd in FLOOR_COMMANDS}
+    canonical = set(FLOOR_DENY)
     for rule in deny:
         body = _bash_rule_body(rule)
         if body is None or rule in canonical:

@@ -511,7 +511,7 @@ check "lp-named: trusted defaultMode carried through" '"defaultMode": "bypassPer
 check "lp-named: trusted still allows git push" 'Bash(git push:*)'
 check "lp-named: floor unioned into deny (sudo)" 'Bash(sudo:*)'
 check "lp-named: floor unioned into deny (rm -rf)" 'Bash(rm -rf:*)'
-check "lp-named: floor unioned into deny (mkfs.*)" 'Bash(mkfs.*:*)'
+check "lp-named: floor unioned into deny (mkfs.*)" 'Bash(mkfs.*)'
 grep -qE -- "--prompt [^ ]*/autonomous\.md" "$TMUX_STUB_DIR/calls.log" \
   && echo "ok   - lp-named: autonomous prompt passed" \
   || { echo "FAIL - lp-named: autonomous prompt not passed"; fail=1; }

@@ -192,7 +192,7 @@ problems = []
 for name in ("restricted", "trusted"):
     deny = json.load(open(work / f"{name}.settings.json"))["permissions"]["deny"]
     for cmd in m.FLOOR_COMMANDS:
-        if f"Bash({cmd}:*)" not in deny:
+        if m.floor_deny_entry(cmd) not in deny:
             problems.append(f"{name} settings lack {cmd}")
 # Codex: only an uncommented `prefix_rule(pattern=[...], decision="forbidden")`
 # line counts, and the pattern must be exactly the spelling's words.
@@ -229,6 +229,53 @@ for path in sorted(profiles.glob("*.json")):
 if problems:
     print("\n".join(problems)); sys.exit(1)
 PY
+
+# --- The tracked project settings hold the floor, so a chat T3 starts has it (TASK-TCO-001) ---
+# The Claude spelling of every floor command and the secret read denies sit in the tracked
+# .claude/settings.json, the same list the installer merges into a consumer's file. A copy that
+# lacks a floor spelling or a secret deny, or that carries a rule Claude Code reports as dead or a
+# deny of T3's worktrees, fails and names the rule.
+cat >"$work/tracked-denies.py" <<'PY'
+import json, re, sys
+from importlib.machinery import SourceFileLoader
+m = SourceFileLoader("parity_tracked", sys.argv[1]).load_module()
+deny = json.load(open(sys.argv[2])).get("permissions", {}).get("deny", [])
+installer = json.loads(sys.argv[3])
+problems = [f"tracked settings lack {e}" for e in m.FLOOR_DENY if e not in deny]
+for tool in ("Read", "Edit"):
+    for path in ("~/.t3/userdata/**", "~/.local/state/nogging/bytecode.key", "**/.nogging/state/console/**"):
+        if f"{tool}({path})" not in deny:
+            problems.append(f"tracked settings lack {tool}({path})")
+problems += [f"tracked settings carry a dead rule {e}" for e in deny
+             if e.startswith(("Write(", "MultiEdit(")) or (e.startswith("Bash(") and re.search(r"\*:\*\)$", e))]
+problems += [f"tracked settings deny T3 worktrees: {e}" for e in deny if ".t3/worktrees" in e]
+# The installer's list is the tracked list: one source.
+problems += [f"installer list lacks {e}" for e in deny if e not in installer]
+problems += [f"tracked settings lack installer rule {e}" for e in installer if e not in deny]
+if problems:
+    print("\n".join(problems)); sys.exit(1)
+PY
+installer_rules=$(node -e 'process.stdout.write(JSON.stringify(require(process.argv[1]).CLAUDE_DENY_RULES))' "$repo_root/bin/lib/merge.js")
+python3 "$work/tracked-denies.py" "$nogg" "$repo_root/.claude/settings.json" "$installer_rules" >"$work/tracked.out" 2>&1 \
+  && ok "the tracked project settings deny every floor spelling and the secret reads, as the installer does" \
+  || bad "the tracked settings drifted: $(cat "$work/tracked.out")"
+python3 - "$repo_root/.claude/settings.json" "$work/drifted-settings.json" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+s["permissions"]["deny"] = [e for e in s["permissions"]["deny"] if e not in ("Bash(sudo:*)", "Read(~/.t3/userdata/**)")]
+json.dump(s, open(sys.argv[2], "w"))
+# A copy that carries the dead spellings Claude Code reports as never matching.
+s["permissions"]["deny"] += ["Bash(mkfs.*:*)", "Write(**/.nogging/state/console/**)", "MultiEdit(openspec/**)"]
+json.dump(s, open(sys.argv[2] + ".dead", "w"))
+PY
+rc=0; python3 "$work/tracked-denies.py" "$nogg" "$work/drifted-settings.json" "$installer_rules" >"$work/tracked.out" 2>&1 || rc=$?
+[[ $rc -ne 0 ]] && grep -qF "Bash(sudo:*)" "$work/tracked.out" && grep -qF "Read(~/.t3/userdata/**)" "$work/tracked.out" \
+  && ok "a floor spelling or secret deny missing from the tracked settings fails, naming it" \
+  || bad "a drifted tracked settings file passed: $(cat "$work/tracked.out")"
+rc=0; python3 "$work/tracked-denies.py" "$nogg" "$work/drifted-settings.json.dead" "$installer_rules" >"$work/tracked.out" 2>&1 || rc=$?
+[[ $rc -ne 0 ]] && grep -qF "dead rule Bash(mkfs.*:*)" "$work/tracked.out" && grep -qF "dead rule Write(" "$work/tracked.out" && grep -qF "dead rule MultiEdit(" "$work/tracked.out" \
+  && ok "a dead deny spelling in the tracked settings fails, naming it" \
+  || bad "a tracked settings file with dead rules passed: $(cat "$work/tracked.out")"
 
 # --- The orchestrator exception is unchanged -----------------------------------
 "$nogg" session launch --role orchestrator --profile orchestrator >/dev/null 2>&1 \

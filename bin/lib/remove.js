@@ -5,10 +5,10 @@ const path = require('path');
 
 const manifest = require('./manifest');
 const {
-  GUARD_MARKER, CODEX_HOOKS, namesBriefHook, CLAUDE_FILES, eolOf, markerBlocks, spliceBlocks, readOwnText, leftAlone, UNPAIRED,
+  GUARD_MARKER, CLAUDE_DENY_RULES, CODEX_HOOKS, namesBriefHook, CLAUDE_FILES, eolOf, markerBlocks, spliceBlocks, readOwnText, leftAlone, UNPAIRED,
 } = require('./merge');
 const { skillFiles } = require('./ceremony');
-const { MANIFEST_REL_PATH } = require('./manifest-store');
+const { MANIFEST_REL_PATH, readManifest } = require('./manifest-store');
 
 const ARTIFACT_SUFFIXES = ['.nogging-new', '.orig'];
 
@@ -98,9 +98,24 @@ function removeClaudeGuard(ctx) {
   const rel = '.claude/settings.json';
   const full = path.join(ctx.targetRoot, rel);
   const data = readJson(full);
-  if (!data?.hooks || typeof data.hooks !== 'object') return;
+  if (!data || typeof data !== 'object') return;
   const removed = [];
-  const pre = data.hooks.PreToolUse;
+  // Only the deny rules the installer recorded as its own go; the target's own rules, even one
+  // spelled like Nogging's, and every other permission stay. Without a record none can be told apart.
+  const deny = data.permissions?.deny;
+  const mine = ctx.recordedClaudeDenies;
+  if (Array.isArray(deny) && !mine && deny.some((rule) => CLAUDE_DENY_RULES.includes(rule))) {
+    ctx.notes.push('Kept the deny rules in .claude/settings.json: the install manifest does not record which ' +
+      'of them Nogging added, so none is taken out. Remove the ones you do not want by hand.');
+  }
+  if (Array.isArray(deny) && mine && deny.some((rule) => mine.includes(rule))) {
+    const left = deny.filter((rule) => !mine.includes(rule));
+    if (left.length) data.permissions.deny = left;
+    else delete data.permissions.deny;
+    if (!Object.keys(data.permissions).length) delete data.permissions;
+    removed.push('Nogging Claude deny rules');
+  }
+  const pre = data.hooks && typeof data.hooks === 'object' ? data.hooks.PreToolUse : undefined;
   if (Array.isArray(pre)) {
     const kept = pre.filter((entry) => !(
       Array.isArray(entry?.hooks) && entry.hooks.some((hook) =>
@@ -113,7 +128,7 @@ function removeClaudeGuard(ctx) {
     }
   }
   // The brief hook runs the scripts/nogg this removal deletes, so it goes with it.
-  const start = data.hooks.SessionStart;
+  const start = data.hooks && typeof data.hooks === 'object' ? data.hooks.SessionStart : undefined;
   const kept = Array.isArray(start) ? dropHooks(start, (command) => namesBriefHook(command, 'claude')) : null;
   if (kept) {
     data.hooks.SessionStart = kept;
@@ -184,6 +199,9 @@ function removeT3(ctx) {
 }
 
 function removeInstallation(ctx) {
+  // The manifest goes before the settings are cleaned: read what it recorded first.
+  const recorded = readManifest(ctx.targetRoot);
+  ctx.recordedClaudeDenies = recorded && recorded.claude_deny_rules ? recorded.claude_deny_rules : null;
   ctx.log.setClass('tools');
   for (const rel of manifest.verbatim) removeManagedFile(ctx, rel);
   ctx.log.setClass('agents');
