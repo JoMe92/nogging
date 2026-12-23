@@ -68,8 +68,8 @@ orchestrate-only by default. With `"multi_machine": true`, a `trusted` or orches
 Installed in every `ceremony.mode` under `.claude/skills/` (Claude Code loads them) and
 `.agents/skills/` (Codex loads them, and so does Pi in a trusted project; `/skill:<name>` loads one;
 else read `.agents/skills/<name>/SKILL.md`): `nogging-lead-workflow`, `nogging-planning`,
-`nogging-sessions`, `nogging-specialists`, `nogging-recovery`, `source-review`.
-Update Nogging with `npx github:JoMe92/nogging update`.
+`nogging-sessions`, `nogging-specialists`, `nogging-recovery`, `nogging-ui`, `nogging-design-review`,
+`nogging-debugging`, `source-review`. Update Nogging with `npx github:JoMe92/nogging update`.
 
 ### Tool notes
 

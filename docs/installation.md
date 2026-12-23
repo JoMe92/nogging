@@ -169,7 +169,10 @@ the session and role rules in one paragraph, the list of skills and a short note
 install the Nogging skills under `.claude/skills/<name>/SKILL.md` and
 `.agents/skills/<name>/SKILL.md`, the same file under both roots and tracked in the manifest like
 every copied file: `nogging-lead-workflow`, `nogging-planning`, `nogging-sessions`,
-`nogging-specialists`, `nogging-recovery` and `source-review`. They carry the
+`nogging-specialists`, `nogging-recovery`, `nogging-ui`, `nogging-design-review`,
+`nogging-debugging` and `source-review`. The three Lead skills cover a screen (`nogging-ui`), a
+screenshot review (`nogging-design-review`, which uses only a browser or screenshot tool the session
+already has) and a failure (`nogging-debugging`). Every skill carries the
 detail that is not in the block, and an agent reads one when its situation arises; a runtime that
 does not load skills by itself reads the file by its path.
 
