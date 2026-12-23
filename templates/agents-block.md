@@ -156,16 +156,9 @@ write before either has pulled.
 
 ### Tool notes
 
-- **Claude Code.** `openspec/` writes are also blocked by a `PreToolUse` hook
-  (`scripts/hooks/pre-tool-use-openspec-guard`). Specialists are the
-  `.claude/agents/*.md` roster, invoked in process through the Task tool.
-  Operator entry points: `.claude/commands/{plan,discovery-review,sync-now}.md`.
-  For a long command give `Bash` a `timeout` that covers the run (up to 10
-  minutes), or use `run_in_background` and wait for its completion
-  notification; never re-read its output or `sleep` in between.
-- **Claude Code cloud sessions.** The assigned `claude/*` branch is never a PR
-  source: push the branch `nogg worktree implement` / `worktree plan`
-  allocated, and open the pull request from that branch instead.
+- **Claude Code.** A `PreToolUse` hook (`scripts/hooks/pre-tool-use-openspec-guard`) guards `openspec/`; specialists are `.claude/agents/*.md`, run through the Task tool; commands are `.claude/commands/{plan,discovery-review,sync-now}.md`.
+- **Claude Code** reads this file itself from 2.1.277 on; long commands and the rest: `docs/nogging/using-with-claude-code.md`.
+- **Claude Code cloud sessions.** The assigned `claude/*` branch is never a PR source: push the branch `nogg worktree implement` / `worktree plan` allocated, and open the pull request from that branch instead.
 - **Codex.** No per-tool hook — `openspec/` stays read-only through the
   filesystem write guard plus the commit hooks; the command floor is
   `.codex/rules/nogging.rules` (execpolicy). Codex has no in-process subagent

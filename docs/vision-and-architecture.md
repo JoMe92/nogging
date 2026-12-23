@@ -95,7 +95,7 @@ class:
 | --- | --- | --- | --- |
 | verbatim | `scripts/nogg`, the hooks, `.agents/skills/**` | overwrite | overwrite |
 | scaffold | `openspec/project.md`, `.nogging/config.json` | write if absent | skip |
-| merge | `.claude/settings.json`, `.gitignore`, `CLAUDE.md`, `AGENTS.md` | idempotent merge | idempotent merge |
+| merge | `.claude/settings.json`, `.gitignore`, `AGENTS.md`, a kept `CLAUDE.md` (import line only) | idempotent merge | idempotent merge |
 | rendered | `systemd/nogg-sync-<slug>.{service,timer}` | render with the target's path | render |
 
 `init` also runs `bd init`, then ends with a readiness verdict — `Nogging is

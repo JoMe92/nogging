@@ -128,7 +128,7 @@ command above.
 | Tool files | `scripts/nogg`, `scripts/session-launch`, `scripts/session-log-writer`, `scripts/install-hooks`, `scripts/test`, shipped `scripts/*.test.sh`, `scripts/hooks/*`, `.agents/skills/**` (Beads and OpenSpec skills) | copied verbatim; tracked in `.nogging/installed-manifest.json`; unmodified files update cleanly, locally modified files preserved as `<file>.nogging-new` (or overwritten to `<file>.orig` with `--force`); runtime helpers installed executable |
 | Reference docs | `docs/nogging/{operating-model,architecture,compatibility,failure-recovery,security-model,using-with-codex,using-with-pi,using-with-antigravity,using-with-herdr,worktree-workflow,model-selection,token-usage}.md` (twelve pages) | copied verbatim; tracked in manifest; locally modified files preserved as `<file>.nogging-new` |
 | Scaffold | `openspec/config.yaml`, `openspec/project.md`, `.nogging/config.json` | written **only when absent** — never overwritten |
-| Merged | `.claude/settings.json`, `.gitignore`, `CLAUDE.md`, `AGENTS.md`, `.codex/hooks.json` | edited idempotently; your other content is preserved (a `bd`-written `.codex/hooks.json` is never clobbered). `.claude/settings.json` gets the `PreToolUse` OpenSpec guard and the `SessionStart` entry that runs `nogg bead context --hook claude`; `.codex/hooks.json` gets the `SessionStart` entry that runs `nogg bead context --hook codex`, and is created when `bd init` did not write it. Each entry is added once, and one you already have is kept as it is (see [the work context](work-context.md#the-brief-arrives-by-itself)) |
+| Merged | `.claude/settings.json`, `.gitignore`, `AGENTS.md`, `.codex/hooks.json`, and a `CLAUDE.md` you keep (never created; see [No `CLAUDE.md`](#no-claudemd-claude-code-reads-agentsmd)) | edited idempotently; your other content is preserved (a `bd`-written `.codex/hooks.json` is never clobbered). `.claude/settings.json` gets the `PreToolUse` OpenSpec guard and the `SessionStart` entry that runs `nogg bead context --hook claude`; `.codex/hooks.json` gets the `SessionStart` entry that runs `nogg bead context --hook codex`, and is created when `bd init` did not write it. Each entry is added once, and one you already have is kept as it is (see [the work context](work-context.md#the-brief-arrives-by-itself)) |
 | Codex payload | `.codex/rules/nogging.rules`, `.codex/prompts/{plan,discovery-review,sync-now,orchestrate}.md`, and for the Codex orchestrator `.nogging/launch-profiles/orchestrator.codex.toml` with the shared persona `.nogging/launch-prompts/orchestrator.md` | copied verbatim; tracked in manifest; locally modified files preserved as `<file>.nogging-new` (or overwritten with `--force`); only relevant if you run the loop from Codex — see [`docs/using-with-codex.md`](using-with-codex.md) |
 | Pi payload | `.pi/prompts/{plan,discovery-review,sync-now}.md`, `.pi/extensions/nogging-guard.ts`, `.pi/extensions/nogging-lifecycle.ts`, `.pi/extensions/nogging-context.ts` | copied verbatim; tracked in manifest; locally modified files preserved as `<file>.nogging-new` (or overwritten with `--force`); only relevant if you run the loop from Pi — see [`docs/using-with-pi.md`](using-with-pi.md) |
 | Antigravity payload (experimental) | `.agents/skills/nogging-{plan,discovery-review,sync-now}/`, the `nogging-guard` and `nogging-observability` groups in `.agents/hooks.json`, `scripts/hooks/agy-guard` | skills and guard copied verbatim and tracked in manifest; `.agents/hooks.json` is merged by named group, so your other hooks are kept; only relevant if you run the loop from Antigravity — see [`docs/using-with-antigravity.md`](using-with-antigravity.md) |
@@ -173,7 +173,6 @@ instead:
 | Path | Lean install |
 | --- | --- |
 | `AGENTS.md` block | the lean block, under 150 lines: the hard rules, the write boundary, the roles in one line each, and the list of skills with their paths and when to read each |
-| `CLAUDE.md` block | a pointer to `AGENTS.md` only |
 | `.claude/skills/nogging-<name>/SKILL.md` and `.agents/skills/nogging-<name>/SKILL.md` | five skills, the same file under both roots: `nogging-lead-workflow`, `nogging-planning`, `nogging-sessions`, `nogging-specialists`, `nogging-recovery`. They carry the text that left the block. Tracked in the manifest like every copied file. |
 
 An agent reads a skill when its situation arises, so a session no longer loads
@@ -335,8 +334,27 @@ npx github:JoMe92/nogging#<new-tag> update
 `openspec/changes/` are left exactly as they are.
 
 `update` also applies a changed `ceremony.mode`: it switches the `AGENTS.md`
-and `CLAUDE.md` blocks and installs or removes the Nogging skills (see
+block and installs or removes the Nogging skills (see
 [The lean install](#the-lean-install-ceremonymode)).
+
+### No `CLAUDE.md`: Claude Code reads `AGENTS.md`
+
+From 4.0 Nogging writes no `CLAUDE.md`. Claude Code 2.1.277 and later reads `AGENTS.md`
+itself, but only while no `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md` in the
+repository or a directory above it hides it. Migration from 3.x, at the next `update`:
+
+- A `CLAUDE.md` that held nothing but the Nogging block is deleted, and the report names it.
+- A `CLAUDE.md` or `.claude/CLAUDE.md` with your own text keeps that text unchanged; the old
+  Nogging block is replaced by one that only imports `AGENTS.md` (`@AGENTS.md`, or
+  `@../AGENTS.md` in `.claude/CLAUDE.md`), so Claude Code loads both.
+- A `CLAUDE.md` that `bd init` writes during `init`, holding only bd's Beads block, is deleted
+  again; the `bd prime` hooks bd wrote stay.
+
+Nogging never writes `CLAUDE.local.md` or a file above the repository. When one of those
+would hide `AGENTS.md`, `doctor` warns and names the fix: an `@AGENTS.md` line in the
+repository's `CLAUDE.md`, or "CLAUDE.md and AGENTS.md" under *Project instructions* in Claude
+Code's `/config`. Claude Code ignores that setting in the project `.claude/settings.json`.
+`doctor` also warns when the `claude` on `PATH` is older than 2.1.277.
 
 ### Preserving local modifications (`.nogging-new` and `--force`)
 
@@ -524,7 +542,7 @@ npx github:JoMe92/nogging#<tag> remove
 `remove` first retires an installed Console or dashboard service of this checkout, as `update`
 does ([Upgrading from 3.x](#upgrading-from-3x-the-console-is-retired)), then deletes exact
 manifest-owned tool, prompt, agent, reference-document, and generated-unit files. It also removes the managed blocks from `AGENTS.md`
-and `CLAUDE.md`, the matching Claude guard entry and the brief hook entries of
+and from a `CLAUDE.md` or `.claude/CLAUDE.md`, deleting such a file when nothing else is left in it, the matching Claude guard entry and the brief hook entries of
 `.claude/settings.json` and `.codex/hooks.json`. It preserves OpenSpec,
 Beads, `.nogging/` configuration/state/reports (including the saved orchestrator selection and
 its checkpoints), provider transcripts, and unrelated settings. Removal never deletes a Codex or

@@ -247,6 +247,7 @@ check "gitignore adds locks line once" [ "$(grep -cx '.nogging/locks/' "$merged/
 check "CLAUDE.md keeps existing content" grep -q "Existing notes." "$merged/CLAUDE.md"
 check "CLAUDE.md has one begin marker" [ "$(grep -c 'nogging:begin' "$merged/CLAUDE.md")" = "1" ]
 check "CLAUDE.md has one end marker" [ "$(grep -c 'nogging:end' "$merged/CLAUDE.md")" = "1" ]
+check "CLAUDE.md block only imports AGENTS.md" [ "$(sed -n '/nogging:begin/,/nogging:end/p' "$merged/CLAUDE.md" | sed '1d;$d')" = "@AGENTS.md" ]
 check "AGENTS.md created with block" grep -q "nogging:begin" "$merged/AGENTS.md"
 
 # --- mergeCodex preserves a bd-written .codex/hooks.json ------------------
@@ -1181,9 +1182,9 @@ PY
     selection_hash() { ( cd "$packrepo/.nogging/state" && sha256sum orchestrator.json sessions/nogg-orchestrator-x.json ); }
     selection_before=$(selection_hash)
     # Nothing the update runs may start a service or a runtime: stubs on PATH record every call.
-    # Reading state (`is-enabled`, `list-sessions`, `show-user`) and Codex's own bounded trust and
-    # sandbox probes are not starts; any other call is.
-    started() { grep -vE '^(systemctl --user (is-enabled|is-active)|loginctl show-user|tmux( -L [A-Za-z0-9_-]+| -N)* (list-sessions|has-session)|codex (app-server|sandbox --help))' "$stubs/calls.log" || true; }
+    # Reading state (`is-enabled`, `list-sessions`, `show-user`), Codex's own bounded trust and
+    # sandbox probes and doctor's `claude --version` (TASK-LIS-006) are not starts; any other call is.
+    started() { grep -vE '^(systemctl --user (is-enabled|is-active)|loginctl show-user|tmux( -L [A-Za-z0-9_-]+| -N)* (list-sessions|has-session)|codex (app-server|sandbox --help)|claude --version$)' "$stubs/calls.log" || true; }
     stubs="$work/dro-stubs"; mkdir -p "$stubs"; : >"$stubs/calls.log"
     for tool in systemctl loginctl tmux claude codex happier; do
       printf '#!/usr/bin/env bash\necho "%s $*" >>"%s/calls.log"\nexit 1\n' "$tool" "$stubs" >"$stubs/$tool"

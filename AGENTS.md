@@ -178,18 +178,9 @@ Everything above is tool-neutral; read only the subsection for your runtime.
 
 ### Claude Code
 
-- **Write boundary.** A `PreToolUse` hook (`scripts/hooks/pre-tool-use-openspec-guard`, wired in
-  `.claude/settings.json`) rejects `Edit`/`Write` under `openspec/` unless the planning lock is
-  held.
-- **Specialists.** The roster is `.claude/agents/*.md` — `architect`, `ui-ux-designer`,
-  `backend-engineer`, `frontend-engineer`, `code-reviewer`, `test-runner` — invoked **in process
-  through the Task tool**; the delegation model is the *Lead Agent delegation* section of
-  `CLAUDE.md`.
-- **Entry points and long commands.** `.claude/commands/{plan,discovery-review,sync-now}.md`. Give
-  `Bash` a `timeout` that covers the whole run (up to 10 minutes), or use `run_in_background` and
-  wait for its completion notification; never `sleep`.
-- **Cloud sessions.** The assigned `claude/*` branch is never a PR source: push the branch `nogg
-  worktree implement` / `worktree plan` allocated and open the pull request from that branch.
+- A `PreToolUse` hook (`scripts/hooks/pre-tool-use-openspec-guard`) guards `openspec/`; specialists are `.claude/agents/*.md`, run through the Task tool; commands are `.claude/commands/`, path rules `.claude/rules/`.
+- Long commands, the lowest version that reads this file (2.1.277) and what was verified: [Claude Code guide](docs/using-with-claude-code.md).
+- Cloud sessions: The assigned `claude/*` branch is never a PR source; push the branch `nogg worktree implement` / `worktree plan` allocated and open the pull request from it.
 
 ### Codex, Pi and Antigravity
 

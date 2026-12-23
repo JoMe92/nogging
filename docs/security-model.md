@@ -10,7 +10,7 @@ always-on Orchestration Agent.
 
 ## What Nogging installs and runs
 
-`init` can install repository instructions (`AGENTS.md` and `CLAUDE.md`), agent
+`init` can install repository instructions (`AGENTS.md`, and an import line in a `CLAUDE.md` you keep), agent
 configuration under `.claude/`, `.codex/`, and `.pi/`, Git hooks, executable
 scripts, user documentation, and rendered systemd user units. Agent instructions
 and hooks affect future work in the repository; review their diffs before use.

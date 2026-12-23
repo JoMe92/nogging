@@ -29,8 +29,6 @@
     "bin/lib/systemd.js",
     "templates/agents-block.md",
     "templates/agents-block-lean.md",
-    "templates/claude-block.md",
-    "templates/claude-block-lean.md",
     "templates/skills",
     "templates/t3/schedules",
     "templates/claude/orchestrator-permissions.example.json",

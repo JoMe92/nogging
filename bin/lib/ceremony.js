@@ -2,7 +2,7 @@
 
 // The lean install (adaptive-ceremony, design Decision 7): when the target's
 // `ceremony.mode` is not `always-full`, the marker merge writes the lean block
-// pair and the Nogging skills; under the default nothing here writes anything.
+// and the Nogging skills; under the default nothing here writes anything.
 
 const fs = require('fs');
 const path = require('path');
@@ -34,7 +34,7 @@ function isLean(ctx) {
   return targetMode(ctx) !== DEFAULT_MODE;
 }
 
-// The block templates for the mode: { 'CLAUDE.md': <template>, 'AGENTS.md': <template> }.
+// The block template for the mode: { 'AGENTS.md': <template> }.
 function blockTemplates(ctx) {
   return manifest.ceremony.blocks[isLean(ctx) ? 'lean' : 'full'];
 }

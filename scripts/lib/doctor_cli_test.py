@@ -160,5 +160,96 @@ class RetiredServiceTest(unittest.TestCase):
         self.assertTrue(any("lies behind a link" in note for note in notes))
 
 
+class ClaudeInstructionsTest(unittest.TestCase):
+    """TASK-LIS-006: doctor warns when Claude Code would not load AGENTS.md, and only then.
+    Every path is temporary; the user settings are read from a temporary HOME, never written."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.home = self.tmp / "home"
+        self.root = self.tmp / "src" / "repo"
+        self.root.mkdir(parents=True)
+        (self.root / "AGENTS.md").write_text("# Agents\n")
+
+    def host(self, on_path=False):
+        class Host:
+            ROOT = self.root
+            tool_on_path = staticmethod(lambda name: on_path)
+        return Host
+
+    def diagnose(self, on_path=False):
+        return doctor_cli.claude_instructions_diagnostics(self.host(on_path), home=self.home)
+
+    def test_no_claude_md_and_no_claude_is_quiet(self):
+        self.assertEqual(self.diagnose(), [])
+
+    def test_a_root_claude_md_without_the_import_is_named(self):
+        (self.root / "CLAUDE.md").write_text("# Mine\n")
+        warnings = self.diagnose()
+        self.assertEqual(len(warnings), 1)
+        self.assertTrue(warnings[0].startswith("CLAUDE.md hides AGENTS.md"))
+        self.assertIn("`@AGENTS.md`", warnings[0])
+
+    def test_the_import_in_dot_claude_counts_as_in_place(self):
+        (self.root / "CLAUDE.md").write_text("# Mine\n")
+        (self.root / ".claude").mkdir()
+        (self.root / ".claude/CLAUDE.md").write_text("<!-- nogging:begin -->\n@../AGENTS.md\n<!-- nogging:end -->\n")
+        self.assertEqual(self.diagnose(), [])
+
+    def test_the_user_setting_reading_both_counts_as_in_place(self):
+        (self.root / "CLAUDE.local.md").write_text("mine\n")
+        (self.home / ".claude").mkdir(parents=True)
+        (self.home / ".claude/settings.json").write_text(
+            '{"pluginConfigs": {"cc-plugin-agents-md@builtin": '
+            '{"options": {"instructionFiles": "claude-md-and-agents-md"}}}}')
+        self.assertEqual(self.diagnose(), [])
+
+    def test_the_users_own_memory_file_does_not_hide_agents_md(self):
+        home = self.root.parent  # a home above the checkout, holding the user's memory file
+        (home / ".claude").mkdir()
+        (home / ".claude/CLAUDE.md").write_text("personal\n")
+        self.assertEqual(doctor_cli.claude_instructions_diagnostics(self.host(), home=home), [])
+
+    def test_a_claude_md_linked_to_agents_md_hides_nothing(self):
+        (self.root / "CLAUDE.md").symlink_to("AGENTS.md")
+        self.assertEqual(self.diagnose(), [])
+
+    def test_a_dot_claude_md_linked_to_agents_md_hides_nothing(self):
+        (self.root / ".claude").mkdir()
+        (self.root / ".claude/CLAUDE.md").symlink_to("../AGENTS.md")
+        (self.root / "CLAUDE.local.md").write_text("mine\n")
+        self.assertEqual(self.diagnose(), [])
+
+    def test_a_claude_md_linked_elsewhere_still_hides_agents_md(self):
+        (self.tmp / "shared.md").write_text("# Shared\n")
+        (self.root / "CLAUDE.md").symlink_to(self.tmp / "shared.md")
+        warnings = self.diagnose()
+        self.assertEqual(len(warnings), 1)
+        self.assertTrue(warnings[0].startswith("CLAUDE.md hides AGENTS.md"))
+
+    def test_an_unreadable_or_directory_claude_md_does_not_break_doctor(self):
+        (self.root / "CLAUDE.md").mkdir()
+        (self.root / ".claude").mkdir()
+        (self.root / ".claude/CLAUDE.md").write_bytes(b"caf\xe9\n")
+        warnings = self.diagnose()
+        self.assertEqual([w.split(" ")[0] for w in warnings], [".claude/CLAUDE.md"])
+
+    def test_without_agents_md_nothing_is_hidden(self):
+        (self.root / "AGENTS.md").unlink()
+        (self.root / "CLAUDE.md").write_text("# Mine\n")
+        self.assertEqual(self.diagnose(), [])
+
+    def test_a_claude_that_reports_no_version_is_quiet(self):
+        stub = self.tmp / "bin"
+        stub.mkdir()
+        (stub / "claude").write_text("#!/bin/sh\necho unknown\n")
+        (stub / "claude").chmod(0o755)
+        old = os.environ["PATH"]
+        os.environ["PATH"] = f"{stub}{os.pathsep}{old}"
+        self.addCleanup(os.environ.__setitem__, "PATH", old)
+        self.assertEqual(self.diagnose(on_path=True), [])
+
+
 if __name__ == "__main__":
     unittest.main()

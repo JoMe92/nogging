@@ -343,6 +343,85 @@ def ceremony_install_diagnostics(h, root=None, cfg=None):
     return [f"AGENTS.md carries the {installed} Nogging block, but ceremony.mode is {mode}, which installs "
             f"the {wanted} one; run `npx github:JoMe92/nogging update` to switch the blocks and the skills"]
 
+# Claude Code reads AGENTS.md by itself from 2.1.277 on, but only while no CLAUDE.md,
+# .claude/CLAUDE.md or CLAUDE.local.md in the repository or a directory above it hides it
+# (lean-instruction-set design Decisions 11 and 12). The installed fix is a Nogging block in a
+# CLAUDE.md the target keeps that imports AGENTS.md; the user-level "Project instructions"
+# setting is the other. Both lines are WARNs, never a FAIL.
+CLAUDE_MIN_VERSION = (2, 1, 277)
+CLAUDE_SHADOW_FILES = ("CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md")
+CLAUDE_IMPORT_LINES = {"CLAUDE.md": "@AGENTS.md", ".claude/CLAUDE.md": "@../AGENTS.md",
+                       "CLAUDE.local.md": "@AGENTS.md"}
+CLAUDE_PLUGIN_IDS = ("cc-plugin-agents-md@builtin", "agents-md@builtin")
+
+def claude_reads_both(home):
+    """True when the user settings choose CLAUDE.md and AGENTS.md (read only, never written)."""
+    try:
+        data = json.loads((home / ".claude" / "settings.json").read_text())
+    except (OSError, ValueError):
+        return False
+    configs = data.get("pluginConfigs") if isinstance(data, dict) else None
+    for plugin in CLAUDE_PLUGIN_IDS:
+        entry = configs.get(plugin) if isinstance(configs, dict) else None
+        options = entry.get("options") if isinstance(entry, dict) else None
+        if isinstance(options, dict) and options.get("instructionFiles") == "claude-md-and-agents-md":
+            return True
+    return False
+
+def claude_shadow_warnings(root, home):
+    """One WARN per instruction file that keeps Claude Code from loading AGENTS.md."""
+    agents = root / "AGENTS.md"
+    if not agents.is_file():
+        return []
+    for rel, line in CLAUDE_IMPORT_LINES.items():
+        try:
+            # A link to AGENTS.md itself loads it; so does the import line.
+            if (root / rel).resolve() == agents.resolve():
+                return []
+            if line in (l.strip() for l in (root / rel).read_text().splitlines()):
+                return []
+        except (OSError, ValueError):
+            continue
+    if claude_reads_both(home):
+        return []
+    user_memory = (home / ".claude" / "CLAUDE.md").resolve()
+    warnings = []
+    for directory in (root, *root.parents):
+        for rel in CLAUDE_SHADOW_FILES:
+            path = directory / rel
+            if not path.is_file() or path.resolve() == user_memory:
+                continue
+            name = rel if directory == root else str(path)
+            warnings.append(f"{name} hides AGENTS.md from Claude Code, which reads AGENTS.md only when no "
+                            f"CLAUDE.md is in the repository or above it; add an `@AGENTS.md` line to the "
+                            f"repository's CLAUDE.md (`npx github:JoMe92/nogging update` writes it into a "
+                            f"CLAUDE.md or .claude/CLAUDE.md it finds), or choose CLAUDE.md and AGENTS.md under "
+                            f"Project instructions in Claude Code's /config")
+    return warnings
+
+def claude_version_warning(h, root):
+    """A WARN when the `claude` on PATH is older than 2.1.277; nothing when it is absent."""
+    if not h.tool_on_path("claude"):
+        return []
+    try:
+        result = subprocess.run(["claude", "--version"], cwd=root, capture_output=True, text=True,
+                                timeout=10, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    found = re.search(r"(?<![\w.])(\d+)\.(\d+)\.(\d+)\b", result.stdout or "")
+    if result.returncode != 0 or not found:
+        return []
+    version = tuple(int(part) for part in found.groups())
+    if version >= CLAUDE_MIN_VERSION:
+        return []
+    return [f"claude {'.'.join(found.groups())} is on PATH; Claude Code 2.1.277 or later is needed to read "
+            f"AGENTS.md, so update Claude Code"]
+
+def claude_instructions_diagnostics(h, root=None, home=None):
+    root = Path(h.ROOT if root is None else root).resolve()
+    home = Path.home() if home is None else Path(home)
+    return claude_shadow_warnings(root, home) + claude_version_warning(h, root)
+
 def loops_file_path(h):
     """The repository-relative path of the loop definitions file."""
     return h.ROOT / h.scfg("loops_file", ".nogging/loops.json")
@@ -930,6 +1009,7 @@ def doctor(h, audit=False, with_recover=False, with_sandbox=False, refuse_task_f
     checks.extend(herdr_checks)
     warnings.extend(herdr_warnings)
     warnings.extend(ceremony_install_diagnostics(h))
+    warnings.extend(claude_instructions_diagnostics(h))
     # Agent routing: an invalid file is a FAIL (every routed launch would
     # refuse); per-entry caveats are NOTEs (design decision 8).
     routing_checks, routing_notes = h.agent_routing_diagnostics()
