@@ -206,7 +206,10 @@ assert entry["pr"] == {"number": 482, "url": "https://github.com/example/project
 assert entry["summary"] == "Filters work.\n" and entry["screenshots"][0]["sha256"] == sys.argv[2], entry
 checks = entry["checks"]   # agent-work-context Decision 7: no run recorded, so nothing is proven
 assert [(s["stage"], s["status"]) for s in checks["technical"]["stages"]] == [("changed", "missing"), ("commit", "missing")], checks
-assert checks["handoff"]["restricted"] is True and checks["decision"]["ticket"] == "SPEC-ab12", checks
+assert checks["handoff"]["restricted"] is True, checks
+decision = checks["decision"]   # the acceptance state only: the ticket verdict is no longer read (TASK-T3R-004)
+assert set(decision) == {"change", "acceptance_report", "acceptance_signed", "reason", "read_only"}, decision
+assert not {"ticket", "verdict", "verdict_at"} & set(decision) and decision["read_only"] is True, decision
 assert checks["diagnostics"]["tokens_note"] == "not read for the ticket page", checks
 PY
   [[ "$(grep -c '^gh pr view 482 --json' "$STUB_LOG")" -eq 1 ]] || { echo "FAIL - gh calls"; exit 1; }
