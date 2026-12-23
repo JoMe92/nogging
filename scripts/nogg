@@ -33,9 +33,8 @@ def _lib_module(name, missing_label):
         return loaded
     module = types.ModuleType(name)
     module.__file__ = str(path)
-    code = getattr(sys.modules.get("nogg_launch"), "inherited_code", lambda _path: None)(str(path))
     try:
-        source = path.read_bytes() if code is None else b""
+        source = path.read_bytes()
     except OSError:
         # A lone scripts/nogg still prints help; every call that needs the module refuses.
         def missing(*_args, **_kwargs):
@@ -48,7 +47,7 @@ def _lib_module(name, missing_label):
         return module
     sys.modules[name] = module
     try:
-        exec(code if code is not None else compile(source, str(path), "exec"), module.__dict__)
+        exec(compile(source, str(path), "exec"), module.__dict__)
     except BaseException:
         sys.modules.pop(name, None)
         raise
@@ -902,7 +901,7 @@ def _discoveries_cli():
             raise
         raise RuntimeError("scripts/lib/discoveries_cli.py is not installed beside scripts/nogg; "
                            "reinstall Nogging to get the discoveries command and the acknowledgement ledger") from None
-# Thin delegates: api_cli.py, atomic_json_state and the dispatcher reach these through scripts/nogg.
+# Thin delegates: atomic_json_state and the dispatcher reach these through scripts/nogg.
 def acknowledgement_ledger():
     return _discoveries_cli().acknowledgement_ledger(WORKTREE_HOST)
 def read_acknowledgements(path):
@@ -2351,8 +2350,7 @@ def bead_write_cmd(args):
     return _bead_cli().bead_write_cmd(WORKTREE_HOST, args)
 
 
-# `bead checks` (bead_cli). Delegates stay for the names `bead context`, `bead handoff` and the
-# read interface's reach.
+# `bead checks` (bead_cli). Delegates stay for the names `bead context` and `bead handoff` reach.
 def bead_checks_module():
     return _bead_cli().bead_checks_module(WORKTREE_HOST)
 
@@ -6393,7 +6391,7 @@ def process_ancestors(pid=None):
 def ancestry_proven_records(records, ancestry=None):
     """Every active record whose session PID and start time are among this
     process's ancestors, in store order. `calling_session_record()` takes the
-    first; a caller that must not guess (the Console caller class) refuses
+    first; a caller that must not guess refuses
     more than one."""
     ancestry = set(process_ancestors()) if ancestry is None else ancestry
     return [rec for rec in records
@@ -6606,258 +6604,6 @@ def operator_terminal_refusal(records=None, *, stdin_tty=None, read_cgroup=None,
 def operator_terminal(records=None, **facts):
     """Whether a person at a login terminal runs this process; see operator_terminal_refusal."""
     return operator_terminal_refusal(records, **facts) is None
-def console_api_modules():
-    console_api = _lib_import("console_api")
-    return console_api
-def console_session_classifier():
-    return console_sources_module().console_session_classifier(WORKTREE_HOST)
-
-
-def console_ticket_sources(api, records, signals, now_fn):
-    return console_sources_module().console_ticket_sources(WORKTREE_HOST, api, records, signals, now_fn)
-
-
-def console_evidence_root():
-    """Where a Bead's stored evidence is read from: the canonical checkout's state."""
-    return ORCHESTRATOR_HOME / ".nogging/state/evidence"
-
-
-def console_sources_module():
-    try:
-        return _lib_import("console_sources_cli")
-    except ModuleNotFoundError as exc:
-        if exc.name != "console_sources_cli":
-            raise
-        raise RuntimeError("scripts/lib/console_sources_cli.py is not installed beside scripts/nogg; "
-                           "reinstall Nogging to get the Console readers") from exc
-
-
-def console_pr_cache(results, now_fn, host):
-    return console_sources_module().console_pr_cache(WORKTREE_HOST, results, now_fn, host)
-
-
-def console_gh_pr_view(number, timeout):
-    return console_sources_module().console_gh_pr_view(WORKTREE_HOST, number, timeout)
-
-
-AUTOMATION_STATE = ".nogging/state/automation"
-
-
-def console_automation_signing(create):
-    return console_sources_module().console_automation_signing(WORKTREE_HOST, create=create)
-
-
-CONSOLE_RESPONSES = ".nogging/state/console/responses"
-
-
-def _question_task(bead):
-    """The OpenSpec task a Bead maps, from its labels; None when Beads cannot say."""
-    if not isinstance(bead, str) or not bead:
-        return None
-    try:
-        doc = console_ticket_bead(bead)
-    except BeadsUnavailable:
-        return None
-    labels = doc.get("labels") if isinstance(doc, dict) else None
-    tasks = [label[len("openspec:task:"):] for label in labels or []
-             if isinstance(label, str) and label.startswith("openspec:task:")]
-    return tasks[0] if len(tasks) == 1 and re.fullmatch(r"TASK-[A-Z0-9-]{1,40}", tasks[0]) else None
-
-
-def console_question(api, name, signals, *, task=True):
-    """`(record, events, view)` of one managed session, or None for an unknown name. The view's
-    question text and options are cleaned the way every Console text is: the events file is the
-    session's own, so nothing read from it is trusted as it stands."""
-    import console_decision as cd
-    found = [rec for _, rec in session_records(canonical_sessions_dir()) if rec.get("name") == name]
-    if len(found) != 1:
-        return None
-    rec = dict(found[0])
-    if (rec.get("agent") or "claude") == "pi" and not rec.get("pi_inbox"):
-        rec["control"] = rec.get("control") or "pane-unverified"   # no verified transport: read-only
-    if (rec.get("agent") or "claude") == "codex" and rec.get("control") != "happier":
-        substrate, _ref = backend_for_name(name)
-        capabilities = substrate.capabilities
-        if (not getattr(capabilities, "capture_attributes", False)
-                or not getattr(capabilities, "send_text_from_stdin", False)):
-            rec["control"] = rec.get("control") or "pane-unverified"   # free answers need stdin-safe pane input
-    live = reconciled_state(rec, tmux_sessions()) == "running"
-    events = signals.read_events(session_events_path(name))
-    view = cd.question_view(rec, events, live=live, task=_question_task(rec.get("bead_id")) if task else None)
-    if rec.get("control") == "pane-unverified" and view["answerable"]:
-        view.update(answerable=False, reason="unsupported_agent")
-    question = view["question"]
-    if question:
-        clean = lambda text, limit: api.clean(text, redact, signals.scrub_secrets, limit=limit) or ""
-        question["text"] = clean(question["text"], 300)
-        question["options"] = [clean(option, cd.OPTION_CHARS)
-                                for option in cd.parse_options(question["text"])]
-        if any(not option for option in question["options"]):
-            question["options"] = []
-    return rec, events, view
-
-
-def console_intervention_snapshot(api, name, records, signals):
-    """(record, preview) for a bounded intervention; never exposes a worktree path or owner value."""
-    import hashlib
-    import console_intervention as intervention
-    answer_target = console_question(api, name, signals)
-    if answer_target is None:
-        return None, None
-    record, _events, question_view = answer_target
-    task = question_view.get("task")
-    live = reconciled_state(record, tmux_sessions()) == "running"
-    checkout = _session_checkout(record)
-    dirty = None
-    if checkout:
-        try:
-            result = subprocess.run(["git", "-C", checkout, "status", "--porcelain", "-z", "--untracked-files=normal"],
-                                    capture_output=True, timeout=5, stdin=subprocess.DEVNULL)
-            if result.returncode == 0:
-                raw = result.stdout
-                names = []
-                for entry in raw.decode("utf-8", errors="replace").split("\0"):
-                    if len(entry) >= 4:
-                        name = entry[3:].replace("\\", "/")
-                        if name and not name.startswith("/"):
-                            names.append(api.clean(name, redact, signals.scrub_secrets, limit=180) or "(unreadable name)")
-                dirty = {"known": True, "paths": names[:30], "fingerprint": hashlib.sha256(raw).hexdigest()}
-        except (OSError, subprocess.SubprocessError):
-            pass
-    owner_known = intervention.owner_matches(record.get("owner"), owner_identity()) and checkout is not None
-    return record, intervention.preview(record, live=live, owner_known=owner_known, dirty=dirty, task=task)
-
-
-def console_usage_data(now_fn):
-    """`nogg api usage` (TASK-CKP-003): quota windows and tokens from local observations only. The
-    observation is `nogg usage --agent <a> --json`'s, asked with `probe=False` so neither Pi's
-    Z.ai request nor `agy` is ever started; the tokens are `nogg token-usage report`'s facts,
-    read once for both windows from the local store with a bound inside the verb's 8 seconds."""
-    import console_api_usage as usage_api
-    usage = usage_module()
-    rep = usage_report_module()
-    def stale_after():
-        return usage.gate_config(CFG.get("usage_gate"))["stale_seconds"]
-    loaded = []
-    def token_report(start, end):
-        if not loaded:   # one read near the 7-day window, which holds the day's
-            span = usage_api.windows(now_fn().astimezone(dt.timezone.utc))[1]
-            loaded.append(rep.load_facts(collect_store(), timeout=min(usage_query_timeout(), 6.0), span=span))
-        meta, facts = loaded[0]
-        return rep.report(facts, meta, start, end, "bead", {}, now_fn())
-    return usage_api.usage_data(usage_api.UsageSources(
-        observe=lambda harness: usage_api.observe_local(usage, harness, stale_after()),
-        token_report=token_report, now=now_fn))
-def installed_nogging_version():
-    """Nogging's version: its own package.json in Nogging's checkout, else the version the
-    installer recorded in .nogging/config.json. An installed repository has no Nogging
-    package.json, and its own package.json, if any, names another project."""
-    try:
-        package = json.loads((Path(__file__).resolve().parents[1] / "package.json").read_text())
-        if package.get("name") == "nogg" and isinstance(package.get("version"), str):
-            return package["version"]
-    except (OSError, ValueError, AttributeError):
-        pass
-    recorded = CFG.get("nogging_version")
-    return recorded if isinstance(recorded, str) and recorded.strip() else "unknown"
-
-
-def console_caller_facts(records):
-    """The facts of the Console caller class (nogging-console Decision 12): the record
-    that process ancestry proved, the operator-terminal refusal, and whether the proof
-    failed. `nogg api caller` decides from these."""
-    proof_failed = False
-    try:
-        session = calling_session_record(records, purpose="Console API caller")
-        # More than one proven record in the ancestry (a session started inside
-        # another's process tree) is ambiguous: the class is not guessed from
-        # the store order.
-        if session is not None and len(ancestry_proven_records(records)) > 1:
-            session, proof_failed = None, True
-    except RuntimeError:
-        # An ambiguous proof, or a session name that ancestry does not confirm,
-        # is no identity: class `unknown`, never `operator` (design Decision 12).
-        session, proof_failed = None, True
-    return session, operator_terminal_refusal(records), proof_failed
-class BeadsUnavailable(RuntimeError):
-    """A read-only `bd` call the read interface made did not answer."""
-
-
-def _ticket_bd(*args, readonly=False, timeout=60):
-    """One read-only `bd` call in the canonical checkout, Dolt auto-start off."""
-    command = CFG["beads_command"]
-    command = shlex.split(command) if isinstance(command, str) else list(command)
-    env = {**os.environ, "BEADS_DOLT_AUTO_START": "0", "GIT_OPTIONAL_LOCKS": "0", "DOLT_DISABLE_EVENT_FLUSH": "1"}
-    return subprocess.run([*command, *(["--readonly", "--sandbox"] if readonly else []), *args],
-                          cwd=ORCHESTRATOR_HOME, env=env, encoding="utf-8", errors="replace",
-                          capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
-
-
-def console_ticket_bead(ticket):
-    """The ticket as `bd show --json` prints it; None for an unknown id. A Beads failure is
-    `beads_unavailable`, never a guess."""
-    try:
-        done = _ticket_bd("show", ticket, "--json", readonly=True, timeout=30)
-        doc = json.loads(done.stdout or "null")
-    except (OSError, subprocess.TimeoutExpired, ValueError):
-        raise BeadsUnavailable("Beads did not answer") from None
-    if done.returncode:
-        if isinstance(doc, dict) and "no issue" in str(doc.get("error", "")):
-            return None
-        raise BeadsUnavailable("Beads did not answer")
-    if isinstance(doc, list):
-        doc = doc[0] if len(doc) == 1 else None
-    return doc if isinstance(doc, dict) else None
-
-
-def _ticket_bd_json(*args):
-    """A read-only `bd ... --json` answer; a failure is `BeadsUnavailable`."""
-    try:
-        done = _ticket_bd(*args, "--json", readonly=True, timeout=30)
-        if done.returncode:
-            raise BeadsUnavailable("Beads did not answer")
-        doc = json.loads(done.stdout or "null")
-    except (OSError, subprocess.TimeoutExpired, ValueError):
-        raise BeadsUnavailable("Beads did not answer") from None
-    if isinstance(doc, dict):
-        doc = doc.get("issues", [doc])
-    return [row for row in doc if isinstance(row, dict)] if isinstance(doc, list) else []
-
-
-def console_ticket_plan_commit(change):
-    return console_sources_module().console_ticket_plan_commit(WORKTREE_HOST, change)
-
-
-def console_loops_data(api, signals):
-    """`nogg api loops`: the loop definitions as `nogg loop list` reads them (read only; a missing
-    definitions file is an empty list)."""
-    loop_cli, loop_config = _lib_import("loop_cli", "loop_config")
-    defs = ORCHESTRATOR_HOME / scfg("loops_file", ".nogging/loops.json")
-    config = loop_config.load(defs) if defs.resolve().is_relative_to(ORCHESTRATOR_HOME.resolve()) else None
-    entries = loop_cli.list_entries(ORCHESTRATOR_HOME, defs, config, current_pause()) if config else []
-    return api.loops_data(entries, redact, signals.scrub_secrets)
-def api_module_cli():
-    """Import scripts/lib/api_cli.py, the `nogg api` verbs, with this module as its host. Only
-    `nogg api` loads it, so no other command compiles it (TASK-AIH-003)."""
-    try:
-        module = _lib_import("api_cli")
-    except ModuleNotFoundError as exc:
-        if exc.name != "api_cli":
-            raise
-        raise RuntimeError("scripts/lib/api_cli.py is not installed beside scripts/nogg; "
-                           "reinstall Nogging to get the nogg api verbs") from None
-    module.h = WORKTREE_HOST
-    return module
-def console_api_command(verb, name=None, lines=None, extra=None, cursor=None, before=None, message=None):
-    """`nogg api <verb>`: a thin delegate to scripts/lib/api_cli.py. A missing module is still
-    one JSON error document naming it, and exit 1."""
-    try:
-        module = api_module_cli()
-    except RuntimeError as exc:
-        print(json.dumps(console_api_modules().envelope(error={"code": "source_error", "message": str(exc)}),
-                         ensure_ascii=False))
-        return 1
-    return module.console_api_command(verb, name, lines, extra, cursor, before, message)
 COMPLEXITY_VOCABULARY_VERSION = "1"   # routine/standard/complex + unknown, Product Owner confirmed
 def complexity_snapshot(tier, explicit):
     """(complexity, source) for usage attribution. An explicit --complexity that
@@ -8895,7 +8641,7 @@ def capability_answer(agent=None, profile=None):
     """The version-2 capability answer of a Lead of this agent and authority, derived
     from what launch resolves (session-wake design Decision 11, pi-primary-runtime
     Decision 2). `unknown` means it cannot be established here, and a caller treats it
-    as no. Shared by `session capabilities` and `nogg api capabilities`."""
+    as no. Used by `session capabilities`."""
     agent = resolve_agent(agent)
     profile_path, profile_label, _ = resolved_launch_pair(profile, None, False, agent)
     spec, pi_authority = {}, None
@@ -13740,8 +13486,8 @@ def credential_helper(slug, operation):
         raise SystemExit(1)
 
 # `run-quiet` and `test` live in scripts/lib/testing_cli.py. What stays here are
-# the deny rules a wrapped command is checked against and the readers `doctor`,
-# `nogg api health` and the stage runner share.
+# the deny rules a wrapped command is checked against and the readers `doctor`
+# and the stage runner share.
 
 
 BASH_RULE_RE = re.compile(r"^Bash\((.+?)(?::\*)?\)$")
@@ -14000,14 +13746,6 @@ def main():
     tusy.add_argument("--json", action="store_true")
     tust = tusub.add_parser("status", help="usage store, collection and sync freshness")
     tust.add_argument("--json", action="store_true")
-    api_parser = sub.add_parser("api", help="read-only, versioned JSON interface for the Nogging Console")
-    api_parser.add_argument("verb")
-    api_parser.add_argument("name", nargs="?", help="session name for session, output, question and intervention verbs; ticket id for ticket; change name for plan; Bead id for diff")
-    api_parser.add_argument("--lines", type=int, default=None, help="output verb: how many lines (default 200, at most 1000)")
-    api_parser.add_argument("--cursor", default=None, help="chat verb: resume after this message cursor")
-    api_parser.add_argument("--before", default=None, help="chat verb: one page of messages at or before this cursor")
-    api_parser.add_argument("--message", default=None, help="chat verb: the one message ending at this cursor, read whole")
-    api_parser.add_argument("extra", nargs="?", help="evidence verb: the screenshot's sha256")
     bead_parser = sub.add_parser("bead", help="what a Lead needs about one Bead, for any runtime")
     bead_sub = bead_parser.add_subparsers(dest="bead_command", required=True)
     bctx = bead_sub.add_parser("context", help="the sourced task brief of a Bead (read-only; "
@@ -14306,15 +14044,6 @@ def main():
         split = argv.index("--")
         argv, run_quiet_command = argv[:split], argv[split + 1:]
     args = p.parse_args(argv)
-    if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "chat", "chat-unread", "routing", "capabilities",
-                                                  "tickets", "ticket", "roadmap", "evidence", "attention", "delivery", "discoveries", "usage", "loops", "release",
-                                                  "graph", "health", "question", "insights", "work-record", "plan", "diff",
-                                                  "orchestrator-model"):
-        sys.exit(2)
-    if args.command == "api" and args.extra is not None and args.verb != "evidence":
-        sys.exit(2)
-    if args.command == "api" and (args.cursor is not None or args.before is not None or args.message is not None) and args.verb != "chat":
-        sys.exit(2)
     if args.command == "t3":
         sys.exit(_lib_import("t3_setup").setup(ROOT))
     if args.command == "credential-helper":
@@ -14349,10 +14078,6 @@ def main():
                 raise RuntimeError(f"invalid usage_gate in .nogging/config.json: {exc}") from exc
     elif args.command == "repo-state":
         print(json.dumps(canonical_repository_state(args.cwd), sort_keys=True))
-    elif args.command == "api":
-        code = console_api_command(args.verb, args.name, args.lines, args.extra, args.cursor, args.before, args.message)
-        if code:
-            sys.exit(code)
     elif args.command == "bead":
         {"checks": bead_checks_cmd, "handoff": bead_handoff_cmd, "progress": bead_write_cmd,
          "return": bead_write_cmd, "delegate": lambda a: _bead_cli().bead_delegate_cmd(WORKTREE_HOST, a),

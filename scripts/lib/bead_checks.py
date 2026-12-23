@@ -8,7 +8,7 @@ since the claim, the Bead's tokens and "repeated failure".
 
 Pure: every fact is passed in (`Facts`), the content comparison between two states included
 (`differ`, scripts/lib/testing_state.py in production). Only a run record proves a stage; a note's
-text is never read for proof. The same reason strings reach `nogg api` and the Console ticket.
+text is never read for proof.
 """
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ class Handoff:
     head: str | None = None
     committed: bool | None = None       # no uncommitted change and no untracked file
     pushed: bool | None = None          # the head is on the branch's remote
-    pr: dict | None = None              # {number, state, ci} as `nogg api` reports it
+    pr: dict | None = None              # {number, state, ci}
     restricted: bool = False            # the holding session cannot push
     source: str = "no worktree recorded"
 

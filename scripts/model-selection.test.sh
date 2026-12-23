@@ -109,16 +109,6 @@ assert (e["provider"], e["model"], e["effort"], e["effort_source"]) == ("zai", "
 ' "$out"; then ok "a Pi lookup carries its provider, model and thinking level"
 else bad "a Pi lookup carries its provider, model and thinking level"; fi
 
-# The Console lists Pi: the models answer of `nogg api routing` has every Pi tier.
-if NOGGING_ROOT="$r" "$nogg" api routing >"$out" 2>&1 && python3 -c '
-import json, sys
-pi = json.load(open(sys.argv[1]))["data"]["models"]["pi"]
-assert sorted(pi) == ["complex", "routine", "standard"], pi
-assert all(cell["provider"] == "zai" for cell in pi.values()), pi
-assert (pi["complex"]["model"], pi["complex"]["effort"]) == ("glm-5.3", "high"), pi
-' "$out"; then ok "The Console lists Pi: nogg api routing has the Pi entries for every tier"
-else bad "The Console lists Pi"; fi
-
 # An invalid Pi level in tier_overrides is refused naming the key and Pi's levels.
 r="$work/pi-override"; make_root "$r"
 python3 -c '
@@ -199,15 +189,6 @@ assert e["now"] == {"provider": "anthropic", "state": "ready", "skipped": []}, e
 assert (e["order"], e["order_source"]) == (["anthropic", "zai"], "project"), e
 ' "$out"; then ok "a registered provider shows as the one in effect in the JSON lookup"
 else bad "the JSON lookup names the provider in effect"; fi
-: >"$PI_AUTH_LOG"
-if PATH="$work/stub:$PATH" PI_NOGG_AUTH_CHECK=1 NOGGING_ROOT="$r" "$nogg" api routing >"$out" 2>&1 && python3 -c '
-import json, sys
-cell = json.load(open(sys.argv[1]))["data"]["models"]["pi"]["complex"]
-assert (cell["provider"], cell["order"], cell["order_source"]) == ("anthropic", ["anthropic", "zai"], "project"), cell
-assert cell["rows"]["anthropic"] == {"model": "claude-opus-5-5", "effort": "high", "source": "project"}, cell
-assert cell["rows"]["zai"] == {"model": "glm-5.3", "effort": "high", "source": "table"}, cell
-' "$out" && [[ ! -s "$PI_AUTH_LOG" ]]; then ok "the models answer of nogg api carries the rows and the order and probes nothing"
-else bad "the models answer carries the rows and the order"; fi
 
 # This repository's own provider order passes `models check` (PO decision 2026-12-12, revised):
 # OpenAI through the ChatGPT sign-in (openai-codex) first for routine and standard with Terra,

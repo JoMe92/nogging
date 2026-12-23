@@ -5,7 +5,7 @@ TASK-AIT-003, change architecture-improvements-3 Decision 5).
 listing; `dispatch` runs the chosen one. `nogg`'s helpers arrive through a
 small host object, as in `ceremony_cli`; the configuration is read through
 `host.config()` on every call and never copied at import. The readers that
-`doctor`, `nogg api health` and the stage runner share (settings, capacity,
+`doctor` and the stage runner share (settings, capacity,
 trend, CI and nightly records, the deny rules) stay in scripts/nogg; the
 decisions live in scripts/lib/testing_*.py.
 

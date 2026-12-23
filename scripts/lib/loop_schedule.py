@@ -219,7 +219,7 @@ def next_slots(schedule: dict, after: datetime, n: int) -> list[datetime]:
     parsed = parse_schedule(schedule)
     after = _aware(after, "after")
     # Short horizons first: the slots up to an earlier end are the first slots of the broad scan,
-    # so enough of them give the same answer without scanning a year (`nogg api health`).
+    # so enough of them give the same answer without scanning a year.
     for days in (2, 16):
         near = _slots_between(parsed, after, after + timedelta(days=days))
         if len(near) >= n:

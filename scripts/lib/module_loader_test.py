@@ -19,8 +19,6 @@ def load_nogg():
 NOGG = load_nogg()
 # The last column records whether the original refusal shows the import failure.
 LOADERS = (
-    (NOGG.console_sources_module, "console_sources_cli", True),
-    (NOGG.api_module_cli, "api_cli", False),
     (NOGG.recover_module_cli, "recover_cli", True),
     (NOGG.doctor_module_cli, "doctor_cli", True),
 )

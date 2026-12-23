@@ -1,5 +1,5 @@
 {
-  "about": "Shared cases for the one hidden-character rule, read by scripts/lib/hidden_chars_test.py and console/test/hidden-chars.test.js so the Python and Console rules are checked on the same input.",
+  "about": "Shared cases for the one hidden-character rule, read by scripts/lib/hidden_chars_test.py.",
   "hidden": ["\u0000", "\u0007", "\u001b", "\u007f", "\u0085", "\u009f", "\u00ad", "\u061c", "\u180e", "\u200b", "\u200d", "\u202e", "\u2060", "\u2066", "\u2028", "\u2029", "\ufeff", "\ufff9", "\udb40\udc41"],
   "visible": [" ", "a", "\u00e4", "\u00df", "\u2014", "\u65e5", "\ud83d\ude00", "\u00a0"],
   "cases": [

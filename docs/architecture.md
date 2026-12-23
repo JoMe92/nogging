@@ -100,12 +100,8 @@ only when its command runs, so every other command compiles less:
 `scripts/lib/doctor_cli.py` (`doctor`, `audit` and `validate`'s report, with
 the host diagnostics only the doctor runs), `scripts/lib/recover_cli.py`
 (`recover` and the read-only interrupted-run scan shared with `doctor --recover`),
-`scripts/lib/console_sources_cli.py` (the session classifier and the Console pull request,
-ticket, release, roadmap and automation readers), `scripts/lib/discoveries_cli.py`
-(`discoveries` and the acknowledgement ledger, whose rules it keeps) and `scripts/lib/api_cli.py`
-(`api`: its verb dispatcher and the reads only it reaches; the caller facts,
-evidence root and version data stay in
-`scripts/nogg`) and `scripts/lib/token_usage_cli.py` (the `token-usage`
+`scripts/lib/discoveries_cli.py`
+(`discoveries` and the acknowledgement ledger, whose rules it keeps) and `scripts/lib/token_usage_cli.py` (the `token-usage`
 command, bounded store reads, rendering and sync and drain authority checks;
 `scripts/nogg` delegates the command and supplies the shared store and query timeout),
 `scripts/lib/orchestrator_cli.py` (the `orchestrator` dispatcher, supervisor lifecycle,
@@ -117,32 +113,9 @@ late-commit check, with the caller proof of a Bead write). A module reaches `scr
 helpers through a host object that looks each name up when it is used, so the
 configuration, `ROOT` and a test's replacement apply. Diagnostics another
 command also uses stay in `scripts/nogg`. Without its module a command is
-absent or, for `doctor`, `ticket`, `api`, `discoveries`, `planner`, the token usage helpers and the `bead` verbs, fails naming the module (the
+absent or, for `doctor`, `discoveries`, the token usage helpers and the `bead` verbs, fails naming the module (the
 `bead context --hook` start hook still prints its one line and exits zero); every other command still
 runs.
-
-The Console's reader is the one long-lived use of the launcher
-(`nogg_launch.py --reader scripts/nogg`, `scripts/lib/nogg_reader.py`). It
-compiles `scripts/nogg` from source once, keeps only the code object, and for
-each `nogg api` read the Console sends it forks a child in its own process
-group that runs the code as `__main__` with that read's arguments. Module
-state is therefore fresh for every read, as in a separate process. It also
-compiles the non-test modules of `scripts/lib` once, in memory only, and hands
-the child those code objects: the launcher's finder and `scripts/nogg`'s own
-library loader take an inherited code object whose path matches, and a module
-without one (it failed to compile, or is new to the child) is compiled from
-source in the child as before. Before each fork it compares the device, inode,
-size, modification time and change time of the script and of every library
-module and compiles a changed one again, so a same-size edit with its old
-modification time is still seen. A failed pipe or fork, or any failure to
-compile `scripts/nogg`, refuses only that read; a library module that fails to
-compile in any way is left to the child. A read whose output closed while its
-child still runs waits in the tick loop for the exit or its deadline and holds
-no other read. There is one reader, and only while serving: `serve` and
-`service run` start it, while `login` and the other service actions read
-without one. It serves only the Console's `api` read verbs without `caller` and
-`watch`, at most four children at once, each ended with its group at its
-deadline or past its output cap. It reads and writes no cache entry.
 
 ### Closed-Bead reconciliation
 

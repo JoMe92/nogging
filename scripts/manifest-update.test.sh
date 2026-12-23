@@ -532,6 +532,30 @@ try {
     assert.deepStrictEqual(reviewed(ctx), []);
   });
 
+  // t3-remove-console TASK-T3R-009: the read API, the ticket and planner modules and the Console
+  // readers leave an installed repository through the same rule (design Decision 2).
+  const GONE_MODULES = ['scripts/lib/api_cli.py', 'scripts/lib/console_api.py', 'scripts/lib/console_sources_cli.py',
+    'scripts/lib/ticket_cli.py', 'scripts/lib/planner_web_search.py', 'scripts/lib/dashboard_model.py',
+    'schemas/console-api/v1/version.schema.json', '.pi/nogging/extensions/web-fetch/search-tool.ts'];
+  check('An unmodified read API module of a 3.x install is removed and an edited one is kept and named', () => {
+    const recorded = Object.fromEntries(GONE_MODULES.map(rel => [rel, `old ${rel}\n`]));
+    const edited = GONE_MODULES[1];
+    const dir = skillRepo({ ...recorded, [edited]: 'my edit\n' }, recorded);
+    const ctx = updateSkills(dir);
+    for (const rel of GONE_MODULES.filter(rel => rel !== edited)) assert.ok(!exists(dir, rel), `${rel} goes`);
+    assert.strictEqual(fs.readFileSync(path.join(dir, edited), 'utf8'), 'my edit\n');
+    assert.deepStrictEqual(reviewed(ctx), [edited]);
+    assert.strictEqual(ctx.review.find(r => r.path === edited).reason, 'modified');
+    assert.ok(!exists(dir, 'schemas/console-api'), 'the emptied schema directory goes');
+    assert.ok(edited in store.readManifest(dir).files, 'the kept copy keeps its baseline');
+  });
+  check('No path the manifest retires is still shipped', () => {
+    const manifest = require(path.join(root, 'bin/lib/manifest'));
+    const shipped = new Set(manifest.verbatim);
+    for (const entry of manifest.retired) assert.ok(!shipped.has(entry.path), entry.path);
+    for (const rel of GONE_MODULES) assert.ok(manifest.retired.some(r => r.path === rel || (r.path.endsWith('/') && rel.startsWith(r.path))), rel);
+  });
+
   check('An edited retired skill is kept', () => {
     const dir = skillRepo({ [BEADS]: 'my beads notes\n', [BEADS_YAML]: 'yaml\n' }, { [BEADS]: 'beads\n', [BEADS_YAML]: 'yaml\n' });
     const ctx = updateSkills(dir);

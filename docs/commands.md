@@ -61,39 +61,6 @@ operator or orchestrator only.
 
 **Read more.** [Token usage](token-usage.md).
 
-## api
-
-**Purpose.** Read the versioned, read-only JSON interface used by the Nogging
-Console.
-
-**Common forms.**
-
-```bash
-./scripts/nogg api version
-./scripts/nogg api caller
-./scripts/nogg api sessions
-./scripts/nogg api watch
-./scripts/nogg api session <name>
-./scripts/nogg api output <name> [--lines N]
-./scripts/nogg api loops
-./scripts/nogg api routing
-./scripts/nogg api tickets
-./scripts/nogg api ticket <id>
-./scripts/nogg api roadmap
-./scripts/nogg api graph
-./scripts/nogg api evidence <bead> <sha256>
-./scripts/nogg api attention
-./scripts/nogg api delivery
-./scripts/nogg api discoveries
-./scripts/nogg api usage
-./scripts/nogg api health
-./scripts/nogg api release
-```
-
-Every verb only reads. `roadmap` carries the order of work of the open changes (`order`), and
-`graph` the whole Beads graph with its layout for the Console's Graph page. The v1 envelope and
-field contract are documented in [Nogging Console API](console-api.md).
-
 ## bead
 
 **Purpose.** What a Lead needs about one Bead, the same for every runtime. `bead context` prints

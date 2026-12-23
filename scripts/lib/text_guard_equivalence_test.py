@@ -1,10 +1,9 @@
-"""The secret scrubber and the Console text guard stay byte-identical (architecture-improvements-3
-Decision 3). The implementations as they stood before the per-call work was cut are frozen here;
-the live ones must return the same string for every generated and real-shaped input."""
+"""The secret scrubber stays byte-identical (architecture-improvements-3 Decision 3). The
+implementation as it stood before the per-call work was cut is frozen here; the live one must
+return the same string for every generated and known-shaped input."""
 import random
 import re
 import sys
-import unicodedata
 import unittest
 from pathlib import Path
 
@@ -14,7 +13,6 @@ BEGIN = "-----" + "BEGIN "
 LIB = Path(__file__).resolve().parent
 sys.path.insert(0, str(LIB))
 
-import console_api_tickets as tickets  # noqa: E402
 import session_signals as signals  # noqa: E402
 
 # --- frozen before the change -------------------------------------------------------------
@@ -35,13 +33,6 @@ def old_scrub(text):
     text = OLD_PRIVATE_KEY_RE.sub("***REDACTED***", text)
     text = OLD_SECRET_PAIR_RE.sub(lambda match: match.group(1) + "***REDACTED***", text)
     return OLD_SECRET_SHAPES_RE.sub("***REDACTED***", text)
-
-
-def old_plain(value, keep_newlines):
-    value = value.replace("\r\n", "\n").replace("\r", "\n").replace("\t", " ")
-    return "".join(ch for ch in value
-                   if (ch == "\n" and keep_newlines) or
-                   (unicodedata.category(ch) not in ("Cc", "Cf", "Zl", "Zp") and ch != "\x7f"))
 
 
 # --- inputs -------------------------------------------------------------------------------
@@ -72,9 +63,6 @@ def generated(count=3000, seed=20261215):
 
 
 def real_shaped():
-    notes = Path(LIB / "testdata" / "console_api_tickets_golden.json").read_text(encoding="utf-8")
-    yield notes
-    yield from notes.splitlines()
     yield "\n".join(KNOWN)
     yield " ".join(KNOWN) * 3
 
@@ -88,11 +76,6 @@ class EquivalenceTests(unittest.TestCase):
     def test_the_scrubber_matches_the_frozen_one(self):
         for text in self.inputs():
             self.assertEqual(signals.scrub_secrets(text), old_scrub(text), repr(text))
-
-    def test_the_text_guard_matches_the_frozen_one(self):
-        for text in self.inputs():
-            for keep in (True, False):
-                self.assertEqual(tickets._plain(text, keep), old_plain(text, keep), repr(text))
 
     def test_every_known_shape_is_scrubbed(self):
         for text in KNOWN[:KNOWN.index("Secret=")] + KNOWN[KNOWN.index("client_secret= v"):KNOWN.index("someone.person@example.org")]:

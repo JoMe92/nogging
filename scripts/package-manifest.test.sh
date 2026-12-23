@@ -123,12 +123,7 @@ for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony comm
                                ['scripts/lib/worktree_cli.py', 'the worktree and pr commands'],
                                ['scripts/lib/doctor_cli.py', 'the doctor command'],
                                ['scripts/lib/recover_cli.py', 'the recover command'],
-                               ['scripts/lib/console_sources_cli.py', 'the Console readers'],
-                               ['scripts/lib/console_watch_transport.py', 'the live watch transport'],
-                               ['scripts/lib/console_watch_diff.py', 'the live watch comparison'],
-                               ['scripts/lib/console_watch_sources.py', 'the live watch input reads'],
                                ['scripts/lib/spec_ids.py', 'the shared OpenSpec identifier rules'],
-                               ['scripts/lib/console_ids.py', 'the Console API identifiers'],
                                ['scripts/lib/bead_id.py', 'the CLI Bead id rule'],
                                ['scripts/lib/pull_request.py', 'the pull request grammar, lookup and cache'],
                                ['scripts/lib/acceptance_report.py', 'the acceptance report name and signature state'],
@@ -136,21 +131,18 @@ for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony comm
                                ['scripts/lib/discoveries_cli.py', 'the discoveries command and the acknowledgement ledger'],
                                ['scripts/lib/orchestrator_cli.py', 'the orchestrator CLI helpers'],
                                ['scripts/lib/token_usage_cli.py', 'the token usage CLI helpers'],
-                               ['scripts/lib/bead_cli.py', 'the bead context, progress and discovery wiring'],
-                               ['scripts/lib/console_chat_time.py', 'the chat source-time rule'],
-                               ['scripts/lib/console_chat_unread.py', 'the chat unread reader'],
-                               ['scripts/lib/console_chat_source.py', 'the chat transcript lookup'],
-                               ['scripts/lib/console_chat_paging.py', 'the chat backward reading rules'],
-                               ['scripts/lib/console_chat_snapshot.py', 'the chat snapshot and resume rules'],
-                               ['scripts/lib/console_chat_display.py', 'the chat display sanitization'],
-                               ['scripts/lib/console_chat_sender.py', 'the chat sender and paste rule'],
-                               ['scripts/lib/console_chat_images.py', 'the chat inline-image removal'],
-                               ['scripts/lib/console_chat_lines.py', 'the chat transcript line processing'],
-                               ['scripts/lib/console_chat_adapters.py', 'the chat runtime row adapters'],
-                               ['scripts/lib/console_attention_sessions.py', 'the attention session reader']]) {
+                               ['scripts/lib/bead_cli.py', 'the bead context, progress and discovery wiring']]) {
   if (!manifest.verbatim.includes(module) || !packed.has(module)) {
     throw new Error(`${module} (${what} and their help) must ship with init and update`);
   }
+}
+// t3-remove-console (TASK-T3R-009): no read API module, reader or schema ships, and `update` retires
+// what a 3.x install holds of them.
+const removed = /^scripts\/lib\/(api_cli|nogg_reader|console_[a-z_]+|dashboard_[a-z_]+)\.py$/;
+const stillShipped = [...manifest.verbatim, ...packed].filter(file => removed.test(file) || file.startsWith('schemas/console-api/'));
+if (stillShipped.length) throw new Error(`removed read API files still ship: ${[...new Set(stillShipped)].join(', ')}`);
+for (const retired of ['scripts/lib/api_cli.py', 'scripts/lib/console_api.py', 'schemas/console-api/']) {
+  if (!manifest.retired.some(item => item.path === retired)) throw new Error(`update must retire ${retired}`);
 }
 // t3-remove-console (TASK-T3R-006): no Console file ships, and `update` retires the 3.x tree.
 if (manifest.verbatimDirs.some(item => item.from === 'console' || item.to === 'console') ||
@@ -266,49 +258,5 @@ test -x "$consumer/scripts/check-openspec-writes" || fail 'history check is not 
 cmp "$snapshot/templates/ci/nogging-openspec.yml" "$consumer/.nogging/templates/ci/nogging-openspec.yml" || fail 'CI template was not installed'
 test "$(find "$consumer/.github" -type f | wc -l)" -eq 1 || fail 'init wrote a workflow'
 test "$(<"$consumer/.github/workflows/existing.yml")" = 'existing workflow' || fail 'init modified an existing workflow'
-
-# TASK-AJH-001: the installed reader runs the unread path from the packed files alone.
-installed="$snapshot/.installed"
-node -e 'for (const f of JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))[0].files) console.log(f.path)' "$pack_json" |
-  grep '^scripts/lib/.*\.py$' | while read -r file; do
-    mkdir -p "$installed/$(dirname "$file")"; cp "$file" "$installed/$file"
-  done
-PYTHONPATH="$installed/scripts/lib" PYTHONDONTWRITEBYTECODE=1 python3 - "$installed" <<'PY' || fail 'the installed chat reader cannot answer an unread read'
-import json, sys
-from pathlib import Path
-import console_api_chat as chat
-home = Path(sys.argv[1]) / "home"
-ident = "123e4567-e89b-42d3-a456-426614174000"
-path = home / ".claude" / "projects" / "-tmp-project" / f"{ident}.jsonl"
-path.parent.mkdir(parents=True)
-head = "".join(json.dumps({"type": "user", "message": {"role": "user", "content": "q" * 1000}}) + "\n"
-               for _ in range(2000))
-reply = json.dumps({"type": "assistant", "message": {"role": "assistant", "content": "reply"}}) + "\n"
-path.write_text(head + reply)
-record = {"name": "sf-lead-1", "role": "lead", "agent": "claude", "working_dir": "/tmp/project",
-          "claude_session_id": ident}
-answer = chat.unread_data([record], home=home, codex_home=home / ".codex",
-                          redact=lambda v: v, scrub_secrets=lambda v: v)
-assert answer["conversations"][0]["newest"] == len(head) + len(reply) and not answer["conversations"][0]["unknown"], answer
-assert answer["conversations"][0]["identity"]["conversation"] == ident, answer
-# TASK-AJZ-001: the installed reader resolves the transcript through the shipped console_chat_source.
-import console_chat_source as csrc
-assert csrc.__file__.startswith(sys.argv[1]), csrc.__file__
-assert chat._source(record, home=home, codex_home=home / ".codex")[0] == path
-# TASK-AJW-001: the installed reader pages backwards through console_chat_paging.
-import os
-fd = os.open(path, os.O_RDONLY)
-try:
-    page, older = chat._page_before(fd, len(head), chat.claude_message, len(head) + len(reply))
-finally:
-    os.close(fd)
-assert len(page) == chat.MAX_PAGE_MESSAGES and older is not None and page[-1]["cursor"] <= len(head), (len(page), older)
-# TASK-AKA-001: the installed reader answers a snapshot through the shipped console_chat_snapshot.
-import console_chat_snapshot as csnap
-assert csnap.__file__.startswith(sys.argv[1]), csnap.__file__
-snap = chat.chat_data([record], "sf-lead-1", home=home, codex_home=home / ".codex",
-                      redact=lambda v: v, scrub_secrets=lambda v: v)
-assert snap["messages"][-1]["text"] == "reply" and snap["older"] is not None, snap.get("older")
-PY
 
 printf 'clean package manifest: ok\n'

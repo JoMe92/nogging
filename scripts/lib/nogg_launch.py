@@ -421,25 +421,11 @@ def load_code(path, source, env=os.environ):
     return cached_code(path, source, "nogg", CODE_PATTERN, CODE_LIMIT, env)
 
 
-# Library code the Console's reader compiled before forking this read, by path
-# (architecture-improvements-14 Decision 2); empty outside a reader's child.
-INHERITED = {}
-
-
-def inherited_code(path):
-    """The reader's code object for the library module at `path`, or None."""
-    return INHERITED.get(path)
-
-
 class LibLoader(importlib.machinery.SourceFileLoader):
-    """Loads a scripts/lib module from the reader's inherited code or the launcher's cache;
-    writes no __pycache__."""
+    """Loads a scripts/lib module from the launcher's cache; writes no __pycache__."""
 
     def get_code(self, fullname):
         path = self.get_filename(fullname)
-        code = inherited_code(path)
-        if code is not None:
-            return code
         return cached_code(path, self.get_data(path), "lib", LIB_PATTERN, LIB_LIMIT)
 
 
@@ -690,21 +676,7 @@ def keep_unbuffered(env=os.environ):
                 pass
 
 
-def reader(path, env=os.environ):
-    """The Console's reader (architecture-improvements-12 Decision 1): scripts/lib/nogg_reader.py,
-    compiled from source beside this launcher, serving `path` until its standard input closes."""
-    module_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "nogg_reader.py")
-    with open(module_path, "rb") as handle:
-        source = handle.read()
-    module = types.ModuleType("nogg_reader")
-    module.__file__ = module_path
-    exec(compile(source, module_path, "exec", dont_inherit=True), module.__dict__)
-    return module.main(sys.modules[__name__], path, env)
-
-
 def main(argv):
-    if len(argv) == 3 and argv[1] == "--reader":
-        sys.exit(reader(argv[2]))
     path = argv[1]
     keep_unbuffered()
     if any(arg in BOUNDARY_COMMANDS for arg in argv[2:3]) or argv[2:4] == ["t3", "setup"]:

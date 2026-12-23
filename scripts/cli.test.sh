@@ -508,18 +508,6 @@ if command -v npm >/dev/null 2>&1; then
     pkg="$pack/package"
     check "npm pack ships the operator-terminal security module" \
       test -f "$pkg/scripts/lib/operator_terminal.py"
-    # TASK-AJC-001: a packed chat reader still carries a row's recorded source time.
-    check "packed chat reader keeps a row's source time" \
-      env PYTHONPATH="$pkg/scripts/lib" python3 -c "import console_api_chat as c; m = c.claude_message({'type': 'user', 'timestamp': '2026-12-14T21:01:02+01:00', 'message': {'role': 'user', 'content': 'hi'}}); assert m and m['time'] == '2026-12-14T20:01:02.000Z', m"
-    # TASK-AJD-001: a packed chat reader still drops inline image data from a large line.
-    check "packed chat reader reads an image chat line" \
-      env PYTHONPATH="$pkg/scripts/lib" python3 -c "import json, console_api_chat as c; line = json.dumps({'type': 'user', 'message': {'role': 'user', 'content': [{'type': 'text', 'text': 'look'}, {'type': 'image', 'source': {'type': 'base64', 'data': 'A' * 400000}}]}}).encode() + b'\\n'; m = c._lines(line, 0, c.claude_message); assert [(x['text'], x['images']) for x in m] == [('look', 1)], m"
-    # TASK-AJE-001: a packed chat reader still classifies senders through the extracted module.
-    check "packed chat reader keeps the sender and paste rule" \
-      env PYTHONPATH="$pkg/scripts/lib" python3 -c "import console_api_chat as c, console_chat_sender as s; u = lambda t: {'type': 'user', 'message': {'role': 'user', 'content': t}}; assert c.user_sender is s.user_sender; got = [c.claude_message(u(t))['sender'] for t in ('hi', '[nogg x] y', '<pasted_content id=\"p\">[nogg x]</pasted_content id=\"p\">', '<pasted_content broken')]; assert got == ['owner', 'system', 'system', 'system'], got"
-    # TASK-AJG-001: a packed chat reader still reads a packed transcript through the extracted adapters.
-    check "packed chat reader reads every runtime through the adapter module" \
-      env PYTHONPATH="$pkg/scripts/lib" python3 -c "import json, console_api_chat as c, console_chat_adapters as a; assert c.claude_message is a.claude_message; rows = [({'type': 'user', 'message': {'role': 'user', 'content': 'hi'}}, c.claude_message), ({'type': 'response_item', 'payload': {'type': 'message', 'role': 'assistant', 'content': [{'type': 'output_text', 'text': 'yo'}]}}, c.codex_message), ({'type': 'message', 'message': {'role': 'user', 'content': [{'type': 'text', 'text': 'pi'}]}}, c.pi_message)]; got = [(m['sender'], m['text']) for r, f in rows for m in c._lines(json.dumps(r).encode() + b'\\n', 0, f)]; assert got == [('owner', 'hi'), ('agent', 'yo'), ('owner', 'pi')], got"
     # One packed install on a PATH without Pi; personal runtime state is never touched.
     np="$work/no-pi"; mkdir -p "$np/repo" "$np/bin" "$np/home/.pi/nested" "$np/home/.codex/nested" "$np/home/.claude/nested"
     git -C "$np/repo" init -q
@@ -851,7 +839,7 @@ NODE
     check "package.json files lists the manifest helpers" \
       node -e "const f=require('$root/package.json').files; process.exit(['bin/lib/manifest-store.js','bin/lib/baselines.js'].every(p=>f.includes(p))?0:1)"
     # Every scripts/lib Python module that the installed nogg or an installed module imports is
-    # installed too: a missing one breaks its `nogg api` verb only in a target repository.
+    # installed too: a missing one breaks its command only in a target repository.
     missing=$(python3 - "$root/scripts/lib" "$packrepo/scripts" <<'PY'
 import pathlib, re, sys
 src, installed = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
@@ -874,111 +862,17 @@ PY
       node -e "const m=require('$manifest'); process.exit(m.manifest_version===1 && m.nogging_version===require('$root/package.json').version ? 0 : 1)"
     check "packed manifest records the codex rules floor" \
       node -e "process.exit(require('$manifest').files['.codex/rules/nogging.rules'] ? 0 : 1)"
-    # The installed read API (the Console that read it is gone, t3-remove-console): it names the
-    # version of the install record and answers within its packed schemas.
+    # The Console and its read API are gone (t3-remove-console): the packed install ships neither.
     check "the packed install has no Console tree" test ! -e "$packrepo/console"
+    check "the packed install has no read API schemas" test ! -e "$packrepo/schemas/console-api"
     if command -v python3 >/dev/null 2>&1; then
       con_env=(env -u NOGG_SESSION -u TMUX -u TMUX_PANE HOME="$work/home" TMUX_TMPDIR="$work/tmux" NOGGING_ROOT="$packrepo")
       mkdir -p "$work/home" "$work/tmux"
-      version_doc=$(cd "$packrepo" && "${con_env[@]}" ./scripts/nogg api version 2>&1) || version_doc=
-      check "the installed nogg api names the version of the install record" \
-        python3 -c "import json,sys; d=json.loads(sys.argv[1])['data']; sys.exit(0 if d['nogging_version']=='$expected_version' else 1)" "$version_doc"
-      # The Graph's read (console-flow-and-graph TASK-CFG-006): the packed `nogg api graph` answers
-      # from a stub `bd` that logs every call, with the graph, its layout and no person in it.
-      mkdir -p "$work/packbd"
-      cat >"$work/packbd/bd" <<'STUB'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >>"$PACK_BD_LOG"
-args=("$@")
-[[ "${args[0]}" == "--readonly" ]] && args=("${args[@]:2}")
-[[ "${args[0]}" == "list" ]] || exit 3
-cat <<'JSON'
-[{"id":"SPEC-pk01","title":"First step","status":"closed","owner":"someone@example.org","created_at":"2026-12-01T08:00:00Z","closed_at":"2026-12-02T08:00:00Z","labels":["openspec:change:packed-graph","openspec:task:TASK-PKG-001"]},
- {"id":"SPEC-pk02","title":"Second step","status":"open","created_at":"2026-12-03T08:00:00Z","labels":["openspec:change:packed-graph","openspec:task:TASK-PKG-002"],"dependencies":[{"issue_id":"SPEC-pk02","depends_on_id":"SPEC-pk01","type":"blocks"}]}]
-JSON
-STUB
-      chmod +x "$work/packbd/bd"
-      con_env+=(PATH="$work/packbd:$PATH" PACK_BD_LOG="$work/packbd.log")
-      graph_doc=$(cd "$packrepo" && "${con_env[@]}" ./scripts/nogg api graph 2>&1) || graph_doc=
-      check "the installed nogg api graph answers the graph and its layout with no person" \
-        python3 -c "
-import json, sys
-doc = json.loads(sys.argv[1]); data = doc['data']
-assert sorted(n['id'] for n in data['nodes']) == ['SPEC-pk01', 'SPEC-pk02'], data['nodes']
-assert data['edges'] == [{'from': 'SPEC-pk01', 'to': 'SPEC-pk02', 'type': 'blocks'}], data['edges']
-assert [c['id'] for c in data['clusters']] == ['change:packed-graph'], data['clusters']
-assert 'someone@example.org' not in sys.argv[1] and 'owner' not in sys.argv[1]" "$graph_doc"
-      check "the installed nogg api graph reads bd read-only" \
-        bash -c '[ -s "$1" ] && ! grep -qv -e "^--readonly --sandbox list " "$1"' _ "$work/packbd.log"
-
-      # The Cockpit's reads (TASK-CKP-008): each `nogg api` verb behind a Cockpit page answers with
-      # one document that satisfies the packed copy's own schema. `bd` is a stub that answers only
-      # read-only calls, `gh`, `pi`, `agy` and `curl` record a call and fail, and `git` refuses a
-      # fetch: no provider is probed, nothing is fetched and nothing in the install changes.
-      ck="$work/cockpit"; mkdir -p "$ck/bin" "$ck/cache" "$ck/codex"
-      cat >"$ck/bin/bd" <<'STUB'
-#!/usr/bin/env bash
-printf '%s|%s\n' "${BEADS_DOLT_AUTO_START-unset}" "$*" >>"$CK_LOG.bd"
-[[ "$1" == "--readonly" && "$2" == "--sandbox" ]] || { echo "unexpected: $*" >&2; exit 3; }
-case "$3" in list|ready) echo '[]' ;; *) echo "unexpected: $*" >&2; exit 3 ;; esac
-STUB
-      for tool in gh pi agy curl; do
-        printf '#!/bin/sh\necho "$*" >>"$CK_LOG.%s"\nexit 9\n' "$tool" >"$ck/bin/$tool"
-      done
-      printf '#!/usr/bin/env bash\ncase "$*" in *fetch*|*pull*|*push*|*clone*) echo "$*" >>"$CK_LOG.git"; exit 9 ;; esac\nexec %q "$@"\n' \
-        "$(command -v git)" >"$ck/bin/git"
-      chmod +x "$ck"/bin/*
-      install_files() { (cd "$packrepo" && find . -path ./.git -prune -o -type f -exec sha256sum {} + | sort); }
-      install_before=$(install_files)
-      for verb in attention health usage delivery discoveries release roadmap; do
-        verb_doc=$(cd "$packrepo" && "${con_env[@]}" PATH="$ck/bin:$PATH" CK_LOG="$ck/log" XDG_CACHE_HOME="$ck/cache" \
-          CODEX_HOME="$ck/codex" ./scripts/nogg api "$verb" 2>&1 </dev/null) || true
-        check "the installed nogg api $verb answers within its packed schema" \
-          python3 - "$root" "$pkg" "$verb" "$verb_doc" <<'PY'
-import importlib.util, json, sys
-from pathlib import Path
-root, pkg, verb, raw = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4]
-doc = json.loads(raw)
-assert "error" not in doc, raw
-# The subset validator is a test helper of this checkout; the schema is the packed copy's.
-spec = importlib.util.spec_from_file_location("console_api_test", root / "scripts/lib/console_api_test.py")
-helpers = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(helpers)
-schema = json.loads((pkg / f"schemas/console-api/v1/{verb}.schema.json").read_text())
-assert helpers.validate_subset(doc, schema, schema), raw
-PY
-      done
-      for verb in insights work-record; do
-        verb_args=()
-        [ "$verb" = work-record ] && verb_args=(SPEC-pk01)
-        verb_doc=$(cd "$packrepo" && "${con_env[@]}" PATH="$ck/bin:$PATH" CK_LOG="$ck/log" XDG_CACHE_HOME="$ck/cache" \
-          CODEX_HOME="$ck/codex" ./scripts/nogg api "$verb" "${verb_args[@]}" 2>&1 </dev/null) || true
-        check "the installed nogg api $verb answers within its packed schema" \
-          python3 - "$root" "$pkg" "$verb" "$verb_doc" <<'PY'
-import importlib.util, json, sys
-from pathlib import Path
-root, pkg, verb, raw = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4]
-doc = json.loads(raw)
-assert "error" not in doc, raw
-spec = importlib.util.spec_from_file_location("console_api_test", root / "scripts/lib/console_api_test.py")
-helpers = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(helpers)
-schema = json.loads((pkg / f"schemas/console-api/v1/{verb}.schema.json").read_text())
-assert helpers.validate_subset(doc, schema, schema), raw
-for private in ("owner", "assignee", "author", "someone@example.org"):
-    assert private not in raw, (private, raw)
-PY
-      done
-      for retired in dashboard ticket roadmap evidence; do
+      for retired in api dashboard ticket roadmap evidence; do
         retired_out=$(cd "$packrepo" && "${con_env[@]}" ./scripts/nogg "$retired" 2>&1) && retired_rc=0 || retired_rc=$?
         check "the installed nogg $retired is an unknown command" \
           bash -c '[ "$1" -eq 2 ] && grep -q "invalid choice: .$3." <<<"$2"' _ "$retired_rc" "$retired_out" "$retired"
       done
-      check "the Cockpit reads call bd read-only with Dolt auto-start off" \
-        bash -c '[ -s "$1" ] && ! grep -v "^0|--readonly --sandbox " "$1"' _ "$ck/log.bd"
-      check "the Cockpit reads probe no provider and fetch nothing" \
-        test ! -e "$ck/log.pi" -a ! -e "$ck/log.agy" -a ! -e "$ck/log.curl" -a ! -e "$ck/log.git"
-      check "the Cockpit reads change nothing in the install" [ "$install_before" = "$(install_files)" ]
     fi
 
     manifest_before=$(cat "$manifest")
