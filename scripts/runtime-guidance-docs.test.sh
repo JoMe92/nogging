@@ -90,6 +90,36 @@ for rel in (".nogging/launch-prompts/orchestrator.md", ".claude/commands/orchest
         if old in value:
             bad.append(f"{rel}: still tells the orchestrator {old!r}")
 
+# TASK-TCO-003: the T3 orchestrator role names the hand-off and return commands, the child fields and
+# the rules that keep it orchestrate-only, and points to the rest instead of copying it; the guide
+# explains the whole chat flow. TASK-TCO-004 proves the unproven points live.
+require("templates/t3/roles/orchestrator.md", "`delegate_task`", "`nogg plan delegate", "`nogg bead delegate",
+        "`nogg plan return", "`nogg bead return", 'isolation: "worktree"', 'mode: "async"',
+        "never poll", "Signed-off-by:", "AGENTS.md", "nogging-planning", "docs/using-with-t3.md",
+        "numbered", "`nogg recover`", "one planner at a time", "Opus 5.6", "Sonnet 5.6",
+        "Change:", "Commits:", "Beads:", "Open questions:", "not proven live yet")
+require("docs/using-with-t3.md", "Orchestrating in T3", "`delegate_task`", "`nogg plan delegate",
+        "`nogg plan return", "`nogg bead delegate", "`nogg bead return", "async", "wakes",
+        "`task_status`", "`t3_thread_send`", "`task_cancel`", "`t3 thread configure`", "progress: owner:",
+        "enter a running child", "Full access", "What no longer holds", "no singleton lock",
+        "not a sandbox", "`bd update", "live acceptance run", "Opus 5.6", "Sonnet 5.6")
+# PR #1413 review: the guide does not say the orchestrator integrates nothing, claims no Write rule
+# the tracked settings lack, and both texts give the independent review and the one-tier-up retry.
+require("templates/t3/roles/orchestrator.md", 'role: "review"', "never the Lead's chat",
+        "pull-request review", "`t3 thread configure`", "resume it once")
+require("docs/using-with-t3.md", 'role: "review"', "never the Lead's own chat", "pull-request review",
+        "resumes the same child once, one tier up", "no `Write` rule", "not shown by a test here",
+        "writes no `openspec/` and no code")
+guide = text("docs/using-with-t3.md")
+for stale in ("integrates nothing itself", "`Read`, `Edit` and `Write` denies", "retried one tier up"):
+    if stale in guide or stale in text("templates/t3/roles/orchestrator.md"):
+        bad.append(f"T3 orchestration text still says {stale!r}")
+if "orchestrator remain session-based" in text("docs/using-with-t3.md"):
+    bad.append("docs/using-with-t3.md: still says the orchestrator stays session-based")
+for copied in ("Hard rule", "hard rules of", "Never echo a credential"):
+    if copied in text("templates/t3/roles/orchestrator.md"):
+        bad.append(f"templates/t3/roles/orchestrator.md: copies {copied!r} from AGENTS.md")
+
 # The verified task-done tick (repair-lead-completion §1): every Lead instruction
 # set names the one generated checkbox as the only OpenSpec change it commits,
 # and Pi guidance commits it without another runtime or writer.

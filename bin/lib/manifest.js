@@ -206,6 +206,7 @@ module.exports = {
   // Directories copied verbatim (recursive).
   verbatimDirs: [
     { from: 'templates/t3/schedules', to: '.nogging/templates/t3/schedules' },
+    { from: 'templates/t3/roles', to: '.nogging/templates/t3/roles' },
     { from: 'templates/ci', to: '.nogging/templates/ci' },
     { from: '.agents/skills', to: '.agents/skills' },
     { from: 'templates/antigravity/skills', to: '.agents/skills' },

@@ -18,6 +18,16 @@ and GitHub Releases for that history.
   Code matches. These denies also reach the old orchestrator session until it is retired.
   (TASK-TCO-001)
 
+### Orchestrator role for a T3 chat
+
+- `templates/t3/roles/orchestrator.md` (at most 60 lines) is the role a Product Owner opens one T3 chat
+  with: it opens planner and Lead children with `delegate_task`, records their returns with `nogg plan
+  return` and `nogg bead return`, and holds the tier-to-model table. `init` and `update` install it under
+  `.nogging/templates/t3/roles/`. `docs/using-with-t3.md` gains "Orchestrating in T3": opening children,
+  returns, a child that asks, fails or never returns, entering a running child, models per tier, the guards
+  and their limits, and what no longer holds compared with the session-based orchestrator. Two points stay
+  unproven until TASK-TCO-004. (TASK-TCO-003)
+
 ### Planner hand-off for a T3 chat
 
 - `nogg plan delegate <brief-bead> <planning-id> <description>` prints the one text a T3 `delegate_task`
