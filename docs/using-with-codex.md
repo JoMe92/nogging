@@ -265,7 +265,7 @@ primes Beads context the same way. So on the next start, before touching
 `bd ready`, a resumed or switched session runs `./scripts/nogg recover`
 and resolves what it reports with the
 [`failure-recovery.md`](failure-recovery.md) § "Resuming an interrupted run"
-playbook — exactly as `AGENTS.md` § "Resuming a run" describes. The protocol is
+playbook, which `AGENTS.md` *Roles and sessions* names in one line. The protocol is
 tool-neutral; nothing about it is Claude- or Codex-specific.
 
 ## Exact session resume

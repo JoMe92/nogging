@@ -154,8 +154,8 @@ If the session is **resuming** interrupted work — a previous session ran out o
 budget or crashed, or you are switching tools — have it run
 `./scripts/nogg recover` and work through what it reports (the
 [`failure-recovery.md`](failure-recovery.md) § "Resuming an interrupted run"
-playbook) *before* it selects work with `bd ready`. `AGENTS.md` § "Resuming a
-run" is the tool-neutral protocol; a `LIMBO` / `resumable` Bead is verified and
+playbook) *before* it selects work with `bd ready`. That playbook is the
+tool-neutral protocol; a `LIMBO` / `resumable` Bead is verified and
 closed, never re-implemented.
 
 To continue the same **conversation** instead of starting a new one, launch with

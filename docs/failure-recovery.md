@@ -142,8 +142,8 @@ upstream release content to `<file>.nogging-new`.
 A planning or development run can stop mid-way — the token budget runs out, the
 process crashes, the SSH session drops, or the operator switches tools. On the
 next start — fresh, resumed, or after a tool switch — every agent runs
-`./scripts/nogg recover` **before** `bd ready` (see `AGENTS.md` §
-"Resuming a run"), then resolves what it reports with this playbook:
+`./scripts/nogg recover` **before** `bd ready` (`AGENTS.md` *Roles and sessions*
+states it in one line), then resolves what it reports with this playbook:
 
 | `recover` reports | Action |
 | --- | --- |
@@ -255,7 +255,7 @@ the mechanical layer never does.)
 
 ## Diverged Dolt histories under multi-machine mode
 
-With `multi_machine: true` (see `AGENTS.md` *Multi-machine mode*), two
+With `multi_machine: true` (see `AGENTS.md` *Roles and sessions*), two
 machines writing Beads before either has pulled the other's commits becomes a
 newly *likely* scenario — it was always possible, just unlikely without a
 protocol encouraging concurrent local writes. `bd dolt push`/`pull` already
