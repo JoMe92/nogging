@@ -6618,7 +6618,7 @@ def console_ticket_sources(api, records, signals, now_fn):
 
 
 def console_evidence_root():
-    """Where `nogg evidence add` stores a Bead's evidence: the canonical checkout's state."""
+    """Where a Bead's stored evidence is read from: the canonical checkout's state."""
     return ORCHESTRATOR_HOME / ".nogging/state/evidence"
 
 
