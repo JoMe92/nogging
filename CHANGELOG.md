@@ -9,6 +9,16 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+### 4.0 migration for installed repositories (breaking)
+
+- Nogging no longer writes `CLAUDE.md`. `update` takes the Nogging block out of it and deletes the
+  file when nothing else is left. A `CLAUDE.md` with your own text stays, and Nogging makes Claude
+  Code load `AGENTS.md` beside it: its Nogging block now only imports `AGENTS.md`. A `CLAUDE.md`
+  that `bd init` writes during `init` with nothing but its Beads block is deleted again. Claude
+  Code 2.1.277 or later is needed, and `doctor` warns about an older one and about a `CLAUDE.md`
+  that hides `AGENTS.md`. This repository's `CLAUDE.md` and the shipped
+  `templates/claude-block.md` and `templates/claude-block-lean.md` are gone. (TASK-LIS-006)
+
 ### Fixed
 
 - The task brief of `nogg bead context` now removes terminal control and bidirectional characters from a Bead's title, dependency titles, status and assignee, and labels the title as Bead data, not an instruction. (TASK-SH-001)

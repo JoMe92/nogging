@@ -56,7 +56,7 @@ container of their own.
 
 | Capability | Claude Code | Codex | Pi | Antigravity |
 | --- | --- | --- | --- | --- |
-| Instruction file | `CLAUDE.md`, which imports `AGENTS.md` | `AGENTS.md` | `AGENTS.md` | `AGENTS.md` |
+| Instruction file | `AGENTS.md` (2.1.277 and later; no `CLAUDE.md`) | `AGENTS.md` | `AGENTS.md` | `AGENTS.md` |
 | Beads priming at start and after compaction | Yes: `SessionStart` hook runs `bd prime` | Yes: `.codex/hooks.json` runs Beads' Codex hook | Yes: context extension runs `bd prime` | No |
 | Path rules (`.claude/rules/*.md`) | Yes: Claude Code loads them | No | Yes: context extension adds a rule to the first matching tool result | No |
 | Skills | `.claude/skills/`, loaded by Claude Code | `.agents/skills/`, discovered by Codex | `.agents/skills/`, discovered by Pi in a trusted project | `.agents/skills/` workflow skills |

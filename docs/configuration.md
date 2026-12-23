@@ -577,10 +577,10 @@ writes one from the shipped template. See
 
 The installer reads `ceremony.mode` when `init` or `update` runs:
 
-| Mode | `AGENTS.md` and `CLAUDE.md` blocks | Nogging skills |
+| Mode | `AGENTS.md` block | Nogging skills |
 | --- | --- | --- |
-| `always-full` | the full blocks, as before | none |
-| `adaptive`, `always-fast` | the lean agents block (under 150 lines) and a Claude block that only points to `AGENTS.md` | five skills under `.claude/skills/` and `.agents/skills/` |
+| `always-full` | the full block, as before | none |
+| `adaptive`, `always-fast` | the lean agents block (under 150 lines) | five skills under `.claude/skills/` and `.agents/skills/` |
 
 Changing the mode changes nothing on disk until the next `update`; meanwhile
 `./scripts/nogg doctor` prints a WARN that the installed block does not match

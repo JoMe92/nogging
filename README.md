@@ -87,8 +87,8 @@ belongs to another project, so this package is private and is installed from
 a GitHub tag only.
 
 `init` copies the tool files verbatim, writes an OpenSpec scaffold only where
-one is missing, and merges the guard, `.gitignore`, `CLAUDE.md` and
-`AGENTS.md` idempotently. It never touches `openspec/changes/`, `.beads/`, or
+one is missing, and merges the guard, `.gitignore` and `AGENTS.md`
+idempotently. It writes no `CLAUDE.md`: Claude Code reads `AGENTS.md` itself. It never touches `openspec/changes/`, `.beads/`, or
 your `package.json`.
 
 Refresh with `npx github:JoMe92/nogging#v3.69.0 update`; remove the managed

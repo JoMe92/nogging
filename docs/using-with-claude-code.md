@@ -53,10 +53,31 @@ releases also shipped a Claude-only `pre-tool-use-lead-launch-guard` hook that
 repeated the check; `npx nogging update` removes the unmodified hook and its
 `PreToolUse` entry and keeps a hook you changed.
 
-Nogging also makes sure `CLAUDE.md` carries the managed Beads block and the
-*Lead Agent delegation* section, so a Claude Code session loads the
-instructions on start. The `bd prime` `SessionStart` hook that primes Beads
-context comes from `bd init`, not from Nogging.
+Nogging writes no `CLAUDE.md`. Claude Code 2.1.277 and later reads `AGENTS.md` itself, the
+lowest version that does, while no `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md` in the
+repository or above it hides it. The Claude-only notes are the *Tool notes* of `AGENTS.md`.
+The `bd prime` `SessionStart` hook that primes Beads context comes from `bd init`, not from
+Nogging. A long command is one blocking `Bash` call with a `timeout` that covers the run (up to
+10 minutes), or `run_in_background` with a wait for its completion notification; never `sleep`.
+
+What was verified, with Claude Code 2.1.357 on 2026-12-23 in a scratch repository whose
+`AGENTS.md` held a sentinel sentence:
+
+- A headless `claude -p` with only `AGENTS.md` loads it.
+- A `CLAUDE.md` beside it hides it.
+- The "Project instructions" setting (`instructionFiles: claude-md-and-agents-md`) in the
+  project `.claude/settings.json` is ignored; from `~/.claude/settings.json` or a `--settings`
+  file it loads both. So `init` and `update` give a `CLAUDE.md` you keep a Nogging block that
+  only imports `AGENTS.md` (`@AGENTS.md`; `@../AGENTS.md` in `.claude/CLAUDE.md`), which loads it.
+- A Task-tool subagent (`general-purpose`) started from that session gets `AGENTS.md` too.
+- A session started inside Claude Code's own temporary folder loads no project instruction
+  file at all, `CLAUDE.md` included.
+
+Cloud sessions are not verified: a cloud session cannot be checked from the host, so it
+remains an open risk that one does not read `AGENTS.md`. The guards are hooks, not text, and
+each `.claude/agents/*.md` carries its own boundary rules, so a session that misses
+`AGENTS.md` still cannot write `openspec/`. `doctor` warns when a `CLAUDE.md` would hide
+`AGENTS.md` or the `claude` on `PATH` is older than 2.1.277.
 
 ### The guard and what it does not cover
 

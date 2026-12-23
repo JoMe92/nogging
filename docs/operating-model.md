@@ -102,8 +102,8 @@ multi-machine mode retain the required `bd dolt pull` before reading Beads and
 a burst of claims; do not skip either sync point.
 
 A specialist owns none of steps 2, 8, or 9: claiming, closing, status changes,
-the evidence note, and the commits stay with the Lead Agent. See the *Lead Agent
-delegation* section of `CLAUDE.md` and the definitions in `.claude/agents/`.
+the evidence note, and the commits stay with the Lead Agent. See *Specialist
+delegation* and the Claude Code *Tool notes* in `AGENTS.md` and the definitions in `.claude/agents/`.
 
 The six specialists in `.claude/agents/` are a **Claude Code** mechanism — they
 are Task-tool subagents and are not ported to Codex, and there is no MCP bridge
