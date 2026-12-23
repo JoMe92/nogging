@@ -254,6 +254,8 @@ function retireRenderedUnits(ctx) {
     const abs = path.join(ctx.targetRoot, rel);
     let stat;
     try { stat = fs.lstatSync(abs); } catch (_) { continue; }
+    // A linked `systemd/` that leads outside is neither read nor unlinked through.
+    if (!fsops.allowed(rel, ctx, { fix: 'Replace the link with a directory, or a link that stays inside the repository.' })) continue;
     if (keep) {
       ctx.log.add('keep', rel, 'retired, kept while its service may still run');
       continue;
@@ -315,9 +317,13 @@ function migrateLegacyStateRoot(ctx) {
   const currentAbs = path.join(ctx.targetRoot, '.nogging');
   if (fs.existsSync(currentAbs) || !fs.existsSync(legacyAbs)) return;
   ctx.log.setClass('scaffold');
+  // A `.specforge` that leads outside the repository is not moved into the state root.
+  const fix = 'Move it into the repository, or replace the link, then run `nogg update`.';
+  if (!fsops.allowed('.specforge', ctx, { fix })) return;
   fs.renameSync(legacyAbs, currentAbs);
   const configAbs = path.join(currentAbs, 'config.json');
-  if (fs.existsSync(configAbs)) {
+  // The config may itself be a link (or sit below one) that leaves the repository: not rewritten.
+  if (fs.existsSync(configAbs) && fsops.allowed('.nogging/config.json', ctx, { fix })) {
     try {
       const data = JSON.parse(fs.readFileSync(configAbs, 'utf8'));
       if ('specforge_version' in data && !('nogging_version' in data)) {

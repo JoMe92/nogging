@@ -43,8 +43,13 @@ class ChangeLog {
 // stays inside the root; a link that leaves, a dangling link, a link loop or any other path
 // that cannot be resolved is refused. The first component that does not exist ends the walk
 // (what lies below it is created by the write itself, under an ancestor already checked), so
-// a first install is unchanged. Returns null when the path is safe, else the reason.
-function linkRefusal(ctx, rel) {
+// a first install is unchanged. A `rel` that is absolute or has a `..` part is not a path
+// inside the repository and is refused outright. With `asLink` the last component is the
+// path itself, not what it points to (removing a link removes only the link), so only its
+// parents are followed. Returns null when the path is safe, else the reason.
+function linkRefusal(ctx, rel, { asLink = false } = {}) {
+  const parts = rel.split(/[\\/]/).filter((p) => p && p !== '.');
+  if (path.isAbsolute(rel) || parts.includes('..')) return 'is not a path inside the repository';
   let repo;
   try {
     repo = fs.realpathSync(ctx.targetRoot);
@@ -53,8 +58,9 @@ function linkRefusal(ctx, rel) {
   }
   const inside = (real) => real === repo || real.startsWith(repo + path.sep);
   let cur = ctx.targetRoot;
-  for (const part of rel.split(/[\\/]/).filter((p) => p && p !== '.')) {
+  for (const [i, part] of parts.entries()) {
     cur = path.join(cur, part);
+    if (asLink && i === parts.length - 1) return null;
     let stat;
     try {
       stat = fs.lstatSync(cur);
@@ -77,11 +83,12 @@ function linkRefusal(ctx, rel) {
 
 // True when `rel` may be touched. A refusal is a warning and a `keep` entry, never an error
 // and never a manifest entry, so the run goes on with the same exit status.
-function allowed(rel, ctx) {
-  const why = linkRefusal(ctx, rel);
+// `fix` replaces the advice for a caller that is not an install; `asLink` is for removing a path.
+function allowed(rel, ctx, { asLink = false, fix } = {}) {
+  const why = linkRefusal(ctx, rel, { asLink });
   if (why == null) return true;
-  const warning = `${rel} ${why}; Nogging left it unchanged. Replace the link with a regular file or ` +
-    'a link that stays inside the repository, then run `nogg update`.';
+  const warning = `${rel} ${why}; Nogging left it unchanged. ` + (fix ||
+    'Replace the link with a regular file or a link that stays inside the repository, then run `nogg update`.');
   if (!ctx.warnings.includes(warning)) {
     ctx.warnings.push(warning);
     ctx.log.add('keep', rel, why);
@@ -90,8 +97,8 @@ function allowed(rel, ctx) {
 }
 
 function ensureDir(absDir, ctx) {
-  if (fs.existsSync(absDir)) return true;
   if (!allowed(path.relative(ctx.targetRoot, absDir), ctx)) return false;
+  if (fs.existsSync(absDir)) return true;
   if (!ctx.dryRun) fs.mkdirSync(absDir, { recursive: true });
   return true;
 }
@@ -204,6 +211,7 @@ function readTarget(destRel, ctx) {
 
 module.exports = {
   ChangeLog,
+  allowed,
   ensureDir,
   copyFile,
   copyDir,
