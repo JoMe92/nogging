@@ -6989,38 +6989,6 @@ def console_ticket_command(args):
 def console_ticket_create(args, grant, via, now_fn):
     return ticket_module_cli().console_ticket_create(WORKTREE_HOST, args, grant, via, now_fn)
 
-# The planning chat's tier: its Pi rows are the models a planning turn may use.
-PLANNER_TIER = "complex"
-def _console_planner_cli():
-    """scripts/lib/console_planner_cli.py: the Planner host builders and login probes. Without it
-    only `nogg planner` fails, naming the module."""
-    try:
-        return _lib_import("console_planner_cli")
-    except ModuleNotFoundError as exc:
-        if exc.name != "console_planner_cli":
-            raise
-        raise RuntimeError("scripts/lib/console_planner_cli.py is not installed beside scripts/nogg; "
-                           "reinstall Nogging to get the planner command") from None
-# Thin delegates: the tests that read the host reach these here.
-def planner_pi_module():
-    return _console_planner_cli().planner_pi_module(WORKTREE_HOST)
-def console_planner_host(planner, klass, claim):
-    return _console_planner_cli().console_planner_host(WORKTREE_HOST, planner, klass, claim)
-def planner_claude_module():
-    return _console_planner_cli().planner_claude_module(WORKTREE_HOST)
-def planner_codex_module():
-    return _console_planner_cli().planner_codex_module(WORKTREE_HOST)
-def console_planner_claude_host(module, pi_host):
-    return _console_planner_cli().console_planner_claude_host(WORKTREE_HOST, module, pi_host)
-def console_planner_codex_host(module, pi_host):
-    return _console_planner_cli().console_planner_codex_host(WORKTREE_HOST, module, pi_host)
-
-
-def console_planner_command(args):
-    """`nogg planner capabilities`, `turn`, `source` and `web-search` (console_planner_cli)."""
-    return _console_planner_cli().console_planner_command(WORKTREE_HOST, args)
-
-
 def _ticket_bd(*args, readonly=False, timeout=60):
     """One `bd` call for `nogg ticket` in the canonical checkout, Dolt auto-start off."""
     command = CFG["beads_command"]
@@ -14418,21 +14386,6 @@ def main():
     eadd.add_argument("--tested-revision", default=None, help="full commit SHA the linked evidence tested")
     eadd.add_argument("--criterion-result", choices=("passed", "failed"), default=None,
                       help="result for this criterion reference")
-    planner_parser = sub.add_parser("planner", help="the Console's read-only planning chat with Pi or Claude Code (Console grant only)")
-    planner_sub = planner_parser.add_subparsers(dest="verb", required=True)
-    planner_sub.add_parser("capabilities", help="whether the planning chat works here, its models, efforts and tools (read only)")
-    pturn = planner_sub.add_parser("turn", help="one streamed planning turn; the message arrives on stdin (Console grant only)")
-    pturn.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
-    pweb = planner_sub.add_parser("web-search", help="one query-bound public search and bounded page retrieval (Console consent grant only)")
-    pweb.add_argument("--grant", default=None, help="the Console consent grant id (32 hex characters)")
-    pweb.add_argument("--preview", action="store_true", help="scrub a query for the Console consent preview without searching")
-    psource = planner_sub.add_parser("source", help="browse or search bounded committed project text for the planning evidence chooser (read only)")
-    psource.add_argument("--path", default="", help="a path relative to the project root; empty for the root")
-    psource.add_argument("--start", type=int, default=None, help="the first line (from 1)")
-    psource.add_argument("--count", type=int, default=None, help="how many lines (at most 400)")
-    psource.add_argument("--commit", default=None, help="a full commit id already reachable from the current project HEAD")
-    psource.add_argument("--search", default=None, help="search this selected directory snapshot (2 to 120 characters)")
-    psource.add_argument("--change", default=None, help="instead of a path: the proposal of this OpenSpec change")
     roadmap_parser = sub.add_parser("roadmap", help="the order of work on the Roadmap: recorded conflicts between changes")
     roadmap_sub = roadmap_parser.add_subparsers(dest="roadmap_area", required=True)
     conflict_parser = roadmap_sub.add_parser("conflict", help="two changes that must not run in parallel (operator and planning sessions)")
@@ -14891,10 +14844,6 @@ def main():
             sys.exit(code)
     elif args.command == "ticket":
         code = console_ticket_command(args)
-        if code:
-            sys.exit(code)
-    elif args.command == "planner":
-        code = console_planner_command(args)
         if code:
             sys.exit(code)
     elif args.command == "roadmap":

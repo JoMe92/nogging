@@ -136,7 +136,6 @@ for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony comm
                                ['scripts/lib/acceptance_report.py', 'the acceptance report name and signature state'],
                                ['scripts/lib/task_mapping.py', 'the task-mapping check at a base'],
                                ['scripts/lib/discoveries_cli.py', 'the discoveries command and the acknowledgement ledger'],
-                               ['scripts/lib/console_planner_cli.py', 'the Planner host builders and login probes'],
                                ['scripts/lib/orchestrator_cli.py', 'the orchestrator CLI helpers'],
                                ['scripts/lib/token_usage_cli.py', 'the token usage CLI helpers'],
                                ['scripts/lib/bead_cli.py', 'the bead context, progress and discovery wiring'],

@@ -111,9 +111,7 @@ and the Planner and Lead image copies), `scripts/lib/discoveries_cli.py`
 (`discoveries` and the acknowledgement ledger, whose rules it keeps) and `scripts/lib/api_cli.py`
 (`api`: its verb dispatcher and the reads only it reaches; the caller facts,
 evidence root and version data stay in
-`scripts/nogg`) and `scripts/lib/console_planner_cli.py` (`planner`:
-`capabilities`, `turn`, `source` and `web-search`, with the Planner host
-builders and login probes), `scripts/lib/token_usage_cli.py` (the `token-usage`
+`scripts/nogg`) and `scripts/lib/token_usage_cli.py` (the `token-usage`
 command, bounded store reads, rendering and sync and drain authority checks;
 `scripts/nogg` delegates the command and supplies the shared store and query timeout),
 `scripts/lib/orchestrator_cli.py` (the `orchestrator` dispatcher, supervisor lifecycle,
