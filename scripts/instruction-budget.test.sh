@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Instruction files stay within their size budget and Claude Code keeps loading AGENTS.md
-# (harness-refresh TASK-HRF-004). The check is a function of a root directory, so the
-# oversize and missing-import cases run on small fixtures.
+# (harness-refresh TASK-HRF-004): since lean-instruction-set TASK-LIS-006 the repository
+# carries no CLAUDE.md, which would hide AGENTS.md. The check is a function of a root
+# directory, so the oversize and CLAUDE.md cases run on small fixtures.
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
-claude_max_lines=200
 agents_max_lines=220
 agents_max_bytes=13000
 orchestrator_max_bytes=9000
@@ -33,8 +33,7 @@ retired_patterns=(
 # wording_files <dir>: the instruction files and shipped docs the check reads (those that exist).
 wording_files() {
   local dir=$1 f
-  for f in AGENTS.md CLAUDE.md templates/agents-block.md templates/agents-block-lean.md \
-           templates/claude-block.md templates/claude-block-lean.md \
+  for f in AGENTS.md templates/agents-block.md templates/agents-block-lean.md \
            docs/operating-model.md docs/first-change.md docs/running-work-in-sessions.md \
            docs/using-with-claude-code.md docs/using-with-codex.md docs/guide-diagrams.md docs/test-control.md; do
     [[ -f $dir/$f ]] && printf '%s\n' "$f"
@@ -78,33 +77,40 @@ check_rules() {
     pinned "$d" "$f" "without a fixed Bead" "the whole-change rule"
     pinned "$d" "$f" "never merges its own pull request" "the no-self-merge rule"
   done
-  pinned "$d" templates/claude-block.md "Where Beads' own guidance" "the precedence line"
   f=templates/skills/nogging-lead-workflow/SKILL.md
   pinned "$d" "$f" "launched for one Bead" "the one-Bead rule"
   pinned "$d" "$f" "without a fixed Bead" "the whole-change rule"
 }
 
+# check_claude_notes <dir>: the Claude Code notes of AGENTS.md (its *Tool notes* subsection) and
+# of the shipped block (its "Claude Code" bullets) name the write guard, the Task-tool
+# specialists and the commands in at most three lines (agent-instructions, TASK-LIS-006).
+check_claude_notes() {
+  local dir=$1 f notes phrase
+  for f in AGENTS.md templates/agents-block.md; do
+    [[ -f $dir/$f ]] || continue
+    if [[ $f == AGENTS.md ]]; then
+      notes=$(awk '/^### Claude Code$/ { on = 1; next } on && /^#/ { exit } on && NF' "$dir/$f")
+    else
+      notes=$(awk '/^### Tool notes$/ { on = 1; next } on && /^#/ { exit }
+                   on && /^- / { keep = /^- \*\*Claude Code/ } on && keep && NF' "$dir/$f")
+    fi
+    [[ -n $notes ]] || { echo "$f: no Claude Code tool notes"; continue; }
+    (($(wc -l <<<"$notes") <= 3)) || echo "$f: the Claude Code tool notes take $(wc -l <<<"$notes") lines, at most 3"
+    for phrase in PreToolUse pre-tool-use-openspec-guard .claude/agents/ "Task tool" .claude/commands/; do
+      grep -qF -- "$phrase" <<<"$notes" || echo "$f: the Claude Code tool notes do not name $phrase"
+    done
+  done
+}
+
 # check_root <dir>: print one line per violation, naming the file and its size.
 check_root() {
   local dir=$1 f n b
-  f=$dir/CLAUDE.md
-  if [[ -f $f ]]; then
-    n=$(wc -l <"$f")
-    ((n < claude_max_lines)) || echo "CLAUDE.md: $n lines, budget is under $claude_max_lines"
-    # The import must stand outside the managed Beads block.
-    sed '/<!-- BEGIN BEADS INTEGRATION/,/<!-- END BEADS INTEGRATION -->/d' "$f" | grep -qx '@AGENTS.md' \
-      || echo "CLAUDE.md: missing the @AGENTS.md import line outside the managed Beads block"
-    # A section whose whole body is a template placeholder (an italic "_Add ..._" line).
-    awk '
-      function flush() { if (head != "" && body == 0 && ph > 0) print "CLAUDE.md: section \"" head "\" holds only a placeholder"; }
-      /^#/ { flush(); head = $0; body = 0; ph = 0; next }
-      /^[[:space:]]*$/ { next }
-      /^_Add .*_[[:space:]]*$/ { ph++; next }
-      { body++ }
-      END { flush() }' "$f"
-  else
-    echo "CLAUDE.md: missing"
-  fi
+  # Claude Code reads AGENTS.md only while none of these hides it.
+  for f in CLAUDE.md .claude/CLAUDE.md CLAUDE.local.md; do
+    [[ ! -e $dir/$f ]] || echo "$f: present, and it would hide AGENTS.md from Claude Code; move its text to AGENTS.md"
+  done
+  check_claude_notes "$dir"
   f=$dir/AGENTS.md
   if [[ -f $f ]]; then
     n=$(wc -l <"$f"); b=$(wc -c <"$f")
@@ -139,10 +145,10 @@ expect_clean() { local out; out=$(check_root "$1"); [[ -z $out ]] || { printf '%
 expect_flag() { local out; out=$(check_root "$1"); grep -Fq -- "$2" <<<"$out" || { printf '%s\n' "$out" >&2; fail "$3"; }; }
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+claude_notes='- A `PreToolUse` hook (`scripts/hooks/pre-tool-use-openspec-guard`); `.claude/agents/` through the Task tool; `.claude/commands/`.'
 fixture() {
   local d=$work/$1; mkdir -p "$d/.nogging/launch-prompts" "$d/.claude/rules"
-  printf '# T\n\n<!-- BEGIN BEADS INTEGRATION v:1 -->\nBeads.\n<!-- END BEADS INTEGRATION -->\n\n@AGENTS.md\n\n## Build\n\nrun it\n' >"$d/CLAUDE.md"
-  printf '# Agents\n\nrules\n\nWhere Beads'\'' own guidance (`bd prime`) differs, these rules apply. A session launched for one Bead stops; one without a fixed Bead moves on. A Lead never merges its own pull request.\n' >"$d/AGENTS.md"
+  printf '# Agents\n\n## Tool notes\n\n### Claude Code\n\n%s\n\n## Rules\n\nrules\n\nWhere Beads'\'' own guidance (`bd prime`) differs, these rules apply. A session launched for one Bead stops; one without a fixed Bead moves on. A Lead never merges its own pull request.\n' "$claude_notes" >"$d/AGENTS.md"
   printf 'prompt\n' >"$d/.nogging/launch-prompts/orchestrator.md"
   printf -- '---\npaths:\n  - "x/**"\n---\n\nbody\n' >"$d/.claude/rules/x.md"
   printf '%s' "$d"
@@ -152,13 +158,26 @@ good=$(fixture good)
 expect_clean "$good" "a small, well-formed fixture passes"
 printf 'ok   - a well-formed fixture passes\n'
 
-d=$(fixture noimport); printf '# T\n\n<!-- BEGIN BEADS INTEGRATION v:1 -->\n@AGENTS.md\n<!-- END BEADS INTEGRATION -->\n' >"$d/CLAUDE.md"
-expect_flag "$d" "CLAUDE.md: missing the @AGENTS.md import" "The import is present: an import inside the managed block does not count"
-printf 'ok   - The import is present\n'
+[[ -z $(check_root "$root" | grep -E '^(\.claude/)?CLAUDE(\.local)?\.md:') ]] || fail "The repository carries no CLAUDE.md"
+printf 'ok   - The repository carries no CLAUDE.md\n'
 
-d=$(fixture placeholder); printf '\n## Build & Test\n\n_Add your build and test commands here_\n' >>"$d/CLAUDE.md"
-expect_flag "$d" 'section "## Build & Test" holds only a placeholder' "No placeholder remains"
-printf 'ok   - No placeholder remains\n'
+for f in CLAUDE.md .claude/CLAUDE.md CLAUDE.local.md; do
+  d=$(fixture "back-${f//\//-}"); mkdir -p "$d/.claude"
+  # As `bd setup` or `bd init` could write one: nothing but bd's managed block.
+  printf '<!-- BEGIN BEADS INTEGRATION v:1 -->\nBeads.\n<!-- END BEADS INTEGRATION -->\n' >"$d/$f"
+  expect_flag "$d" "$f: present" "A $f brought back fails the check"
+done
+printf 'ok   - A CLAUDE.md brought back fails the check\n'
+
+[[ -z $(check_claude_notes "$root") ]] || { check_claude_notes "$root" >&2; fail "Claude Code finds its notes in AGENTS.md"; }
+d=$(fixture notes)
+printf '# Agents\n\n### Claude Code\n\n%s\n- two\n- three\n- four\n' "$claude_notes" >"$d/AGENTS.md"
+expect_flag "$d" "AGENTS.md: the Claude Code tool notes take 4 lines, at most 3" "The Claude Code notes stay within three lines"
+d=$(fixture thin); printf '# Agents\n\n### Claude Code\n\n- a `PreToolUse` hook\n' >"$d/AGENTS.md"
+expect_flag "$d" "AGENTS.md: the Claude Code tool notes do not name .claude/agents/" "The Claude Code notes name the specialists"
+d=$(fixture nonotes); printf '# Agents\n' >"$d/AGENTS.md"
+expect_flag "$d" "AGENTS.md: no Claude Code tool notes" "Missing Claude Code notes are named"
+printf 'ok   - Claude Code finds its notes in AGENTS.md\n'
 
 d=$(fixture unscoped); printf '# No frontmatter\n' >"$d/.claude/rules/y.md"
 expect_flag "$d" ".claude/rules/y.md: no frontmatter with a paths: list" "A path rule is scoped"
@@ -171,8 +190,6 @@ expect_flag "$d" "AGENTS.md: 13" "An oversize file fails the check, naming AGENT
 grep -q 'bytes, budget is 13000' <<<"$(check_root "$d")" || fail "the oversize message names the budget"
 d=$(fixture longprompt); head -c 9000 /dev/zero | tr '\0' 'a' >"$d/.nogging/launch-prompts/orchestrator.md"
 expect_flag "$d" ".nogging/launch-prompts/orchestrator.md: 9000 bytes" "The orchestrator prompt budget is enforced"
-d=$(fixture manylines); for _ in $(seq 200); do echo x; done >>"$d/CLAUDE.md"
-expect_flag "$d" "CLAUDE.md: " "The CLAUDE.md line budget is enforced"
 printf 'ok   - An oversize file fails the check\n'
 
 # --- the wording check (TASK-LIS-001) -----------------------------------------------------
@@ -199,11 +216,12 @@ expect_flag "$d" 'AGENTS.md: missing the one-Bead rule' "A missing one-Bead rule
 expect_flag "$d" 'AGENTS.md: missing the no-self-merge rule' "A missing no-self-merge rule is named"
 
 d=$(fixture conservative)
-printf '# T\n\nDo not run git commits, git pushes, or Dolt remote sync unless explicitly asked.\n\n@AGENTS.md\n' >"$d/CLAUDE.md"
-expect_flag "$d" 'CLAUDE.md: retired wording "Do not run git commits, git pushes' "A conservative Git default outside a managed block fails the check"
-printf '# T\n\nUse `bd remember`, do NOT use MEMORY.md files.\n\n@AGENTS.md\n' >"$d/CLAUDE.md"
-expect_flag "$d" 'CLAUDE.md: retired wording "do NOT use MEMORY.md' "A MEMORY.md ban fails the check"
-printf '# T\n\n<!-- BEGIN BEADS INTEGRATION v:1 -->\nDo not run git commits, git pushes, or Dolt remote sync unless explicitly asked.\n<!-- END BEADS INTEGRATION -->\n\n@AGENTS.md\n' >"$d/CLAUDE.md"
+cp "$d/AGENTS.md" "$work/agents.base"
+{ cat "$work/agents.base"; printf '\nDo not run git commits, git pushes, or Dolt remote sync unless explicitly asked.\n'; } >"$d/AGENTS.md"
+expect_flag "$d" 'AGENTS.md: retired wording "Do not run git commits, git pushes' "A conservative Git default outside a managed block fails the check"
+{ cat "$work/agents.base"; printf '\nUse `bd remember`, do NOT use MEMORY.md files.\n'; } >"$d/AGENTS.md"
+expect_flag "$d" 'AGENTS.md: retired wording "do NOT use MEMORY.md' "A MEMORY.md ban fails the check"
+{ cat "$work/agents.base"; printf '\n<!-- BEGIN BEADS INTEGRATION v:1 -->\nDo not run git commits, git pushes, or Dolt remote sync unless explicitly asked.\n<!-- END BEADS INTEGRATION -->\n'; } >"$d/AGENTS.md"
 expect_clean "$d" "A conservative line inside a bd-managed block is Beads' own text"
 printf 'ok   - No conservative Git default contradicts the hard rules\n'
 

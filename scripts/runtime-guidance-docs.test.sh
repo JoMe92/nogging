@@ -114,7 +114,7 @@ require("docs/model-selection.md", "Route precedence", "--skip-agent <agent>", "
 for rel in (".nogging/launch-prompts/orchestrator.md", ".claude/commands/orchestrate.md",
             "docs/operating-model.md", "docs/model-selection.md", "docs/using-with-codex.md",
             "docs/configuration.md", "docs/running-work-in-sessions.md", "docs/commands.md",
-            "AGENTS.md", "templates/agents-block.md", "templates/claude-block.md"):
+            "AGENTS.md", "templates/agents-block.md"):
     value = text(rel).casefold()
     for old in ("product owner's codex cost policy", "product owner codex cost policy",
                 "product owner cost policy"):
