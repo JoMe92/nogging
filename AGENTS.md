@@ -1,7 +1,7 @@
 # Nogging agent instructions
 
-One instruction file for every agent tool; per-tool notes close it. See [README](README.md),
-[operating model](docs/operating-model.md), [architecture](docs/architecture.md),
+One instruction file for every agent tool. See [README](README.md), [operating
+model](docs/operating-model.md), [architecture](docs/architecture.md),
 [capabilities](docs/agent-capabilities.md). Where Beads' own guidance (`bd prime`, its managed
 blocks) differs, these rules apply. Project facts that other sessions need go to `bd remember`; the
 runtime's own memory is not banned.
@@ -10,7 +10,7 @@ runtime's own memory is not banned.
 
 1. Execution agents (Main Worker and specialists) must not edit `openspec/`; only rule 3's
    `task-done` ticks a box. `openspec/` is writable only in a planning session holding the canonical
-   `.nogging/locks/planning.lock` (`plan-begin` … `plan-end`).
+   `.nogging/locks/planning.lock`.
 2. Work only on a Bead that has been claimed by the Main Worker.
 3. Each commit is a Conventional Commit containing the Bead ID (e.g. `[SPEC-abc]`) and holds the
    tests for the code it changes. Locally run `./scripts/nogg test changed` while working and
@@ -39,27 +39,27 @@ runtime's own memory is not banned.
    `./scripts/nogg session signal done "branch <name> committed, not pushed"`.
 7. A Lead commits on its own branch and, where its profile allows, pushes it and opens a pull
    request into `develop`. It never commits to a protected branch, never force-pushes, never merges
-   into `develop` and never merges its own pull request. Merging is a reviewed human step; only the
-   Product Owner signs an acceptance report.
+   into `develop` and never merges its own pull request. A pull request is merged only after a
+   review and green CI; only the Product Owner signs an acceptance report.
 8. Never echo a credential or pass one on a command line.
 
 **Feature freeze (this repository).** Until the `impact-benchmark` baseline report is committed and
 the Product Owner lifts this rule, dispatch, loops, session wake and Antigravity support get bug
 fixes only; a task that would add a feature to them is a blocking discovery.
 
-## Sessions and roles
+## Roles and sessions
 
 **Product Owner → Orchestration Agent → {Planning, Lead} → Specialists.** On every session start run
 `./scripts/nogg recover` before selecting work with `bd ready` and resolve what it reports by
-[failure recovery](docs/failure-recovery.md); never re-implement committed work, and leave a Bead
-marked `owned by session <name>` alone. A specialist may take isolated work, but claiming a Bead,
-closing it, writing the evidence note, and committing stay with the Main Worker; a commit with its
-work carries `Co-authored-by: <specialist persona name> <specialist persona email>` (`personas` in
+[failure recovery](docs/failure-recovery.md) (a one-Bead session only reports findings on other
+Beads); never re-implement committed work, and leave a Bead marked `owned by session <name>` alone.
+A specialist may take isolated work, but claiming, closing, the evidence note and committing stay
+with the Main Worker; a commit with its work carries
+`Co-authored-by: <specialist persona name> <specialist persona email>` (`personas` in
 `.nogging/config.json`). The Planning Agent works in its own worktree, runs `plan-begin` itself,
-commits as the `planning` writer before `materialize`, and runs `plan-end` before
-`worktree cleanup`. The Orchestration Agent (Claude Code or Codex) is orchestrate-only by default.
-With `"multi_machine": true` a `trusted` or orchestrator session runs `bd dolt pull` at start and
-`bd dolt push` after a Bead write.
+commits before `materialize`, and runs `plan-end` before `worktree cleanup`. The Orchestration Agent
+(Claude Code or Codex) is orchestrate-only by default. With `"multi_machine": true` a `trusted` or
+orchestrator session runs `bd dolt pull` at start and `bd dolt push` after a Bead write.
 
 ## Working without a Nogging session
 

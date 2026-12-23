@@ -16,58 +16,58 @@ runtime's own memory is not banned.
    `./scripts/nogg test commit` before each commit; `./scripts/nogg test bead` runs in CI, or
    locally only with a reason in the Bead note; `./scripts/nogg test full` is for a release, the
    nightly run or a recorded reason (`docs/nogging/testing-policy.md`). Weakening a test takes a
-   `Test-Integrity: <reason>` trailer and a discovery note. Run a long command as one blocking
-   call (`./scripts/nogg run-quiet -- <command>`), never poll it. Close with `bd close <id>`, then
+   `Test-Integrity: <reason>` trailer and a discovery note. Run a long command as one blocking call
+   (`./scripts/nogg run-quiet -- <command>`), never poll it. Close with `bd close <id>`, then
    `./scripts/nogg task-done <id>`: it ticks and stages the checkbox, the one `openspec/` change
-   your last commit carries; on a refusal follow its reason. Leave an evidence note: the checks
-   that ran and anything open.
-4. Record every material discovery on the active Bead with the native Beads `discovery` label plus
-   a required human-readable note, never as serialized data: `./scripts/nogg bead discovery <id>
-   [--blocking] "<prose>"` (Pi: `bead_discovery`; raw `bd update <id> [--status blocked]
-   --add-label discovery --append-notes "<prose>"` stays valid). `--blocking` marks the Bead
-   blocked. A session launched for one Bead then signals `blocked` and stops; only a session
-   without a fixed Bead (a whole-change run or a run outside a session) moves to the next
-   independent ready Bead in its scope.
-5. Leave an intent breadcrumb: before an expensive or hard-to-reverse step, and before ending a
-   turn with a Bead still `in_progress`, append `progress: <next step>` with `./scripts/nogg bead
-   progress <id> "<text>"` (Pi: `bead_progress`; raw `bd update <id> --append-notes "progress: …"`
-   stays valid).
-6. End every supervised run with a signal: a pushed pull request and `./scripts/nogg session
-   signal done "PR #<n> open"`, or `./scripts/nogg session signal blocked "<why>"`. A refusal that
-   names an allowed alternative means use that alternative once; one that names none means signal
-   blocked at once; never switch runtime or retry the same command. A `restricted` session commits
-   only and ends with `./scripts/nogg session signal done "branch <name> committed, not pushed"`.
+   your last commit carries; on a refusal follow its reason. Leave an evidence note: the checks that
+   ran and anything open.
+4. Record every material discovery on the active Bead with the native Beads `discovery` label plus a
+   required human-readable note, never as serialized data:
+   `./scripts/nogg bead discovery <id> [--blocking] "<prose>"` (Pi: `bead_discovery`; raw
+   `bd update <id> [--status blocked] --add-label discovery --append-notes "<prose>"` stays valid).
+   `--blocking` marks the Bead blocked. A session launched for one Bead then signals `blocked` and
+   stops; only a session without a fixed Bead moves to the next independent ready Bead in its scope.
+5. Leave an intent breadcrumb: before an expensive or hard-to-reverse step, and before ending a turn
+   with a Bead `in_progress`, append `progress: <next step>` with
+   `./scripts/nogg bead progress <id> "<text>"` (Pi: `bead_progress`; raw
+   `bd update <id> --append-notes "progress: …"` stays valid).
+6. End every supervised run with a signal: a pushed pull request and
+   `./scripts/nogg session signal done "PR #<n> open"`, or
+   `./scripts/nogg session signal blocked "<why>"`. A refusal that names an allowed alternative
+   means use that alternative once; one that names none means signal blocked at once; never switch
+   runtime or retry the same command. A `restricted` session commits only and ends with
+   `./scripts/nogg session signal done "branch <name> committed, not pushed"`.
 7. A Lead commits on its own branch and, where its profile allows, pushes it and opens a pull
-   request into `develop`. It never commits to a protected branch, never force-pushes, never
-   merges into `develop` and never merges its own pull request. Merging stays a reviewed human
-   step, and only the Product Owner signs an acceptance report.
+   request into `develop`. It never commits to a protected branch, never force-pushes, never merges
+   into `develop` and never merges its own pull request. A pull request is merged only after a
+   review and green CI; only the Product Owner signs an acceptance report.
 8. Never echo a credential or pass one on a command line.
 
 ### Working without a Nogging session
 
-End with a final message in `nogg bead return` format (Commits, Tests, Open points, PR) and a
-pushed pull request or named committed branch instead of `session signal`. Keep Bead evidence
-notes and `progress:` breadcrumbs. Only the planning lock's owner writes `openspec/`; execution
-agents never write it, including with shell commands.
+End with a final message in `nogg bead return` format (Commits, Tests, Open points, PR) and a pushed
+pull request or named committed branch instead of `session signal`. Keep Bead evidence notes and
+`progress:` breadcrumbs. Only the planning lock's owner writes `openspec/`; execution agents never
+write it, including with shell commands.
 
 ### Roles and sessions
 
-**Product Owner → Orchestration Agent → {Planning, Lead} → Specialists.** On every session start
-run `./scripts/nogg recover` before selecting work with `bd ready`; never re-implement committed
-work, and leave a Bead marked `owned by session <name>` alone. A specialist works one claimed
-Bead; claiming, closing, the evidence note and committing stay with the Main Worker, and a commit
-with its work carries `Co-authored-by: <specialist persona name> <specialist persona email>`
-(roster: `personas` in `.nogging/config.json`). The planner works in its own worktree, runs
-`plan-begin` itself, commits before `materialize` and runs `plan-end` before `worktree cleanup`.
-The Orchestration Agent (Claude Code or Codex) is orchestrate-only by default. With
-`"multi_machine": true`, a `trusted` or orchestrator session runs `bd dolt pull` at start and `bd
-dolt push` after a Bead write.
+**Product Owner → Orchestration Agent → {Planning, Lead} → Specialists.** On every session start run
+`./scripts/nogg recover` before selecting work with `bd ready` (a one-Bead session only reports
+findings on other Beads); never re-implement committed work, and leave a Bead marked
+`owned by session <name>` alone. A specialist works one claimed Bead; claiming, closing, the
+evidence note and committing stay with the Main Worker, and a commit with its work carries
+`Co-authored-by: <specialist persona name> <specialist persona email>` (roster: `personas` in
+`.nogging/config.json`). The planner works in its own worktree, runs `plan-begin` itself, commits
+before `materialize` and runs `plan-end` before `worktree cleanup`. The Orchestration Agent is
+orchestrate-only by default. With `"multi_machine": true`, a `trusted` or orchestrator session runs
+`bd dolt pull` at start and `bd dolt push` after a Bead write.
 
 ### Skills
 
 Installed in every `ceremony.mode` under `.claude/skills/` (Claude Code loads them) and
-`.agents/skills/` (Codex loads them, and so does Pi in a trusted project; `/skill:<name>` loads
-one; else read `.agents/skills/<name>/SKILL.md`): `nogging-lead-workflow`, `nogging-planning`,
+`.agents/skills/` (Codex loads them, and so does Pi in a trusted project; `/skill:<name>` loads one;
+else read `.agents/skills/<name>/SKILL.md`): `nogging-lead-workflow`, `nogging-planning`,
 `nogging-sessions`, `nogging-specialists`, `nogging-recovery`, `source-review`, `planner-handoff`.
 Update Nogging with `npx github:JoMe92/nogging update`.
 
