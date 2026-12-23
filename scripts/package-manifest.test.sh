@@ -144,6 +144,13 @@ if (stillShipped.length) throw new Error(`removed read API files still ship: ${[
 for (const retired of ['scripts/lib/api_cli.py', 'scripts/lib/console_api.py', 'schemas/console-api/']) {
   if (!manifest.retired.some(item => item.path === retired)) throw new Error(`update must retire ${retired}`);
 }
+// t3-remove-console (TASK-T3R-010): the Console and dashboard reference docs neither ship nor stay in
+// an installed repository.
+for (const name of ['console', 'console-api', 'console-design-system', 'dashboard']) {
+  if (manifest.docs.some(item => item.from === `docs/${name}.md` || item.to === `docs/nogging/${name}.md`) ||
+      packed.has(`docs/${name}.md`)) throw new Error(`docs/${name}.md must not ship`);
+  if (!manifest.retired.some(item => item.path === `docs/nogging/${name}.md`)) throw new Error(`update must retire docs/nogging/${name}.md`);
+}
 // t3-remove-console (TASK-T3R-006): no Console file ships, and `update` retires the 3.x tree.
 if (manifest.verbatimDirs.some(item => item.from === 'console' || item.to === 'console') ||
     [...packed].some(file => file === 'console' || file.startsWith('console/')) ||

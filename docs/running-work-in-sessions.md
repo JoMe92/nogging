@@ -356,7 +356,7 @@ herdr); a session whose backend session is gone shows as `failed`. It shows
 `BACKEND` and `AGENT_STATUS` columns. `session log` never attaches — `Ctrl-C`
 stops the tail, not the session.
 
-Console output is streamed by `scripts/session-log-writer` in binary chunks of
+Terminal output is streamed by `scripts/session-log-writer` in binary chunks of
 up to 64 KiB via `O_APPEND` without waiting for line feeds (LF). This ensures
 full-screen TUIs and interactive prompts update live in `session log --follow`
 without freezing or unbounded buffer accumulation. Each log file is strictly

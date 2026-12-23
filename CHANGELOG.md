@@ -9,6 +9,18 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+### Breaking: the Console, the dashboard and `nogg api` are removed
+
+- Nogging no longer has the Console, the dashboard, `nogg console`, `nogg dashboard`, `nogg api`,
+  `nogg ticket`, `nogg roadmap` or `nogg evidence`. The docs `console.md`, `console-api.md`,
+  `console-design-system.md` and `dashboard.md` are gone, as are the Console and dashboard text of the
+  other docs, the Console rules of the orchestrator prompts and the Console image section of the
+  planning and Lead prompts; the tool map and daily workflow diagram sources no longer draw the Console.
+  `update` removes the installed copies of the four docs under `docs/nogging/`
+  and retires a leftover Console service and its secrets. The security model keeps the residual risk of
+  a leftover Console state, including the trusted Codex level, which has no path rule. No 3.x release
+  is cut from `develop`; a 3.x fix is branched from `v3.69.0`. (TASK-T3R-010)
+
 ### Three short skills for a Lead
 
 - `nogging-ui`, `nogging-design-review` and `nogging-debugging` (each at most 60 lines) ship under

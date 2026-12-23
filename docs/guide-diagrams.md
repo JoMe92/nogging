@@ -72,7 +72,7 @@ means `./scripts/nogg`.
    before each commit; `nogg test bead` runs in CI (locally only with a reason in the Bead note), and
    `nogg test full` runs in CI, for a release or in the nightly run. A test is never deleted, skipped or weakened to pass.
 4. **Review the result** (you decide). Watch with `nogg session list`,
-   `nogg session log <name> --follow`, `nogg session watch` or the [Console](console.md). A
+   `nogg session log <name> --follow` or `nogg session watch`. A
    restricted Lead commits and hands the branch back; it cannot push, so you deliver it. A trusted
    Lead may push its branch and open a pull request, and CI runs the checks. A failing check means
    asking for a fix, not accepting.
@@ -110,18 +110,17 @@ means `./scripts/nogg`.
 
 ## Tool map
 
-[![Tool map diagram. You, agent sessions, the optional Console and optional automation reach one CLI, scripts/nogg, which drives OpenSpec, Beads with Dolt, Git, a session backend and optional systemd. Records to keep are openspec/, the Beads database, Git history and .nogging/. A few local files are safe to delete. The text below gives the same content.](brand/guide-tool-map.png)](brand/guide-tool-map.png)
+[![Tool map diagram. You, agent sessions and optional automation reach one CLI, scripts/nogg, which drives OpenSpec, Beads with Dolt, Git, a session backend and optional systemd. Records to keep are openspec/, the Beads database, Git history and .nogging/. A few local files are safe to delete. The text below gives the same content.](brand/guide-tool-map.png)](brand/guide-tool-map.png)
 
 [Open the full-size tool map diagram](brand/guide-tool-map.png). Details:
 [Architecture](architecture.md), [Compatibility](compatibility.md),
 [herdr backend](using-with-herdr.md) and [Failure recovery](failure-recovery.md).
 
 - **Who uses it.** You at a terminal; agent sessions (Claude Code, Codex, Pi; Antigravity is
-  experimental) under a restricted or trusted profile; the optional [Console](console.md), which
-  reads through the read-only `nogg api` and writes only named, confirmed ticket actions; and
+  experimental) under a restricted or trusted profile; and
   optional automation, the sync timer (a systemd user unit) and Git hooks.
 - **One CLI.** `scripts/nogg` (Bash and Python) with `init`, `doctor`, `validate`, `plan-begin` and
-  `plan-end`, `materialize`, `sync`, `worktree`, `session`, `test`, `api` and `console`.
+  `plan-end`, `materialize`, `sync`, `worktree`, `session` and `test`.
 - **It drives:** OpenSpec CLI 1.11.x (required; written only in a planning session); Beads `bd`
   1.2.x with Dolt 2.3.x (required; read and write, Dolt reached only through `bd`); Git 2.30 or
   newer (required); a session backend, tmux 3.2 or newer by default (optional) or herdr 0.9.x

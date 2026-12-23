@@ -22,7 +22,7 @@
     "",
     "The bare `AskUserQuestion` deny removes the question dialog tool from the",
     "Orchestrator's context: a dialog can only be answered at the terminal, never",
-    "from the Console chat, so the Orchestrator asks in plain chat text instead",
+    "from the chat, so the Orchestrator asks in plain chat text instead",
     "(TASK-CX3-002). Deny rules are evaluated before the mode, so the rule holds",
     "under bypassPermissions too."
   ],

@@ -536,7 +536,9 @@ try {
   // readers leave an installed repository through the same rule (design Decision 2).
   const GONE_MODULES = ['scripts/lib/api_cli.py', 'scripts/lib/console_api.py', 'scripts/lib/console_sources_cli.py',
     'scripts/lib/ticket_cli.py', 'scripts/lib/planner_web_search.py', 'scripts/lib/dashboard_model.py',
-    'schemas/console-api/v1/version.schema.json', '.pi/nogging/extensions/web-fetch/search-tool.ts'];
+    'schemas/console-api/v1/version.schema.json', '.pi/nogging/extensions/web-fetch/search-tool.ts',
+    // TASK-T3R-010: the Console and dashboard reference docs a 3.x install copied.
+    'docs/nogging/console.md', 'docs/nogging/console-api.md', 'docs/nogging/console-design-system.md', 'docs/nogging/dashboard.md'];
   check('An unmodified read API module of a 3.x install is removed and an edited one is kept and named', () => {
     const recorded = Object.fromEntries(GONE_MODULES.map(rel => [rel, `old ${rel}\n`]));
     const edited = GONE_MODULES[1];

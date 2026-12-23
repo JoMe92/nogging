@@ -91,11 +91,10 @@
 <rect x="1062.0" y="1119" width="122.0" height="26" rx="13" fill="#1d3526" stroke="#1d3526" stroke-width="1"/>
 <path d="M1078.0 1125 l7 7 l-7 7 l-7 -7 z" fill="#fff"/>
 <text x="1092.0" y="1137" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#fff" text-anchor="start">YOU DECIDE</text>
-<rect x="105" y="1187" width="570" height="126" rx="3" fill="#1a2a1f" stroke="#1a2a1f" stroke-width="1"/>
+<rect x="105" y="1187" width="570" height="101" rx="3" fill="#1a2a1f" stroke="#1a2a1f" stroke-width="1"/>
 <text x="121" y="1219" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#e3eadf" text-anchor="start">$ nogg session list</text>
 <text x="121" y="1244" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#e3eadf" text-anchor="start">$ nogg session log &lt;name&gt; --follow</text>
 <text x="121" y="1269" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#e3eadf" text-anchor="start">$ nogg session watch</text>
-<text x="121" y="1294" font-family="'DejaVu Sans Mono', 'Liberation Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#9db3a0" text-anchor="start"># or open the Console: nogg console</text>
 <rect x="695" y="1187" width="236.5" height="186" rx="3" fill="#fff" stroke="#cfd5cc" stroke-width="1"/>
 <rect x="695" y="1187" width="236.5" height="4" rx="0" fill="#1d3526" stroke="#1d3526" stroke-width="0"/>
 <text x="711" y="1219" font-family="Poppins, 'DejaVu Sans', Verdana, Arial, sans-serif" font-size="16" font-weight="700" fill="#1d3526" text-anchor="start">Restricted Lead</text>

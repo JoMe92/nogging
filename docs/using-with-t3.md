@@ -210,7 +210,7 @@ Claude chat the same guards, with the limits stated:
 | --- | --- | --- |
 | `openspec/` writes | the `PreToolUse` hook, the pre-commit hook and `scripts/check-openspec-writes` in CI | a shell write is caught at commit and in CI, not at the write |
 | Command floor | tracked `Bash(...)` deny rules, the list `scripts/floor-parity.test.sh` checks | a prefix match: a script the agent writes is not seen |
-| Credentials | `Read` and `Edit` denies for `~/.t3/userdata/**`, the Nogging bytecode key and `.nogging/state/console/**`; there is no `Write` rule, because Claude Code reports `Write(...)` as never matching | `cat` of a secret through Bash is not seen; that `Edit` also stops the `Write` tool is not shown by a test here |
+| Credentials | `Read` and `Edit` denies for `~/.t3/userdata/**`, the Nogging bytecode key and a leftover `.nogging/state/console/**`; there is no `Write` rule, because Claude Code reports `Write(...)` as never matching | `cat` of a secret through Bash is not seen; that `Edit` also stops the `Write` tool is not shown by a test here |
 | Branches and commits | commit-msg, pre-commit and pre-push hooks, CI, branch protection | unchanged |
 
 This is not a sandbox: a T3 chat has no `openspec/` mount fence and no network or filesystem sandbox,

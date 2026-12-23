@@ -25,13 +25,11 @@ profile on your host, run:
 ```bash
 ./scripts/nogg session capabilities --agent pi --profile restricted
 ./scripts/nogg session capabilities --agent codex --profile trusted --json
-./scripts/nogg api capabilities      # every agent under the default profile, for the Console
 ```
 
 Nogging derives every answer of that command from what `session launch` resolves for that agent
-and profile; nothing is kept by hand. The command line, the Orchestration Agent and the
-[Console](console.md#agents) read the same answer, described under
-[Per-launch answers](#per-launch-answers).
+and profile; nothing is kept by hand. The command line and the Orchestration Agent read the same answer,
+described under [Per-launch answers](#per-launch-answers).
 
 ## Authority and isolation
 
@@ -159,8 +157,7 @@ version (`agent`, `profile`, `capabilities` with `answer` and `reason` per answe
   orchestrator's `orchestrator.codex.toml`): only `--role orchestrator` receives it, and a
   lead, planning or specialist launch under it is refused before any side effect.
 
-Antigravity's answers are not derived and read `unknown`. The Console's form of the answer is
-described in [console-api](console-api.md#capabilities).
+Antigravity's answers are not derived and read `unknown`.
 
 ### Isolation is reported, never enforced
 
@@ -175,7 +172,7 @@ What limits a Claude Code or Pi session instead:
 - **Pi:** the guard extension, which enforces the command floor, the `openspec/` boundary and the
   restricted denies on Pi's own tools.
 - **Both:** the `openspec/` fence and the mount boundary the launch wrapper enters, and
-  visibility: every supervised session has a record, a log and a place in the Console.
+  visibility: every supervised session has a record and a log.
 
 Nogging has no setting that refuses a launch because its isolation answer is not `yes`; the
 answer is shown so nobody assumes a boundary that is not there. An operator who needs OS

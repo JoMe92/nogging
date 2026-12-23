@@ -187,10 +187,6 @@ module.exports = {
     { from: 'docs/worktree-workflow.md', to: 'docs/nogging/worktree-workflow.md' },
     { from: 'docs/model-selection.md', to: 'docs/nogging/model-selection.md' },
     { from: 'docs/token-usage.md', to: 'docs/nogging/token-usage.md' },
-    { from: 'docs/dashboard.md', to: 'docs/nogging/dashboard.md' },
-    { from: 'docs/console-api.md', to: 'docs/nogging/console-api.md' },
-    { from: 'docs/console.md', to: 'docs/nogging/console.md' },
-    { from: 'docs/console-design-system.md', to: 'docs/nogging/console-design-system.md' },
     { from: 'docs/scheduled-loops.md', to: 'docs/nogging/scheduled-loops.md' },
     { from: 'docs/session-wake.md', to: 'docs/nogging/session-wake.md' },
     { from: 'docs/test-control.md', to: 'docs/nogging/test-control.md' },
@@ -341,6 +337,12 @@ module.exports = {
     { path: 'scripts/lib/dashboard_retired.py' },
     { path: 'schemas/console-api/' },
     { path: '.pi/nogging/extensions/web-fetch/search-tool.ts' },
+    // The Console and dashboard reference docs of 3.x (t3-remove-console TASK-T3R-010): the copies
+    // an install recorded under docs/nogging/.
+    { path: 'docs/nogging/dashboard.md' },
+    { path: 'docs/nogging/console.md' },
+    { path: 'docs/nogging/console-api.md' },
+    { path: 'docs/nogging/console-design-system.md' },
     // The skills Nogging no longer ships (lean-instruction-set TASK-LIS-004, design Decision 7):
     // OpenSpec's six workflow skills and their target marker, bd's own Beads skill, and
     // planner-handoff from every skill root. A directory entry covers the files recorded under it;

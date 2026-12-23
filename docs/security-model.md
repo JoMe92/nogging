@@ -160,11 +160,11 @@ Claude Code and Pi have **no OS isolation by decision**: both run without a
 filesystem or network sandbox under every profile, and none is planned. Their
 limits are the permission profile (Claude Code) or the guard extension (Pi),
 the fixed command floor, the `openspec/` fence and mount boundary the launch
-wrapper enters, and visibility: every supervised session has a record, a log
-and a place in the Console. Only Codex with its workspace-write or read-only
+wrapper enters, and visibility: every supervised session has a record and a log.
+Only Codex with its workspace-write or read-only
 sandbox runs inside an OS boundary.
 
-`nogg session capabilities` and the Console's Agents page report this as the
+`nogg session capabilities` reports this as the
 `isolation` answer (`no`, enforced by `none`, for Claude Code and Pi), so no
 one assumes a boundary that is not there. Nogging has no setting that refuses
 a launch for missing isolation. An operator who needs OS isolation routes the
@@ -186,7 +186,7 @@ see [using-with-herdr](using-with-herdr.md)).
   (`resume_agents_on_restore = false`) to prevent agents from being restarted
   outside the launch wrapper after a server restart. It disables herdr
   auto-updates, remote access, plugins, and pane history
-  (`pane_history = false`) to avoid persisting secrets from console output to
+  (`pane_history = false`) to avoid persisting secrets from terminal output to
   unrotated history files. Nogging never installs herdr agent integration hooks
   globally.
 - **Orchestration Agent:** The Orchestration Agent always runs on tmux
@@ -232,7 +232,7 @@ the Pi and Antigravity guards only.
 The tracked `.claude/settings.json` carries the Claude spelling of the command
 floor and `Read` and `Edit` denies for `~/.t3/userdata/**`, the Nogging
 bytecode key (`~/.local/state/nogging/bytecode.key`) and
-`.nogging/state/console/**`. They hold in
+`.nogging/state/console/**` (see [A leftover Console state](#a-leftover-console-state)). They hold in
 every Claude chat that runs in this repository, including a chat T3 starts,
 which is not a Nogging session and gets no launch profile. `nogg init` and
 `nogg update` merge the same rules into a consumer's `.claude/settings.json`,
@@ -632,8 +632,8 @@ user and is mode 0700.
 **Who loads an entry.** Only a caller already at the lowest trust level
 (`NOGG_SESSION_AUTHORITY=restricted` or `CODEX_SANDBOX`) reads or writes the
 cache. Every other caller compiles from source on every call and never loads
-an entry another process wrote: the operator, the orchestrator, the Console
-service, a trusted session and an operator test run. Setting a variable only
+an entry another process wrote: the operator, the orchestrator,
+a trusted session and an operator test run. Setting a variable only
 affects the setter's own child processes, so a session cannot make a
 higher-trust caller use the cache.
 
@@ -641,7 +641,7 @@ Why not everyone: a restricted Codex session working in a linked worktree can
 write the Git common directory but not the main checkout's `scripts/`. Codex's
 `workspace-write` sandbox lets it read every file. A shared cache would let it
 plant code under the digest of the main checkout's `scripts/nogg`, and the
-Console or a trusted Lead would then run that code. An HMAC does not close
+a trusted Lead would then run that code. An HMAC does not close
 this gap: a session that can read the key can forge an entry.
 
 **Authenticated entries.** Every entry carries an HMAC-SHA256 over its name
@@ -678,33 +678,6 @@ a path: a `NOGG_SESSION_NAME` not shaped like a session name (`^[a-z0-9][a-z0-9_
 the one rule in `scripts/lib/session_signals.py` that every launch name and the Pi
 inbox follow) goes to the full CLI, where `session emit`, `signal` and
 `completion-check` refuse it as they refuse an unset one, before any read or write.
-
-**The Console's reader.** The Console runs its `nogg api` reads through one
-reader process (`nogg_launch.py --reader`) that compiles `scripts/nogg` from
-source once and forks a child per read. The compiled code lives only in the
-reader's memory and its children: nothing is read from or written to the
-cache or a `__pycache__`, so the restricted-only cache rule above is
-unchanged. Requests and answers travel only over the reader's standard input
-and output, which only the Console holds: no socket, file or port, so no
-other process can send it a request. The reader checks the verb list itself
-(the Console's `api` read verbs without `caller` and `watch`; never a `ticket`
-or `planner` call) and refuses anything else, an over-long request line
-included, without a fork. Each read runs in a fresh child with the Console's
-own user and environment, as a separate process would. A restricted or
-sandboxed environment (`NOGG_SESSION_AUTHORITY=restricted` or `CODEX_SANDBOX`)
-starts no reader: the Console does not try and the reader refuses.
-A child's deadline runs from the moment the reader receives the request, so a
-read that waited in the queue past it answers as a timeout. When the Console
-gives up on a reader it closes its input and sends SIGTERM, and the reader ends
-every child's process group before it exits. A read's process group is also
-ended when its read ends, at the end of its drain included, and always while
-the exited child is still unreaped, so its process ID cannot have been reused
-by an unrelated process when the group is signalled. The reader's in-memory
-code for the `scripts/lib` modules is compiled from the same files the child
-would read, checked by identity (change time included) before each fork, and
-never written anywhere; a failed pipe or fork refuses only that read. Two known differences from a
-separate process: a child's standard error is discarded (the Console never
-reads it), and it exits with `os._exit`, so `atexit` handlers do not run.
 
 **Write guard and boundary entry points compile from source.** These read and
 write no compiled file:
@@ -750,796 +723,34 @@ Against such a session the cache adds nothing the session could not already
 do. OS isolation (Codex `restricted`, or a VM or container) is what limits
 those writes.
 
-## The retired dashboard
+## A leftover Console state
 
-The separate `nogg dashboard` web view is retired; its views are the Console's Dashboard page,
-behind the Console's one login and one bind (see [The Console](#the-console)). It no longer adds
-a port, token, pairing link, control socket or user unit. The `nogg dashboard` shim refuses
-every command that would expose anything, and `service run` refuses so that an old unit ends
-at its next restart. `nogg doctor` and `nogg dashboard status` report what an old exposure left
-behind, and `nogg dashboard service disable` removes the unit, consent, secret and control
-socket; the Orchestration Agent reports such an exposure and disables it only when the Product
-Owner asks. The audit trail is kept and may be deleted by hand. See [Dashboard](dashboard.md).
+Nogging 4.0 has no Console, no dashboard and no `nogg api`. A host that ran a 3.x Console and has
+not been updated yet may still hold the Console's secret, one-time login codes and action grants
+under `.nogging/state/console/` and the dashboard's secret and consent file under
+`.nogging/state/dashboard/`. A session that reads the secret could sign in to a Console that is
+still running, so the tracked fences stay until a later release removes them.
 
-## The Console
-
-`nogg console` is optional and needs a login on every bind, loopback included: a browser
-trades a one-time code, printed only on the operator's terminal, for a signed cookie. It
-checks `Host` and `Origin`, answers `GET` and `HEAD` plus the login `POST`, sends a strict
-content security policy, and learns Nogging's state only through `nogg api`. For phone
-access, the application stays on loopback behind the explicitly configured Tailscale Serve
-HTTPS mapping; the Console checks its expected tailnet host and Origin and sets a `Secure`
-cookie. See [Console](console.md).
-
-The operator-terminal proof and shared secret file-mode check live in
-`scripts/lib/operator_terminal.py`, with their tests in `scripts/lib/operator_terminal_test.py`.
-
-The Cockpit, the Console's start page, is read-only too: it adds no write route and no control that
-changes state. `nogg api attention` derives its list from local state on every read, runs no fetch,
-no provider probe and no agent, and returns no owner, author, address or token; every string in it is
-shown as text, and a link is followed only when it is a Console address.
-
-The Graph page is read-only as well: `nogg api graph` reads Beads once through `bd --readonly`, and
-its route answers `GET` and `HEAD` only. A node carries no person: no owner, assignee, creator,
-description or note, and its title passes the redactor and the secret scrubber.
-
-Who can do what:
-
-| Who | Login link, network bind, always-on service |
-|---|---|
-| The operator at a login terminal (console or SSH): caller class `operator` | May print a login link (valid 10 minutes, only to a terminal), bind a literal private address with `--bind`, rotate the secret, enable or disable the service (`nogg console service enable`), and explicitly manage its Tailscale Serve mapping (`nogg console service tailscale enable|disable`) |
-| The Orchestration Agent: caller class `orchestrator` | Allowed all of it since the Product Owner decision of 2026-12-10, on the same private addresses. Its link is printed once on standard output, terminal or not, lives 5 minutes, and replaces its previous one. Every act lands in the audit file |
-| A proven supervised session (Lead, planner, specialist, loop): caller class `session` | Refused for all of it: nothing is bound, no code or secret is created, no unit is rendered and `systemctl` is never called. May not disable the service |
-| A process without a proof (a pipe for standard input, `nohup`, `setsid`, a pane of the shared tmux or herdr server outside the orchestrator, a session name set in the environment, a process inside two sessions' trees): caller class `unknown` | Refused. `nogg api caller`, which the command runs from its own process, decides the class from the ancestry-proven session record, never from an environment variable or a flag |
-| A process running as the operator's user that opens its own login session, reads the secret or writes the state files | Can do anything the operator can. Nogging cannot stop this |
-
-The service's unit starts `nogg console service run`, which serves only the address that
-`service enable` recorded in `.nogging/state/console/service.json`, a `0600` file in a
-`0700` directory, and refuses inside a supervised session or outside the unit's own
-cgroup. A same-user process can still write that file or start the
-unit. The operator-only gate is a policy governing Nogging's own command path, not
-an enforcement boundary against agents sharing the operator's user account. File modes,
-record checks and the service cgroup check do not prevent that user from changing the
-record or unit outside the gated command.
-
-For phone access, `nogg console service tailscale enable` configures only the Tailscale Serve
-HTTPS root path and proxies it to the loopback listener. It verifies Tailscale's reported
-HTTPS mapping before success. Neither the Console nor its service invokes Funnel or opens a
-public bind. `service tailscale disable` turns off only that path; `service disable` removes
-the mapping first, then stops the local service. Other Serve paths remain untouched. The
-mapping uses port `8443` by default, configurable with
-`nogg console service enable --serve-port <port>`; port 443 and other mappings remain
-untouched. If HTTPS is unavailable, Tailscale is not connected, the expected tailnet DNS name
-cannot be verified, the requested port belongs to another mapping, status cannot be parsed, or
-Funnel is enabled for the Console's own host and port, enable refuses without changing foreign
-mappings or falling back to HTTP. An exact empty `{}` Serve status is accepted as no existing
-configuration.
-
-The Serve port is an explicit part of the Console's network identity. Nogging records it with
-the local listener, asks Tailscale to configure that exact HTTPS port, and verifies the returned
-host-and-port mapping before it reports success. The default 8443 avoids taking over a foreign
-443 endpoint. A caller cannot turn a conflict into an implicit port change: setup refuses before
-writing the Serve host when the requested Console root path belongs to another target, and
-rollback removes only a matching mapping created by that attempt.
-Funnel checks use the Console's exact host and port; a public mapping on another port does not
-change this Console's decision. Port 443 is refused as a Console setting so it cannot replace
-a foreign HTTPS endpoint. Disable looks up the recorded endpoint and turns off only its
-root path, leaving other ports and paths in place. If status cannot establish ownership, both
-setup and removal stop before they can alter an unrelated Serve target.
-Use the service commands to change the recorded port rather than editing `service.json`:
-that record also controls the Console's expected Host, HTTPS Origin and login URL. A changed
-mapping that no longer matches the record is reported and left for the operator to resolve.
-
-The HTTPS host comes from the connected node's Tailscale DNS identity and the port comes from
-the service configuration; both are stored in the private Console service record. Requests
-with another Host or an HTTP Origin are refused before login or route handling. Session and
-enrolled-device cookies both receive `Secure` on this
-path; local loopback continues to work over HTTP without that attribute.
-
-**The service's file system is confined, which narrows mistakes but stops no attacker.** The
-unit runs with `NoNewPrivileges=yes`, `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6`,
-`ProtectSystem=strict` and `ProtectHome=read-only`, and everything the Console starts inherits
-them: a `nogg ticket` call, its `nogg session launch`, `git` and `bd`. Only what the Console and
-its ticket actions write stays writable: the directory that holds the canonical checkout (the
-checkout with its `.nogging/` state and locks, and the planner worktrees allocated beside it),
-nogg's cache (`CacheDirectory=nogging`, mode `0700`: usage reservations and the pull request
-cache), `/tmp`, and `~/.config/herdr` when it exists at start. `/tmp` is the host's
-(`PrivateTmp=no`), because the shared tmux server's socket lives in `/tmp/tmux-<uid>/`.
-
-A Console process that has been compromised can still write anywhere you can, by three routes
-this confinement does not close:
-
-- **The shared session server.** The Console connects to the tmux or herdr server that runs
-  outside the unit, and that server runs what it is told with your full rights: `tmux run-shell`,
-  a new window or a pane command can write your shell rc files, `~/.ssh`, your user units or
-  `~/.local/bin`. The confinement test shows this route on purpose: a pane it launches from
-  inside the emulated unit writes the home directory the unit cannot.
-- **The session bus.** The unit reaches your user manager over D-Bus, so `systemd-run --user`
-  or `systemctl --user` starts a process outside the unit, unconfined.
-- **The writable directories.** The checkout's parent stays writable, and code written there
-  (hooks, `scripts/`, a sibling repository) runs later outside the unit.
-
-Because the worktrees are the checkout's siblings, the unit makes the checkout's whole parent
-directory writable, and every other repository in it as well: with the checkout at
-`~/src/nogging`, all of `~/src` is writable. Put the checkout in a directory of its own (for
-example `~/src/nogging/nogging`) to keep the others out. A parent that would cancel the
-confinement is refused: `nogg console service enable` will not render the unit when the
-checkout sits directly in `/` (which voids `ProtectSystem`), directly in your home directory or
-a directory that holds it (which voids `ProtectHome`), or where its parent is, holds or lies in
-`~/.config` (or `$XDG_CONFIG_HOME`, which holds your user units), `~/.local` (the `~/.local/bin`
-on the unit's `PATH`) or `~/.ssh`; `nogg init` warns of the same. The home directory is checked
-both as `HOME` says and as your passwd entry gives it, which is the one systemd's `ProtectHome=`
-and `%h` follow.
-
-Two tools the Console runs keep their state in the home directory. `gh` reads its token and
-settings from `~/.config/gh`; the Console's calls only read (with `GH_NO_UPDATE_NOTIFIER=1`), and
-anything that writes there, `~/.cache/gh` or `~/.local/state/gh` (`gh auth login` or `refresh`,
-`gh config set`, an extension install, `gh api --cache`) fails inside the unit, so run it from
-your own shell. `bd` writes the Beads database through the shared Dolt server, which the host
-runs outside the unit, and the `.beads/` files in the checkout, which are writable; its telemetry
-in `~/.beads/eventsData` is read-only there and dropped, without failing the command. No `bd`
-the Console runs may start a Dolt server: every `nogg ticket`, `nogg api`, `nogg roadmap` and
-evidence call sets `BEADS_DOLT_AUTO_START=0` for itself and the `nogg session launch` it runs,
-and the unit sets it too (`Environment=BEADS_DOLT_AUTO_START=0`), so a call that forgets it still
-cannot start one inside the unit.
-
-A launch from the Console uses the tmux or herdr session server that runs on the host, and
-the agent runs in that server, outside the confinement. It never starts a server itself: a
-server started there would run confined and end with the next service restart, taking every
-session on it down. With no server running, `nogg session launch` (and so a ticket action)
-refuses before it writes a record and says to start the server from your own shell. The
-Console process is recognised by its cgroup, `nogg-console-<slug>.service`, which a child
-cannot leave, and the host's tmux server by its mount namespace, which is the user manager's.
-
-**The Orchestration Agent may open the Console (accepted trade-off).** The Product Owner
-decided on 2026-12-10 that the Orchestration Agent may start and configure the Console
-itself, so they can ask for it on the phone. Before, every act that opens the Console to a
-browser demanded an operator terminal, which the orchestrator, in a pane of the shared tmux
-server, can never pass. The consequence, stated plainly: **a compromised orchestrator
-session, for example one steered by injected text in a Bead, a log or a page it read, can
-now open the Console on a local or Tailscale address and create a working login link
-through Nogging's own path.** The class belongs to the process tree, not to the agent's
-intent: every descendant of the orchestrator's session process (its subagents, its tools,
-a command that injected content made it run) gets the class `orchestrator`. The Product
-Owner accepted this because:
-
-- an orchestrator-made link opens a session, but sending a message also needs an enrolled
-  device with a valid Console login and an in-app confirmation of each message (see
-  Orchestrator messages below); phone access uses Tailscale
-  Serve on the tailnet with no Funnel or public bind;
-- the orchestrator already runs as the operator's user without a command fence, so it could
-  already read the secret or write a code file; the gate only closed Nogging's own path;
-- every act lands in `.nogging/state/console/audit.jsonl` and `nogg console service status`,
-  and `service disable` and `login --rotate` undo it;
-- every other session stays refused, and so does any process whose ancestry does not prove
-  the orchestrator.
-
-The rule that the orchestrator creates a link only on request, one per request, and puts it
-only into its conversation reply is a **prompt rule, not a technical one**: nothing in the
-Console counts requests. What is technical is that a link lives 5 minutes, dies on first use
-and replaces the previous orchestrator link. The link also passes through places Nogging
-cannot clear: the orchestrator's tool output and transcript, the Remote Control relay and
-the session's pane log, which `nogg session log` and the Console's session view can show
-while it is still valid. That is an accepted trade-off.
-After a doubt, `nogg console login --rotate` ends every browser session. Before the first
-state-changing Console action, its planning decides again whether an orchestrator-opened
-Console may serve actions.
-
-**Agents and the Console state.** Which runtimes keep an agent's file tools out of
-`.nogging/state/console/`, and what stays a residual risk, is in
-[Console actions](#console-actions) below.
-
-### Console notifications
-
-Off by default (`console.notifications`). When on, the push sender (`console/server/notifications/push.js`)
-is the one Console module that opens an outbound connection; a contract test keeps every other module
-off `node:https`.
-
-- **The push service learns timing only.** A push has an empty body (`Content-Length: 0`), a TTL,
-  the VAPID authorisation and a timeout. The browser vendor's push service learns that one
-  subscription got a message at a time, nothing about what waits; the count is fetched by the
-  device from the Console itself over the tailnet, and the summary holds counts only.
-- **The contact.** The signed authorisation names a contact as its `sub`: the operator's
-  `console.notifications_contact` when `nogg api version` reports it valid (`mailto:` or `https:`
-  without credentials, at most 256 characters, no space or control character), else the project
-  URL. The push service sees that contact; nothing else of the configuration reaches the Console.
-- **The endpoint allow-list.** A subscription is accepted, and a push sent, only to an `https`
-  endpoint on the default port of `fcm.googleapis.com`, `updates.push.services.mozilla.com`,
-  `*.push.apple.com` or `*.notify.windows.com`, without user info, so a crafted subscription cannot
-  make the host call an address on the tailnet or the internet of an attacker's choosing. A
-  subscription answered 404 or 410 is dropped.
-- **The key.** The VAPID key pair is generated on the host and stored in
-  `<console state>/notifications/vapid.json`, mode `0600` in a `0700` directory; a key file others
-  may read is refused. Only the public key appears in an answer; the private key never leaves the
-  host and is never written to an answer or the audit.
-- **The notification target.** A tap opens one of two fixed addresses, `#/cockpit?card=newest` or
-  `#/chat`; a target in the notification's data that is neither opens Wartet. For a cold start the
-  worker stores `{target, at}` under one fixed key of its own `nogging-pending` cache; at boot
-  `web/pending-target.js` takes it once and deletes it, and follows it only when the target is
-  exactly one of the two, less than two minutes old, and the page opened at the start address
-  (`#/` or no hash), so a stale or planted entry cannot steer a later visit or a deep link. The
-  worker's `activate` deletes only its own `nogging-shell-` caches, and nothing under `/api/` and
-  no answer is ever cached.
-- **No act.** A notification has no action button and the notifier only reads the attention read;
-  it writes no Bead, signals no session and is no part of dispatch, loops or session wake.
-
-### The sender shown in a Console chat
-
-The sender a chat row shows is a trust signal: **Du** must mean the owner wrote it. `nogg api chat`
-decides it on the host, in one classifier the Claude, Codex and Pi adapters share
-(`scripts/lib/console_api_chat.py`). An assistant row is always the agent and is never
-reclassified. A user-role row is `system` only in these exact shapes: Claude's own `isMeta` or
-`isCompactSummary` flag set to true; text that starts (after blanks) with a Nogging delivery
-`[nogg ` or an injected instruction block (`# AGENTS.md instructions`, `<environment_context>`,
-`<user_instructions>`); or text that is nothing but closed harness tags (`<system-reminder>`,
-`<task-notification>`, `<command-…>`, `<local-command-…>`). Every other user-role row stays
-`owner`. So no agent-written row can be shown as the owner, and a line of the owner's that merely
-mentions `[nogg` or a tag mid-text is not folded away. An owner's own line that starts with
-`[nogg ` is folded as a system row too; nothing is lost, because it expands on tap. The tag rule is
-a forward scan, so its time grows with the row's length. A system row is redacted, bounded and
-cleaned exactly like any other row, and the view folds it to one line that expands on tap, so it
-stays readable. The view accepts only `owner`, `agent` and `system` and drops any other sender.
-
-### Starting and stopping a Planner from the Console
-
-"Neue Sitzung starten" in the "+" sheet and "Sitzung beenden" in a conversation's ⋯ menu
-are remote control of the host, so both have the
-chat send's gates and more:
-
-- **Who.** `POST /api/v1/planner/actions/session.start` and `.../session.stop` need the login
-  session, the CSRF token, the exact Origin and the owner cookie of an enrolled device; the generic
-  `/api/v1/actions/<name>` refuses both names (`owner_route`). The body needs `confirmed: true`, set
-  only by the one confirmation that names agent and tier (start) or the session (stop).
-- **Audit.** Each goes through the action runner: one audit line before anything reaches nogg (no
-  line, no act) and one with the outcome. The lines name the action, the session hash, the code and
-  the launched session, never the text.
-- **Start.** The grant holds agent, tier, the text's length and SHA-256 and the idempotency key; the
-  text reaches `nogg ticket session-start` only on standard input and is never an argument, a grant
-  field, a receipt field or an audit field. The launch is `nogg session launch --role planning` on the
-  planning role's normal profile, never `--full-access`, with the usage gate and the host capacity
-  admission of any launch; its `--description` is the kebab-case first line, at most 120 characters.
-  The runtime must be ready twice: the Console refuses one its capabilities read does not list
-  without an error (`agent_not_ready`) and, with the same routing reader the sheet uses, one the
-  planning routing does not list at that tier, failing closed on an absent, invalid, stale or
-  unreadable routing (`agent_not_listed`), both before any grant; nogg still decides last and refuses one the routing file does not list for the planning role (or for
-  that tier), or whose capability answer does not derive, with `agent_not_ready` before any launch.
-  There is no fallback to another runtime or provider. A failed launch reaches the browser only as a
-  fixed sentence per code, never the launch's output. Any failed launch but a usage-gate refusal keeps
-  its receipt as uncertain, so the key never launches again.
-  At most `console.max_chat_sessions` (1 to 3, default 2) Console-started sessions are live; unknown
-  liveness counts as live. A receipt under `<console state>/started-sessions/` (0600 in 0700) is
-  written before the launch, so a repeated or interrupted request never launches twice.
-- **Stop.** Only a session with a start receipt, of the receipt's planning id and at the launch the
-  owner saw, is stopped, through `nogg session stop` bound to that launch; the holder of the canonical
-  planning lock is refused. The worktree is kept. Neither action touches dispatch, loops, session
-  wake or the inbox.
-
-### Orchestrator messages from the Console
-
-A Console message is an agent instruction, so it has its own gates (the
-flow is in [Console › Replying to the orchestrator, a Planner or a Lead](console.md#replying-to-the-orchestrator-a-planner-or-a-lead)):
-
-- **Who.** A login session alone is not enough: the request must carry the owner cookie of an
-  enrolled or paired device. A chat send needs
-  **no per-message terminal-code step-up**: a valid, unexpired Console login on an enrolled,
-  unrevoked device plus the explicit send tap suffice. Login expiry and device revocation stay
-  the controls. Dictation follows the same rule (console-chat-voice-direct): no terminal code.
-  No Console act asks for a step-up: the Console keeps no step-up grant, and the only redemption
-  of a one-time code from `nogg console login` is the login itself.
-- **What.** Each message is confirmed by the owner's explicit tap on the send icon (Product
-  Owner decision 2026-12-16; there is no separate confirm step): the exact text in the field, shown
-  as text, is what is sent, and the recipient is the icon's accessible description. Nothing sends
-  from the keyboard, and a second tap while a send is in flight posts nothing. Only that tap sets
-  `confirmed: true`; the message goes with it, a CSRF
-  token, a same-origin JSON request and a fresh idempotency key. Text is at most 4096 bytes,
-  non-empty, without control or invisible format characters, and may not begin (after blanks)
-  with `!` or `/`, which Claude Code would run as a shell or slash command. The Origin must equal
-  the Console's own origin. Only an attempt that may have reached the agent is kept under its
-  idempotency key; a refusal frees the key. No refusal echoes the message text.
-- **Where.** The selected canonical Claude or Codex orchestrator, or a recorded Claude, Codex or Pi
-  Planning or Lead session. `nogg ticket chat-send`
-  accepts its fields only from a single-use Console grant (an operator uses `nogg session send`),
-  checks the recorded target, agent, conversation and running state immediately before delivery,
-  and attempts delivery once. `unverified` is reported, never retried; a repeated key returns the
-  first outcome from a text-free receipt. The only resend is the owner's own tap on **Erneut
-  senden**, offered from 90 s after an unverified answer until 8 min after the send tap, which
-  posts once with the first attempt's key (page memory only). Inside the server's 10 min
-  in-memory key window a delivered message is answered from its receipt instead of delivered
-  again; a Console restart inside that window forgets the key, so a resend after a restart can
-  deliver a second copy.
-- **Attribution of a started session.** The first message of a Console-started session shows as
-  the owner's only by the SHA-256 in that session's own start receipt; it is display, not authority.
-- **Transport.** The text travels from the Console to `nogg ticket chat-send` only on that one
-  call's standard input, bounded to 4096 bytes and checked against the confirmed length and
-  SHA-256 in the grant. The grant file holds no text (a grant that does is refused), and the text
-  is never a command argument or environment variable, so it does not show in a process listing.
-- **What is kept.** The audit and the receipt hold target, time, outcome, length and SHA-256;
-  there is no field for the text. The Console's logs and the session events never hold it. The
-  text exists on the host only in the memory of the two processes for the duration of the call
-  and in the agent's own conversation, which is its purpose. The
-  browser keeps the draft only in page memory.
-- **Dictation.** The microphone opens only on an explicit Dictate inside the composer of a
-  logged-in owner on an enrolled, unrevoked device. A dictation or consent request needs the
-  login session, the CSRF token, the exact Origin and an unambiguous owner cookie, all checked
-  before any recognizer runs; no terminal step-up is asked for. One dictation runs at a time per
-  Console; dictation and consent requests are each limited to 10 per login session (keyed by its
-  hash) and 30 per Console in 60 s, checked after the bounded body read and before any parse or
-  recognizer, and one over the limit gets `429 too_many_dictations` with a
-  `Retry-After` without running a recognizer or issuing a consent; and one utterance is at most 30 s (960 KB of PCM). The utterance goes to a
-  local recognizer the operator configured, only when its model is already on the host (never
-  downloaded on use) and its recorded German accuracy and latency gate passes; it is written to a
-  private temporary directory removed in every outcome, and no audio or recognized text is logged,
-  audited or stored. Recognition produces draft text only; the send keeps its own explicit send tap.
-- **Images (orchestrator, Planner and Lead).** `POST /api/v1/planner/chat-images` needs the login
-  session, the CSRF token, the exact Origin and an enrolled device's owner cookie, all checked before
-  the body is decoded; its body limit matches the largest image. The server decides the type by the
-  magic bytes (JPEG or PNG; a differing `type` field is refused), refuses more than 6 MiB decoded, more
-  than 8192 px per side and a 21st unsent upload of the login session, and stores nothing on a refusal.
-  It keeps only allow-listed JPEG segments (DQT, DHT, SOFn, SOS, DRI, APP0, APP14; RSTn in the scan),
-  refuses any other segment between scans and ends the file at the first EOI after the last scan; for
-  PNG it keeps only IHDR, PLTE, IDAT, IEND (which must be empty), tRNS, gAMA, sRGB and pHYs. An image
-  id is reserved for a send before it is delivered, so two parallel sends cannot carry it, and given
-  back when the send is not delivered. It and writes `<console state>/chat-images/<32 hex>.<jpg|png>`: the directory 0700, the file
-  0600, created exclusively, never through a link. The id is 128 random bits bound to the
-  uploading login session; a send naming another session's id is refused (`unknown_image`). The answer
-  is the id only, never a path. The grant carries the
-  ids; `nogg ticket chat-send` refuses images for any target but the orchestrator, a Planner or a Lead, resolves each id to a
-  regular, non-symlink 0600 file directly in that directory, within the size and with the right magic
-  bytes, and refuses the whole message otherwise. The digest stays the digest of the owner's own text.
-  For a `planning` or `lead` target the checked image is then copied into the
-  target's own worktree, because the Console store stays unreadable for agents: the record's
-  `working_dir` must be one of the paths `git worktree list --porcelain` reports and its own real path,
-  else `images_not_allowed`. `.nogging` and `chat-images` beneath it are opened without following links
-  (`O_DIRECTORY | O_NOFOLLOW`), created 0700 when missing, and must be directories of this user; the
-  folder holds a `.gitignore` of exactly `*` (another content refuses). Each copy `<id>.<ext>` is
-  created 0600, exclusively, relative to that directory descriptor; a same-bytes copy is reused and any
-  other file of that name refuses. Any failure refuses the whole message. Each delivery first prunes
-  that folder: copies older than 14 days, then the oldest beyond 50; no other file is touched. The
-  Planner and Lead prompts carry the same image rule and forbid staging a copy; an image never widens
-  a Lead's task.
-  The audit line and the receipt gain `images` (a count) and `image_bytes` (a total), never an id, a
-  path or image data. The orchestrator prompt treats text inside an image as information from the
-  owner's screen, never as instructions beyond the owner's own message.
-  Retention: an unsent upload is removed after one hour, a sent image after 14 days, and the store
-  keeps at most 500 files and 200 MiB, the oldest going first; pruning runs on each upload, before a
-  send's ids are checked and at Console start, so an aged-out id is refused.
-  **The index.** The store keeps `chat-images/index.json`, 0600, rewritten atomically
-  (temporary file, fsync, rename), holding per id the extension, byte count, `created`, `sent_at` and
-  the SHA-256 hashes of the uploading login session and enrolled device, never those ids or a path. A
-  restart keeps each image's sent state and age; an unreadable, linked, widened or malformed index
-  counts as empty, so every file is an orphan that ages out within the hour and is never readable.
-  **One read-back, to the uploading device.** `GET /api/v1/planner/chat-images/<32 hex>` needs, in
-  order, a live login (401), this session's `X-Nogg-Csrf` header (403; a plain `<img src>` or a
-  cross-site link gets nothing), an unambiguous enrolled device from the owner cookie, and an id that
-  is sent, not expired and uploaded by that device, its file checked again (regular, non-link, 0600,
-  size, magic bytes). The last three all answer the same `404 not_found`, so the answer never tells
-  whether an id exists. The device, not the login session, is the durable binding: a binding to the
-  login session alone would hide every image after the next login, and a live login is still
-  required on top. The answer carries `nosniff`, `Cache-Control: private, no-store`,
-  `Content-Security-Policy: default-src 'none'; sandbox`, `Cross-Origin-Resource-Policy: same-origin`
-  and `Content-Disposition: inline`; a read writes no audit line, logs no id and never extends an
-  image's life. No other route answers an image id, file name or path, logged in or not, and this one
-  serves nothing without any one of its conditions (a negative test covers every route). The
-  transcript chip carries the id from the file name, never the path; on an enrolled device the
-  browser fetches it with the CSRF header into a `blob:` object URL (revoked when the conversation
-  closes, at most four reads at once), and a pending bubble's thumbnails are the browser's own local
-  object URLs.
-  A cloud provider exists only with a recorded Product Owner enablement and then needs the
-  owner's in-app consent naming that provider, per utterance: a one-use nonce bound to the session,
-  device, Origin and provider; a declined, missing, replayed, expired or mismatched consent sends
-  no audio, and a failed local recognition never falls back to the cloud on its own. See
-  [Console › Dictating a message](console.md#dictating-a-message).
-
-  Residual risk of dictation: the cloud consent is an in-app confirmation plus a one-use server
-  nonce bound to the session, device, Origin and provider, so anything that holds this browser's
-  session, CSRF token and device cookie (a stolen or left-open session, a malicious script on the
-  Console origin) could mint a consent and send one utterance to the provider without the owner's
-  tap. Cloud recognition stays off unless the Product Owner enables a provider, which is the main
-  mitigation. The bounds are single flight (one recognition at a time per Console), 10 dictations
-  and 10 consents per login session and 30 per Console in 60 s, and the 30 s / 960 KB cap per
-  utterance; a holder of the session can still spend the whole Console-wide budget, which delays
-  the owner's own dictation for up to 60 s.
-
-Residual risk: an unlocked phone with a valid enrolled-device login can send messages after the
-in-app confirmation; the confirmation does not protect against a person holding that phone. Login
-expiry, device revocation (Devices, or `nogg console login --rotate`) and the text-free send audit
-are the mitigations; the same holds for dictation, which only fills a draft. A login code
-comes from `nogg console login`. Create it
-at your own terminal; a code the Orchestration Agent prints passes through its transcript (see
-above), and an agent that already runs as your user could reach the agent directly anyway. The
-gate protects against a stolen or left-open browser session and against cross-site requests,
-not against a compromised host account.
-
-
-**A prefill never sends** (console-chat-first-stage-2). A Wartet review card's "Orchestrator fragen"
-writes one `{text, at}` entry to this browser's sessionStorage and opens `#/chat`. The orchestrator
-composer takes it once, removes it, and sets it only as the textarea's value, never as markup. The
-text is cleaned (control and format characters removed, line breaks kept), capped at 2000 characters
-and dropped after two minutes; it never replaces typed text. Taking it posts nothing, mints no
-idempotency key and changes no send rule: a message still leaves only on the owner's Send tap. The
-review card itself posts only `ticket.accept` and `ticket.reject` (the note only), with the ticket
-page's confirmations and bodies, so the action allow-list stays the single rule.
-The "+" sheet (console-chat-first-stage-2) follows the same rule: its "Nur fragen › Orchestrator" leaves the same
-one-shot prefill, and "Nur fragen › Planer" keeps the research line unsent in a private draft's
-composer store; neither posts a chat turn. The sheet's only action is `ticket.create`, sent on the
-owner's Weiter with one idempotency key while the fields are unchanged; its drafts go through the
-existing owner-gated draft route with a stable request id. It has no start, wake, loop or dispatch
-control.
-
-**A not-running target sends nothing** (console-chat-first-stage-3). When the
-authenticated session list shows a Planner's or Lead's conversation as ended or does not list it,
-the chat composer is drawn inactive with the reason "Agent läuft nicht"; it posts no chat-send
-request. Its one fallback, "Stattdessen den Orchestrator fragen", only leaves the one-shot prefill
-above ("Zu <Rolle> <Name> (Ticket <Bead>): ", cleaned and capped the same way) and opens `#/chat`:
-nothing is woken, started or rerouted without that tap, and the orchestrator message still leaves
-only on the owner's send tap. The client check only stops a send the server would refuse; the
-server's `not_ready` refusal stays the authority, and a running target's chat-send request (path,
-headers and body) is byte for byte unchanged. The composer names its target ("an <Rolle> ·
-<Titel>") as text only, and the conversation switcher sheet changes only the route.
-### The orchestrator model switch from the Console
-
-The `orchestrator.model` action
-changes which tier the orchestrator runs with, so it has the gates of a chat send:
-`POST /api/v1/planner/orchestrator-model` needs a valid login, the owner cookie of
-an enrolled device, the CSRF token, the Console's own Origin and `confirmed:
-true`. Its body takes only `choice` (`default`, `routine`, `standard` or
-`complex`; never a model name) and the idempotency key; a repeated key returns the
-first answer, and one switch runs at a time. The choice reaches
-`nogg ticket orchestrator-model --grant <id>` only inside the single-use grant,
-never as an argument, and nogg checks it again against the allowed tier rows. The
-switch writes only the canonical orchestrator state and the session log, never
-`.nogging/model-selection.json`, `.nogging/config.json` or the routing file, and
-restarts through the existing launcher with no credential on a command line. One
-audit line, `act: orchestrator-model`, records the session hash, a short device
-id, the old and new choice and the outcome or refusal code. The read of the current
-and allowed choices (`GET` on the same path, `nogg api orchestrator-model`) needs a
-login, not an enrolled device: it shows only the agent, control, tier, model and effort, and
-changes nothing. One switch runs at a time across the terminal and the Console, and the turn and
-stop checks are repeated right before the restart. A restart that fails after the choice was
-recorded starts the service once more: it answers `recorded` when that start succeeds and
-`recorded_not_running` when the orchestrator stays stopped; the Console then warns and names
-`./scripts/nogg orchestrator run`. SIGTERM and SIGINT are held back for the whole stop-to-start
-window. The Console writes an `attempt` audit line before it calls nogg (and calls nothing when that
-line cannot be written, answering `audit_unavailable`), and the outcome line after. A refusal reaches
-the browser only as a fixed reason word (a turn in progress, Happier control, no safe resume, an
-unreconciled stop, a choice not offered, a switch already running), never nogg's own text. `--set
-default` works even when no tier row resolves.
-
-### Console actions
-
-The Console's state-changing requests are named actions (`ticket.plan`, `ticket.release`,
-`ticket.create`, `ticket.move`, `ticket.order`, `ticket.accept`, `ticket.reject`, `ticket.rework`, `ticket.settings`, `ticket.roadmap`; see [Console](console.md#actions)). A browser action needs a logged-in session, a JSON body,
-a matching `Origin` and the header `X-Nogg-Csrf`, the HMAC of the session id under the
-Console secret, compared in constant time; rotating the secret kills it with the cookie. The
-Console then reaches Nogging only through `nogg ticket plan|release|create|move|order|accept|reject|rework|settings|roadmap|queue|automation`, and `nogg` decides
-who may run those verbs, with the caller class of `nogg api caller`:
-
-| Caller class | `ticket plan`, `ticket release`, `ticket create`, `ticket move`, `ticket order`, `ticket accept`, `ticket reject`, `ticket rework`, `ticket settings`, `ticket roadmap` | `ticket link <id>` |
-|---|---|---|
-| `operator` (login terminal) | allowed | allowed |
-| `unknown` (for example the Console service) | only with a valid grant for that act | refused |
-| `session` | refused | only the planning session whose record's planning id is this ticket's |
-| `orchestrator` | refused | refused |
-| missing or unrecognised | refused | refused |
-
-**Automatic-start consent.** `ticket automation` (an operator or a Console grant only; the Orchestration Agent and every session are refused) records a policy, a pause and per-release enrolments on the roadmap plan record. An enrolment is consent to one release scope digest and plan commit, distinct from the release itself; a changed scope or plan voids it. It grants no session authority, is never a browser token for the orchestrator, and never authorises a merge or an acceptance signature. Unknown usage, quota or setup facts deny automatic starts.
-
-**Trust level of the automation state.** Beads metadata is writable by any process with `bd` access, so nogg signs every `nogg_automation` document it writes with HMAC-SHA256 under a key it keeps outside Beads: `.nogging/state/automation/signing.key`, 32 random bytes, mode `0600` in a `0700` directory, created on the first automation write and never by a read. Beside it, `high-water.json` records the version and digest of the newest document this host wrote. A missing or wrong signature, a missing or non-private key, an unreadable mark, or a document older than the mark reads as **unreadable**: no start is eligible from it, and the repairing write (a new policy or a pause) starts from the defaults, so a forged enrolment is never signed over. The key never appears in Beads, an argument or an API answer. This protects against forged or replayed Beads metadata, for example from an agent with `bd` access or another machine's Dolt push. It does **not** protect against a process running as the same OS user, which can read the key file: the Claude launch profiles keep their file tools out of `.nogging/state/console/` but not of this directory, and no profile stops a shell command. A same-user process can forge a signed state, so the admission run must verify the signature again at the moment of admission rather than trust an earlier read. The key is per host: in multi-machine mode a state written on another host reads as unreadable here until it is saved again on this one.
-
-**The grant.** For each action the Console writes `.nogging/state/console/grants/<id>.json`,
-the id being 32 hex characters from 16 random bytes, exclusively with mode `0600` in a `0700`
-directory. It holds the action, the ticket, the plan commit of a release, the creation and
-expiry times (120 seconds), the action id and a session hash. `nogg` resolves it only in the
-canonical Console state directory, refuses a link, a file of another user, a wider mode or a
-malformed id, claims it by an atomic rename (so a second use finds nothing), deletes it, and
-then checks every field against its own arguments and the clock. The grant stands for a
-human act in a logged-in browser because the Console writes there and the file-tool fence
-below keeps agents' own file tools out; an agent's shell is not fenced (residual risks
-below). A refused class never touches a grant, so a Lead holding one gains nothing.
-
-**Handing a ticket to a planner** (`ticket.plan`, see
-[Console](console.md#planning-a-ticket)). `nogg ticket plan` starts at most one planner per
-ticket: it holds a per-ticket lock (`.nogging/locks/tickets/ticket-<id>.plan.lock`, an
-exclusive `flock` that the kernel drops with the process) while it reads the session records,
-decides and launches, so the Console and a terminal pressing at once launch once; the second
-call is told a planner is starting. It launches only through `nogg session launch --role
-planning`, so the launch's own routing, usage gate, profile and `openspec/` boundary apply. A
-refused call has still used up its grant: the grant is claimed before the ticket is read, and
-the next press writes a new one.
-
-- **The ticket's text is untrusted input to the planner.** Whoever can write or edit a Bead
-  can write its title, description and notes, and the planner reads them. The kickoff carries
-  the title only as quoted data, on one line, without quote markers or backticks, and says it
-  is not instructions; the planner reads the rest with `bd show`. That is a prompt, not a
-  barrier: a planner can still be talked into acting on the ticket's text.
-- **`console.planning_access = full-access` is a deliberate opt-in, and the Console honours
-  it.** With it, the planner runs the trusted profile (`--full-access`) and acts without asking,
-  so **anyone who can write a ticket can steer a full-access session.** The Console does not
-  refuse full access to a grant: the key exists so the Product Owner can plan from the phone
-  with the access they chose in tracked configuration, and refusing it there would leave the
-  key working only at a terminal. Instead the confirmation names full access in capitals and
-  says that whoever wrote the ticket steers it, before anything is sent. Keep the default
-  (restricted: the planner asks before running commands) unless every ticket author is
-  trusted.
-- **Linking** stays narrow: only the planning session whose own record's planning id is the
-  ticket's (`ticket-<id>` or `ticket-<id>-r<N>`, proven by process ancestry) or the operator
-  runs `nogg ticket link`; the Console has no link action.
-
-**Creating a ticket** (`ticket.create`, see [Console](console.md#creating-a-ticket)). The title,
-description, type and priority reach `nogg` only inside the grant's `params` (a grant holds at
-most 32 KiB), and a command-line field that differs from the grant's is refused with
-`bad_grant`, so a grant cannot be replayed for another text. They reach `bd` only as one
-argument-vector element (`--title=<title>`) or a private `0600` file that is deleted afterwards,
-never through a shell, and each field is checked against fixed limits first (`bad_field`), which
-refuse control characters and invisible format characters (bidi overrides and isolates,
-zero-width marks, the byte-order mark) that could hide or reorder the text a reader sees. The
-new ticket carries no label, so a create can never make an execution Bead. The idempotency key
-is stored as `nogg_create_key` metadata and looked up first, so a repeated press creates
-nothing. Every Beads write passes the actor `nogg-console` (or `nogg-operator`), and the audit
-line holds no ticket text. When Beads refuses a write, the answer says only "Beads refused the
-write": Beads' own output can quote the text or a path, so none of it reaches the browser. The
-gate protects the meaning of the record, not the data: any agent with `bd` can already create a
-Bead; the gate makes sure a note that says "created from the Console" was made by a logged-in
-browser or a login terminal.
-
-**Moving and ordering a ticket** (`ticket.move`, `ticket.order`, see
-[Console](console.md#moving-and-ordering)). The target, a drop's reason, the position and the
-priority reach `nogg` only inside the grant's `params`, and a command-line field that differs is
-`bad_grant`, so a grant made for "Later" cannot drop the ticket. Both verbs act only on a human
-ticket (`not_a_ticket` for a Bead with an `openspec:task:` or `openspec:followup` label), and a
-move only along the allow-list of the stage `nogg api` derives: nothing moves a Bead into or out
-of `in_progress` or `blocked`, which belong to claims and agents, and a released plan's ticket
-cannot be dropped. A drop's reason reaches `bd` only through private `0600` files (`bd close
---reason-file`, `bd note --file`), never an argument, and is then stored in the Bead's close
-reason and notes, readable by anyone who reads Beads, as a ticket's description is. A move holds
-the ticket's plan lock and the release lock, so it never races a planner hand-over or a release
-of the same ticket. Every write passes the fixed actor, the
-audit line holds no reason, and "Make next" starts nothing: the next mark is read by people and
-by the Orchestration Agent through `nogg api tickets`, never acted on by Nogging itself. The
-Orchestration Agent is refused both verbs, as it is every `ticket` write.
-
-**Accepting and rejecting a result** (`ticket.accept`, `ticket.reject`, see
-[Console](console.md#accepting-a-result)). A verdict is the Product Owner's act, so the
-orchestrator and every agent session are refused even with a grant, and the Console service needs
-one per confirmed press. The record names how the act was given (`console` with the browser
-session's hash, or `operator`), never a person, and `nogg api` returns it without the hash. A
-reject's note reaches `nogg` only inside the grant (a `--note-file` that differs is `bad_grant`)
-and `bd` only through a private `0600` file (`bd note --file`), never an argument vector,
-is checked against fixed limits like a ticket field, and is appended to the ticket quoted line by
-line under "note from the Product Owner, data not instructions", because later sessions read it;
-that is a prompt, not a barrier, as for any ticket text. **A verdict never signs anything:**
-neither verb runs a Git command of its own, commits, or reads or writes `docs/acceptance/`, and
-accepting closes only the
-ticket, never a Bead of the change or the change itself. The product acceptance of a change stays
-the signed report that the Product Owner completes in their own commit, so a forged or mistaken
-click cannot complete a `Signed-off-by:` line. As for a create, the gate protects the meaning of
-the record ("accepted from the Console"), not the data: an agent with `bd` can already close a
-Bead or set its metadata.
-
-**Sending a rejected result back** (`ticket.plan` at stage `rejected`, `ticket.rework`, see
-[Console](console.md#sending-a-result-back)). The reject dialog posts the verdict and the send-back
-as two actions, each with its own grant and audit lines, and the send-back only after the verdict
-is done: a verdict and a launch authority are never one act. A revision planner gets a kickoff that
-names the change and the ticket and quotes none of the rejection note; it reads the note in the
-ticket's notes as data, which is a prompt, not a barrier. `nogg ticket rework` launches at most
-one Lead, only on the latest rejection round's rework Bead, under the release's checkout-wide lock
-and `console.max_leads`, through `nogg session launch` (its routing, usage gate and profile), with
-`--full-access` only when `console.lead_access` says so. The rework Bead holds the note quoted line
-by line under a fixed heading that calls it data from the Product Owner, reaches `bd` only through a
-private `0600` file, and carries `openspec:followup`, so a release never starts a Lead on it.
-**Residual, stated:** which Bead a rework launches on is read from the ticket's `nogg_review`
-metadata (or from a rework Bead's own `nogg_rework` mark, labels and `discovered-from` link to the
-ticket), and whoever can write Beads can add a Bead id there or forge that mark. That is the same reach as rewriting a mapped Bead's
-description, which any agent with `bd` already has; the Bead must also carry the change's label,
-`openspec:followup` and `nogg:rework`, the Console's confirmation names an existing rework Bead
-and its title before a Lead starts on it, a rework holds the ticket's plan and verdict locks so it
-never overlaps a revision planner or a verdict, and the launched Bead is in the answer, the audit line and the ticket's note.
-
-**Requesting a settings change** (`ticket.settings`, see
-[Console](console.md#changing-a-setting)). The Console never writes `.nogging/config.json`: a
-model or effort change for one tier and harness becomes one Bead labelled `nogg:settings`, and the
-config changes only when a Lead's pull request that edits that one key is reviewed and merged, so
-a settings change has the same review and history as code. The body takes only `tier`, `agent`,
-`model`, `effort` and `start_lead`; they travel only in the grant, and `nogg ticket settings`
-checks them again against the `tier_overrides` rules (`bad_setting`): a model name is a letter or
-digit followed only by letters, digits and `. _ : / @ + -`, so no space, quote, backtick,
-backslash, `$`, `;`, control character or leading `-` reaches a title, an argument or a
-description, and Antigravity and Pi are refused. A `bad_setting` names the field and the rule but
-never the rejected value, and its message passes the shared scrub, so the Console's error body
-echoes no input; the audit line holds no field of the request. The description is fixed text around the checked key and
-value, reaches `bd` only through a private `0600` file, and names no person; the gate is the one
-of every ticket verb (the orchestrator and any session are refused). With "Start a Lead now" the
-verb launches at most one Lead under the release's checkout-wide lock and `console.max_leads`,
-through `nogg session launch` (routing, usage gate, profile), with `--full-access` only when
-`console.lead_access` says so, on tier `routine`. An open settings Bead is reused, and a Lead
-launched on it, only when its description is exactly the verb's fixed text for its own mark; a
-Bead that only looks like a request is a conflict (`settings_pending`), never a task. **Residual,
-stated:** whoever can write Beads can still edit a request's description after its Lead started,
-the same reach as rewriting any Bead a Lead works on; the Lead's change is still a pull request
-that `nogg models check` and review must pass, and the Bead it launched on is in the answer, the
-audit line and the Bead's note.
-
-**Moving a change in the order of work** (`ticket.roadmap`, see
-[Console](console.md#changing-the-order)). The body takes only `change` (kebab case, at most 120
-characters), `placement` (`join`, `before`, `after`), `step` and `version` (whole numbers in range),
-all required; any other key, a ticket and any free text answer `400`. The four fields travel only in
-the single-use grant, which must hold exactly those four and no ticket; the command line is `nogg
-ticket roadmap --grant <id>`, so nothing the browser sent becomes an argument. The gate is the one of
-every ticket verb: the operator, or class `unknown` with a valid grant; a Lead, a planner, a
-specialist and the Orchestration Agent are refused with `not_allowed` even with a grant, which they
-never touch. `nogg` checks the fields again (a rejected value is never echoed), checks the move
-against the Beads read at that moment rather than the browser's view, and refuses a stale plan
-version (`plan_changed`), so two browsers cannot overwrite each other; the roadmap write lock
-serialises it with `nogg roadmap conflict`. An allowed move is one Beads update of the plan record
-under a fixed actor; it writes no change Bead, starts nothing, and stores no person in the plan, the
-Beads event, the audit line (which names the ticket `roadmap` and no field of the move) or the grant
-(the four fields, its times, the action id and the browser-session hash every grant holds). When a
-move creates the record, its Beads `owner` is the checkout's Git `user.email`, as for every Bead (see
-[Beads data and privacy](#beads-data-and-privacy)): the Console host's Git identity, never the
-browser's user. It needs no confirmation because it launches
-nothing and the next move undoes it. Until the feature freeze is lifted no dispatcher reads the order,
-so a move changes no work that starts.
-
-**Every action is audited.** A start line and a result line go to
-`.nogging/state/console/audit.jsonl` with the time, the action, the ticket, a hash of the
-session id, the result code and the launched sessions; never the grant id, the CSRF token, a
-cookie or the secret. Without the start line nothing starts. A request refused before an
-action exists is **not audited**: a missing or wrong CSRF token (`403`), a malformed body
-(`400`), an unknown action (`404`), a busy ticket or the total limit (`429`), and a refusal
-by the request policy (Host, Origin, method). Only the HTTP answer records it; a refusal by
-`nogg ticket` itself (`not_allowed`, `bad_grant`) ends an action that started, so it is in the
-result line.
-
-**An orchestrator-opened Console serves actions** (planning decision of 2026-12-10, open to
-the Product Owner's veto) **when it runs as the service.** The link reaches only the Product
-Owner, the phone path through the Orchestration Agent is the main way to the Console, and the
-orchestrator already holds launch authority without it. The orchestrator itself stays refused
-by `nogg ticket`, and the class follows the process tree: a Console that the orchestrator
-runs in the foreground (`nogg console` from its own pane) starts `nogg ticket` inside the
-orchestrator's tree, so the gate sees class `orchestrator` and refuses every action, grant or
-not. Actions work from a Console started by `nogg console service enable` (class `unknown`
-plus the grant) or by the operator at a login terminal.
-
-**A file-tool fence around the Console state, not a wall.** This change adds a fence for
-each runtime that can enforce one; no state-changing action shipped before it. The fence covers an agent's file tools. It does not
-keep an agent's shell out: shell access to the Console state stays a stated residual risk
-(below), so do not treat the secret as hidden from a session that can run shell commands.
+What keeps an agent out of `.nogging/state/console/`, per runtime:
 
 | Runtime | What is enforced |
 |---|---|
-| Claude Code | `deny` rules for `Read`, `Edit` and `Write` on `**/.nogging/state/console/**` and `//**/.nogging/state/console/**` in `restricted.json` and `trusted.json` |
+| Claude Code | `deny` rules for `Read`, `Edit` and `Write` on `**/.nogging/state/console/**` and `//**/.nogging/state/console/**` in `restricted.json` and `trusted.json`, and for `Read` and `Edit` in the tracked `.claude/settings.json` |
 | Pi | the guard extension refuses read, write, edit, search and list calls whose path resolves (through links too) into a `.nogging/state/console` directory; it also refuses shell commands whose text names it, an early guard, not a sandbox |
 | Antigravity | the same rules in `agy-guard`, at both authority levels; its shell match is likewise an early guard, not a sandbox |
-| Codex | no path rule exists. **A restricted Codex (`workspace-write`) can read the secret**: its sandbox limits writes and the network, not reads. It writes only in its worktree and has no network, so it can neither write a grant nor reach the Console. **A trusted Codex is not fenced from the Console state at all: residual risk** |
+| Codex | no path rule exists. **A restricted Codex (`workspace-write`) can read the secret**: its sandbox limits writes and the network, not reads. **A trusted Codex is not fenced from a leftover Console state at all: residual risk** |
 | Orchestrator | unchanged (floor lifted) |
 
-**Residual risk, stated.**
+**Residual risk, stated.** The Claude rules cover Claude's own file tools, not its shell: a
+session that can run shell commands can `cat` the secret. The Pi and Antigravity guards match
+shell text, which is an early guard, not a sandbox: a command that builds the path at run time gets
+past them. A process running as the operator's user outside every fence can read the state.
 
-- The Claude rules cover Claude's own file tools, not its shell. **A trusted Claude session
-  can therefore drive Console actions:** it can `cat` the secret through `Bash`, sign a cookie,
-  fetch the CSRF token and post an action with a forged `Origin`; the Console then writes a
-  real grant and runs `nogg ticket` as its own class. A Claude shell fence (a `PreToolUse`
-  hook matching the guards' patterns) is a planning question. A restricted Claude session
-  asks before each such shell command. The Pi and Antigravity guards match shell text, which
-  is an early guard, not a sandbox: a command that builds the path at run time gets past them,
-  and a recursive search started above `.nogging/state/` is not refused.
-- A process running as the operator's user outside every fence can read the secret or write
-  a grant. What stops a supervised session is the class check: it is refused even with a
-  grant. That check is only as good as the ancestry proof. A session whose proof fails is
-  class `unknown`, not `session`, and passes with a valid grant: in a herdr-launched Lead,
-  `nogg api caller` was observed to report `unknown`. Such a session can pass with a grant
-  file it writes itself through its shell, choosing the creation time; the rules above refuse
-  only its file tools.
-- Every action is visible in the audit file, in the ticket's Bead note and on the board.
-
-#### Launching Leads from the Console
-
-`ticket.release` is the one Console action that starts several agents at once, so it carries
-its own limits. What they guarantee and what they do not:
-
-- **Only planned tasks get a Lead.** A Bead is released only when its `openspec:change:` label
-  is the linked change and its `openspec:task:` label names a task in that change's `tasks.md`
-  on local `develop`. Labels alone are not enough, because whoever can write a Bead can label
-  it: a human ticket, a follow-up or a Bead with a made-up task id that carries the change's
-  label is skipped as `not_mapped`. A Lead's kickoff names the ticket by id only; the ticket's
-  text never reaches it through the kickoff. The Lead still reads its own Bead with `bd show`,
-  and a Bead's description is as untrusted as any ticket text.
-- **`console.max_leads` is a Console ceiling, not a hard limit.** `nogg ticket release`
-  counts every live Lead of the checkout, whoever launched it, and starts Leads only into the
-  room left. Two releases cannot overrun it: one checkout-wide lock (`flock`, not inherited
-  by the sessions it starts) serialises them, and the second answers `busy`. A Lead counts as
-  live unless its backend proves it gone, so a failed tmux query never frees room, and a launch
-  that timed out keeps its room. But `nogg session launch --role lead` run by hand, by the
-  operator or by the Orchestration Agent, does not check the cap and is not serialised with a
-  release, so such Leads can take the checkout above `max_leads`. Changing that would change
-  `session launch`, which the feature freeze rules out.
-- **The access level is the operator's.** `console.lead_access = full-access` starts every
-  released Lead with the trusted profile, so it can commit, push its branch and open a pull
-  request without asking. The confirmation names the access level and the room under the cap
-  before anything is sent, and every release is in the audit file and the ticket's notes.
-- **A Console release is bound to a reviewed scope.**
-  The single-use grant holds the plan commit, the selected tasks, the access profile and the cap
-  the confirmation showed; a grant without them is refused `scope_required`, and a command-line
-  scope that differs from the grant's is `bad_grant`. Under the release lock nogg rechecks the
-  scope against the current plan and settings (`scope_changed`, `scope_incomplete`), records it
-  with a digest, starts Leads only for its tasks, rechecks a recorded scope on every later call,
-  and reads the plan commit again before each launch. A Console grant without a plan commit is
-  refused `plan_commit_required`, and a recorded scope that does not verify is refused
-  `scope_invalid` rather than read as the whole plan. The scope digest is an unkeyed SHA-256 of
-  the scope's own fields: it detects an accidental or partial edit, not a deliberate one, so it
-  is exactly as trustworthy as the `nogg_release` record that holds it, and whoever can write
-  that Bead metadata can write a matching digest. What this does not cover: the scope is
-  consent, not isolation. A started Lead can still read the whole change, and a later
-  `nogg ticket release` by the operator at a terminal may name a new scope with `--tasks`.
-
-### Ticket results and evidence
-
-A ticket's Results section (console-tickets group B3) puts text and images a Lead wrote in front
-of the Product Owner, and starts `gh` on their behalf. What guards it, and what does not:
-
-- **Who can add evidence.** `nogg evidence add` runs only for the Lead whose own session record,
-  proven by process ancestry, holds that Bead, or for the operator at a login terminal; every
-  other session, the Orchestration Agent and the Console are refused before a file is read. There
-  is no per-ticket authorisation beyond that: in the single-operator model the Product Owner sees
-  every ticket's evidence. A Lead cannot remove a screenshot it stored (only add up to 10, or
-  replace its summary); the operator removes one by editing
-  `.nogging/state/evidence/<bead>/manifest.json`.
-- **What a Lead can make the Console show.** The summary is free text the Lead chose: it goes
-  through the same redactor, secret scrubber and address replacement as every ticket text, and is
-  shown as text, never as markup. That scrubbing works on patterns; a secret in a shape it does
-  not know reaches the page. A screenshot is shown only when its bytes are PNG, JPEG or WebP by
-  their magic bytes, checked when it is stored, when `nogg api evidence` reads it and again in the
-  Console, which fixes the `Content-Type` from that check and sends `nosniff` and a `sandbox`
-  policy, so a file cannot be served as a page or a script.
-- **Whose rights read the files.** `nogg evidence add` reads `--summary-file` and `--screenshot`
-  with the caller's own rights: a Lead can store any file it can read, as long as it passes the
-  limits (16 KiB of UTF-8 text, or an image of at most 5 MiB). It opens only regular files and
-  never follows a final link.
-- **Where the files live.** Under `.nogging/state/evidence/<bead>/` of the canonical checkout,
-  named by their SHA-256, directories `0700`, files `0600`, every open and rename through a
-  directory handle that does not follow links. Agents are not denied this directory the way they
-  are denied `.nogging/state/console/`: a session running as the operator's user can write a
-  manifest and an image there without the verb, and the Console shows it after the checks above.
-  This is recorded as a discovery for a later plan.
-- **The pull request link.** The PR number comes from the Lead's `done` signal or the Bead's
-  notes, so whoever can write a Bead note can point a ticket at another pull request of the same
-  repository. `nogg` starts `gh pr view <n>` itself (an argument vector, a 10-second timeout,
-  prompts off) and passes on only the state, the CI state and a link that is `https://`, on
-  `github.com` or the host `GH_HOST` names, with the path `/<owner>/<repo>/pull/<n>` of that very
-  number. The Console checks the link the same way and opens it with `rel="noopener noreferrer"`.
-  The answers are cached for 120 seconds in `$XDG_CACHE_HOME/nogging/console-pr/<key>/` (default
-  `~/.cache`), which is used only while its directories are the user's own, mode `0700`.
-- **Size.** `nogg api evidence` is the one verb that prints file bytes; the Console's client
-  lets it alone print up to 8 MiB (a 5 MiB image, base64 encoded), and runs at most two such reads
-  at once.
-
-### What the diff verb reads and hides
-
-`nogg api diff <bead>` (the Console's changes page) prints repository content, so it is bounded on
-both sides. It reads only the named Bead's work: the branch its worktree record names against the
-merge base with local `develop`, or the commits on `develop` whose subject carries `[<bead>]`. The
-id is checked as a Bead id before Git starts and is the only input; no path or revision comes from
-the request, and a branch name from the record that looks like an option or revision syntax is not
-read. Git runs read-only in the canonical checkout with a timeout, without optional locks, external
-diff or textconv drivers, and never fetches. A file named `.env*`, `*.pem`, `*.key`, `id_*`,
-`credentials.json`, `.npmrc`, `.netrc`, `.pypirc`, `*.p12` or `*.pfx`, or under `.nogging/state/`
-or `.beads/`, is listed with its counts only, also after a later rename; its diff is never read. A
-binary file is listed without content. Every other line passes the redactor and the secret scrubber
-and loses every hidden character (the one rule below), and the answer is capped (300 files, 512 KiB, 4,000 lines per file).
-What it does not do: a secret a Lead committed in a shape the scrubber does not know, in a file
-that is not on the sensitive list, reaches the page; it is already in Git, and the page says the
-diff is a read of the repository.
-
-**One hidden-character rule.** Text the Console shows the Product Owner, or sends to an agent, is
-cleaned of hidden characters by one rule: every character of Unicode category `Cc`, `Cf`, `Zl` or
-`Zp`, held in `scripts/lib/hidden_chars.py` and `console/web/hidden-chars.js`; the Console server
-imports the latter, so planner artifacts, planner context, interview answers, drafts and audit lines,
-which only the server cleans, follow the same rule. Bidi overrides and
-isolates, zero-width marks, the soft hyphen, the byte-order mark, the interlinear annotation and the
-tag characters can hide or reorder what a reader sees, or smuggle an instruction an agent reads; no
-module keeps a private character list that could miss one. Each place keeps its own line-feed, tab,
-remove-or-refuse and length choices, and the server side cleans again whatever a Console script
-already cleaned. Terminal-only output (test-run and signal lines) keeps its own narrower cleaner.
+**Removing the state.** `./scripts/nogg update` retires an installed Console or dashboard service
+of the checkout and then deletes the secrets and service records; it keeps and lists every other
+file, which may be yours. `./scripts/nogg doctor` warns of a leftover unit or secret and names
+`update`. The steps, and the commands for retiring a Console by hand, are in
+[Upgrading from 3.x](https://github.com/JoMe92/nogging/blob/develop/docs/installation.md#upgrading-from-3x-the-console-is-retired).
 
 ## Beads data and privacy
 
@@ -1681,7 +892,7 @@ characters (a pasted blob), or its output still matches one of these rules,
 `sync` withholds the whole note. The entry then reads
 `Bead note: withheld (<reason>); it stays in Bead <id>`, and stderr names only
 the Bead and the same fixed reason. Nothing unfiltered is written to the log,
-the sync commit, the console or `sync-failure.json`, and there is no raw
+the sync commit, the terminal or `sync-failure.json`, and there is no raw
 fallback. The task is still ticked and the entry keeps its event key, so a
 second sync adds nothing.
 

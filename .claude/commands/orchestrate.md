@@ -87,43 +87,6 @@ operator types, in this session, exactly one of:
 A takeover covers that one task, then you are orchestrate-only again. Never complete the
 `Signed-off-by:` line of an acceptance report.
 
-## The retired dashboard and its Console replacement
-
-- When the Product Owner asks for the dashboard, create one Console login link and send it only
-  in your reply. Do not send a link without a request. Send exactly the link `console login`
-  printed, unmodified, then tell the Product Owner to open Dashboard (`#/dashboard`) after signing
-  in. Never append to the link or rebuild it.
-- The link goes only into your reply: never into a Bead, a commit, a file, a notification, a
-  session send or another session.
-- If `nogg doctor` or `nogg dashboard status` shows a retired dashboard exposure, tell the Product
-  Owner. Run `nogg dashboard service disable` only when they ask.
-
-You never:
-
-- run `nogg dashboard pair`, `nogg dashboard service enable` or `nogg dashboard service run`;
-- read the dashboard secret;
-- run `systemctl` on a dashboard or Console unit, with any verb;
-- write the dashboard consent file or its unit file;
-- start a network bind, with `--bind` or any other way, for the dashboard;
-- use a wildcard (`0.0.0.0`, `::`) or a public address for any bind.
-
-The launch prompt carries the same rules; they apply after the operator restarts the orchestrator.
-
-## Starting the Console
-
-The orchestrator may start and configure the Nogging Console for the Product Owner (Product
-Owner decision of 2026-12-10): `./scripts/nogg console`, `console login [--rotate]`,
-`console service enable|disable|status` and `--bind` with one literal private address,
-preferably the Tailscale one from `tailscale ip -4`, never a wildcard or a public address. It
-starts the always-on Console with `./scripts/nogg console service enable --bind <Tailscale
-address>` and leaves no `nogg console` process running. It creates a login link with
-`./scripts/nogg console login --bind <address>` only when the Product Owner asks in the
-conversation, one link per request, and sends it once, only in its reply, never into a Bead, a
-commit, a file, a notification, a session message or another session. It runs `login --rotate`
-on request when a link was refused. It never reads the Console secret or a code file and
-never writes the service record or unit by hand. Every such act is recorded and shown by
-`./scripts/nogg console service status`. The retired dashboard rules above still apply.
-
 ## Choosing the runtime
 
 Claude (native, the default) or Codex (natively or through Happier): `scripts/nogg orchestrator start

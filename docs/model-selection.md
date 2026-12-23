@@ -129,8 +129,7 @@ checkout, so an override applies to launches run from a checkout that carries it
   `project`, or null for the effort of Antigravity), `table_model` (only for an
   overridden model) and `table_effort`; the unfiltered JSON stays the shipped
   table. `models check` also prints the override count, an entry with both keys
-  counting once. `nogg api routing` reports the same sources (see
-  [the Console API](console-api.md)).
+  counting once.
 - **Doctor.** `doctor` adds two NOTEs, never failures: a malformed block (tier
   launches refuse until fixed) and an override equal to the installed table's
   value (it can be removed). Model-drift NOTEs are computed from the table
@@ -316,8 +315,6 @@ row for any provider ID Pi knows:
   model with a `provider` skips the walk as well.
 - **Visibility.** `nogg models --agent pi` prints per tier the order, every row
   with its source and the provider a launch would use now with its readiness.
-  The `nogg api routing` models answer carries each Pi tier's `order` and
-  `rows` and probes nothing.
 - **Doctor.** For every provider a Pi tier may use (the default rows, the
   project order and rows, routed Pi entries) `doctor` runs `pi auth check
   --provider <p> --no-refresh`, bounded to 10 s, and prints a NOTE, never a

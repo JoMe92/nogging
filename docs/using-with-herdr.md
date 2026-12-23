@@ -166,7 +166,7 @@ no `--remote`/`--machine` endpoints, and no remote access.
 
 ### Live byte log recorder and writer
 Because herdr does not have an exact equivalent of tmux `pipe-pane`, the herdr
-backend captures console output through `scripts/session-pty-recorder` piped to
+backend captures terminal output through `scripts/session-pty-recorder` piped to
 `scripts/session-log-writer`:
 - **Inner PTY recorder:** `scripts/session-pty-recorder` is written using Python standard
   library modules (`pty`, `select`, `termios`, `signal`). It allocates an inner PTY,

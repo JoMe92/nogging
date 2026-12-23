@@ -143,17 +143,22 @@ for name in ("communication-model", "daily-workflow"):
     require(found is not None and (int(found.group(1)), int(found.group(2))) == diagram_size.get(f"guide-{name}.png"),
             f"home.html shows guide-{name}.png without matching size and alt text")
 
-# The retired dashboard (console-dashboard TASK-CDB-006): no link points at a heading the short
-# dashboard page or the security model no longer has.
+# t3-remove-console (TASK-T3R-010): no page links to a Console or dashboard page or to a security
+# model heading that left with them.
 def slug(heading):
     return re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
-anchors = {name: {slug(h) for h in re.findall(r"^#+ (.+)$", (docs / name).read_text(), re.M)}
-           for name in ("dashboard.md", "security-model.md")}
+security_anchors = {slug(h) for h in re.findall(r"^#+ (.+)$", (docs / "security-model.md").read_text(), re.M)}
+removed_pages = ("console", "console-api", "console-design-system", "dashboard")
+for name in removed_pages:
+    require(not (docs / f"{name}.md").exists(), f"docs/{name}.md is back")
 for page in sorted(docs.rglob("*.md")) + [docs.parent / "README.md"]:
-    for target, anchor in re.findall(r"\]\((?:[\w./-]*/)?(dashboard\.md|security-model\.md)#([\w-]+)\)", page.read_text()):
-        if page.name == target or target != "dashboard.md" and "dashboard" not in anchor:
-            continue
-        require(anchor in anchors[target], f"{page.name} links to removed heading {target}#{anchor}")
+    body = page.read_text()
+    for name in removed_pages:
+        require(not re.search(r"\]\((?:[\w./-]*/)?" + re.escape(name) + r"\.md[#)]", body),
+                f"{page.name} links to the removed page {name}.md")
+    for anchor in re.findall(r"\]\((?:[\w./-]*/)?security-model\.md#([\w-]+)\)", body):
+        if page.name != "security-model.md" and ("console" in anchor or "dashboard" in anchor):
+            require(anchor in security_anchors, f"{page.name} links to removed heading security-model.md#{anchor}")
 
 if errors:
     for error in errors:
