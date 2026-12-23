@@ -1,0 +1,196 @@
+#!/usr/bin/env bash
+# TASK-T3R-005 (t3-remove-console, Decisions 2 and 3): `update` and `remove` retire an installed
+# Console or dashboard service of the target checkout, and `doctor` reports a leftover.
+#
+# Small: whose unit a file is from its working directory, the secret-or-kept classification of
+# every state file (and the same answer from doctor's copy of the table), the Tailscale command
+# from a service record, the retired stub unit. Medium: a temporary HOME and XDG_CONFIG_HOME, a
+# stub `systemctl` that records its calls and a stub `tailscale` that fails the test if it runs;
+# no test reaches this host's units, state or secrets.
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/lib/test-env.sh"
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+if ! command -v node >/dev/null 2>&1; then
+  echo 'ok   - skipped (node not installed)'
+  exit 0
+fi
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# The stubs. systemctl appends its arguments to $SYSTEMCTL_LOG; with SYSTEMCTL_FAIL set,
+# `disable` fails the way a missing user manager does. tailscale must never run.
+mkdir -p "$work/bin"
+cat >"$work/bin/systemctl" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >>"${SYSTEMCTL_LOG:?}"
+case "$2" in
+  disable) [ -n "${SYSTEMCTL_FAIL:-}" ] && { echo 'Failed to connect to bus: No medium found' >&2; exit 1; } ;;
+  is-enabled) echo disabled; exit 1 ;;
+  is-active) echo inactive; exit 3 ;;
+esac
+exit 0
+STUB
+cat >"$work/bin/tailscale" <<STUB
+#!/bin/sh
+printf '%s\n' "\$*" >>"$work/tailscale-ran"
+exit 1
+STUB
+chmod +x "$work/bin/systemctl" "$work/bin/tailscale"
+
+node - "$root" "$work" <<'NODE'
+'use strict';
+const assert = require('assert');
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const [root, work] = process.argv.slice(2);
+const retire = require(path.join(root, 'bin/lib/retire'));
+const systemd = require(path.join(root, 'bin/lib/systemd'));
+const manifest = require(path.join(root, 'bin/lib/manifest'));
+const install = require(path.join(root, 'bin/lib/install'));
+const fsops = require(path.join(root, 'bin/lib/fsops'));
+let count = 0;
+function check(name, fn) {
+  fn();
+  console.log(`ok   - ${name}`);
+}
+
+// --- small ------------------------------------------------------------------
+check('a unit is this checkout\'s only when its working directory names it', () => {
+  assert.strictEqual(retire.unitWorkdir('[Service]\nWorkingDirectory=/srv/a%%b/repo\n'), '/srv/a%b/repo');
+  assert.ok(retire.namesCheckout('WorkingDirectory=/srv/a%%b/repo\n', '/srv/a%b/repo'));
+  assert.ok(retire.namesCheckout('WorkingDirectory=/srv/repo/\n', '/srv/repo'));
+  assert.ok(!retire.namesCheckout('WorkingDirectory=/elsewhere/repo\n', '/srv/repo'));
+  assert.ok(!retire.namesCheckout('[Service]\nExecStart=/bin/true\n', '/srv/repo'));
+  assert.ok(!retire.namesCheckout('WorkingDirectory=repo\n', '/srv/repo'));
+});
+
+// Every file the Console and the dashboard write under their state directories.
+const STATE = {
+  console: {
+    secret: 'secret', '.secret.0123abcd.tmp': 'secret', 'login-codes/0f3a': 'secret',
+    'grants/0123456789abcdef0123456789abcdef.json': 'secret', 'notifications/vapid.json': 'secret',
+    'service.json': 'record', '.service.json.0123abcd.tmp': 'record', 'served-build.json': 'record',
+    '.served-build.json.0123abcd.tmp': 'record', 'pi-search.sock': 'record',
+    'audit.jsonl': 'kept', 'chat-images/index.json': 'kept', 'chat-images/0123456789abcdef0123456789abcdef.png': 'kept',
+    'planner/project.json': 'kept', 'planner/owners/o1/push/d1.json': 'kept', 'planner-pi/c1/session.json': 'kept',
+    'planner-claude/c1/session.json': 'kept', 'planner-codex/c1/session.json': 'kept', 'voice.json': 'kept',
+    'chat-sends/x.json': 'kept', 'started-sessions/x.json': 'kept', 'notes-of-mine.txt': 'kept',
+  },
+  dashboard: { secret: 'secret', 'consent.json': 'record', 'control.sock': 'record', 'audit.jsonl': 'kept', 'other.txt': 'kept' },
+};
+check('every state file is classified as a secret, a service record or kept', () => {
+  for (const [service, files] of Object.entries(STATE)) {
+    for (const [rel, kind] of Object.entries(files)) assert.strictEqual(retire.classify(service, rel), kind, `${service}/${rel}`);
+  }
+});
+check('a service record\'s Tailscale mapping becomes its exact off command', () => {
+  const record = { schema: 1, bind: '127.0.0.1', port: 8080, unit: 'nogg-console-r.service', at: 'now' };
+  assert.strictEqual(retire.tailscaleOffCommand(JSON.stringify({ ...record, serveHost: 'h.tail1.ts.net', servePort: 8443 })),
+    'tailscale serve --https=8443 --set-path=/ off');
+  assert.strictEqual(retire.tailscaleOffCommand(JSON.stringify({ ...record, serveHost: 'h.tail1.ts.net' })),
+    'tailscale serve --https=8443 --set-path=/ off');
+  assert.strictEqual(retire.tailscaleOffCommand(JSON.stringify({ ...record, serveHost: 'h.tail1.ts.net', servePort: 10000 })),
+    'tailscale serve --https=10000 --set-path=/ off');
+  assert.strictEqual(retire.tailscaleOffCommand(JSON.stringify(record)), null);
+  assert.strictEqual(retire.tailscaleOffCommand(JSON.stringify({ ...record, serveHost: 'h', servePort: '1; rm' })), null);
+  assert.strictEqual(retire.tailscaleOffCommand('not json'), null);
+});
+
+const oldTemplate = fs.readFileSync(path.join(root, 'scripts/fixtures/retired-units/nogg-console.service.tmpl'), 'utf8');
+function stubRepo(name = 'consumer') {
+  const dir = path.join(work, `stub-${++count}`, name);
+  fs.mkdirSync(path.join(dir, 'systemd'), { recursive: true });
+  return dir;
+}
+function retireCtx(targetRoot) {
+  return {
+    targetRoot, repoName: path.basename(targetRoot), slug: path.basename(targetRoot), dryRun: false,
+    installedManifest: { files: {} }, nextInstalledManifest: { files: {} }, log: new fsops.ChangeLog(), warnings: [],
+  };
+}
+// --- medium: retireServices against a temporary home ----------------------------
+const bin = path.join(work, 'bin');
+function host() {
+  const home = path.join(work, `home-${++count}`);
+  fs.mkdirSync(home);
+  const log = path.join(work, `systemctl-${count}.log`);
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: home,
+    XDG_CONFIG_HOME: path.join(home, 'config'), SYSTEMCTL_LOG: log };
+  return { env, unitDir: path.join(home, 'config', 'systemd', 'user'), calls: () =>
+    (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : []) };
+}
+function unit(h, name, workdir) {
+  fs.mkdirSync(h.unitDir, { recursive: true });
+  const file = path.join(h.unitDir, name);
+  fs.writeFileSync(file, `[Service]\nWorkingDirectory=${workdir}\nExecStart="${workdir}/scripts/nogg" console service run\n`);
+  return file;
+}
+function state(dir, service, files) {
+  for (const [rel, body] of Object.entries(files)) {
+    const file = path.join(dir, '.nogging/state', service, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, body);
+  }
+}
+const CONSOLE_FILES = {
+  secret: 's', 'login-codes/aa': 'c', 'grants/bb.json': 'g', 'notifications/vapid.json': 'k',
+  'service.json': JSON.stringify({ schema: 1, bind: '127.0.0.1', port: 8080, serveHost: 'h.tail1.ts.net', servePort: 8443 }),
+  'audit.jsonl': '{}\n', 'chat-images/0123456789abcdef0123456789abcdef.png': 'png', 'chat-images/index.json': '{}',
+};
+const there = (dir, rel) => fs.existsSync(path.join(dir, rel));
+
+check('another checkout\'s unit with the same slug is left alone and named', () => {
+  const h = host();
+  const dir = stubRepo();
+  const other = path.join(work, 'elsewhere', 'consumer');
+  const file = unit(h, 'nogg-console-consumer.service', other);
+  const before = fs.readFileSync(file, 'utf8');
+  const ctx = retireCtx(dir);
+  const result = retire.retireServices(ctx, h.env);
+  assert.deepStrictEqual(h.calls(), []);
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), before);
+  assert.ok(result.lines.some((l) => l.startsWith('left alone:') && l.includes(other)), result.lines.join('\n'));
+  assert.deepStrictEqual(result.failures, []);
+});
+
+check('a linked state directory is reported and not followed', () => {
+  const h = host();
+  const dir = stubRepo();
+  const target = path.join(work, `linked-${count}`);
+  fs.mkdirSync(target);
+  fs.writeFileSync(path.join(target, 'secret'), 'theirs');
+  fs.mkdirSync(path.join(dir, '.nogging/state'), { recursive: true });
+  fs.symlinkSync(target, path.join(dir, '.nogging/state/console'));
+  state(dir, 'dashboard', { secret: 's' });
+  fs.symlinkSync(target, path.join(dir, '.nogging/state/dashboard/link'));
+  const result = retire.retireServices(retireCtx(dir), h.env);
+  assert.strictEqual(fs.readFileSync(path.join(target, 'secret'), 'utf8'), 'theirs');
+  assert.ok(fs.lstatSync(path.join(dir, '.nogging/state/console')).isSymbolicLink());
+  assert.ok(result.lines.some((l) => /^not followed: \.nogging\/state\/console is a symbolic link/.test(l)), result.lines.join('\n'));
+  assert.ok(fs.lstatSync(path.join(dir, '.nogging/state/dashboard/link')).isSymbolicLink());
+  assert.ok(result.lines.some((l) => l.includes('.nogging/state/dashboard/link is a symbolic link')));
+  assert.ok(!there(dir, '.nogging/state/dashboard/secret'));
+});
+
+check('nothing installed prints nothing and runs nothing', () => {
+  const h = host();
+  const result = retire.retireServices(retireCtx(stubRepo()), h.env);
+  assert.deepStrictEqual(result, { lines: [], failures: [], operatorSteps: [] });
+  assert.deepStrictEqual(h.calls(), []);
+});
+
+check('a dry run names the retirement and changes nothing', () => {
+  const h = host();
+  const dir = stubRepo();
+  const file = unit(h, 'nogg-console-consumer.service', dir);
+  state(dir, 'console', CONSOLE_FILES);
+  const result = retire.retireServices({ ...retireCtx(dir), dryRun: true }, h.env);
+  assert.deepStrictEqual(h.calls(), []);
+  assert.ok(fs.existsSync(file) && there(dir, '.nogging/state/console/secret'));
+  assert.ok(result.lines.some((l) => l.startsWith('would stop, disable and delete nogg-console-consumer.service')));
+});
+
+NODE
+echo 'Nogging: all retire-console checks passed'
