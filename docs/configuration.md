@@ -9,7 +9,7 @@ the table says otherwise; an absent key takes the default shown.
 `templates/nogging-config.json` and `update` preserves the values you changed.
 Keys the scaffold does not write (most of the session and usage keys) are read
 with the default shown, so add one only when you want a different value. The
-keys are grouped as identity and personas, sync, sessions, the Console, models, usage,
+keys are grouped as identity and personas, sync, sessions, models, usage,
 multi-machine, agent state and work sizing. The commands that read them are described in the
 [command reference](commands.md).
 
@@ -77,21 +77,6 @@ behind them.
 
 Timing keys outside their accepted range, booleans and non-numeric values are
 refused by name.
-
-## Console
-
-The `console` object sets what the Console's ticket actions may start. Only the operator sets
-it, in `.nogging/config.json`; `nogg ticket plan|release` read it, `nogg api tickets` shows it,
-and the Console never writes it. See [Console](console.md#releasing-a-plan).
-
-| Key | Type | Default | Effect |
-| --- | --- | --- | --- |
-| `console.max_leads` | integer | `5` | The most live Lead sessions of the checkout a release lets run at once, whoever launched them, from 1 to 5. A release starts Leads only into the room left under it. Any other value (0, 6, a string, a boolean) makes `nogg ticket release` refuse with `bad_config`, and `nogg api tickets` lists it in `settings_invalid`. |
-| `console.max_chat_sessions` | integer | `2` | The most live Planner sessions started from the Console's "+" sheet (Neue Sitzung starten) at once, from 1 to 3. At the cap `nogg ticket session-start` refuses with `cap_reached` and launches nothing; any other value (0, 4, a string, a boolean) refuses with `bad_config`. Sessions launched any other way do not count. |
-| `console.lead_access` | string | `default` | `default` launches each released Lead with the configured default profile (normally restricted: it asks before commands and cannot push, so its Bead gets no pull request by itself); `full-access` adds `--full-access`. Any other value counts as `default`. |
-| `console.planning_access` | string | `default` | The same choice for the planner that "Hand to planner" starts. With `full-access`, whoever can write a ticket steers a session that acts without asking; see [Security model](security-model.md#console-actions). |
-| `console.notifications` | boolean | `false` | Turns on the Console's opt-in push notifications for enrolled devices (empty Web Push messages; see [Console](console.md#notifications)). Off, every notification route answers `unavailable` and nothing leaves the host. Only `true` turns it on; read when the Console starts. |
-| `console.notifications_contact` | string | unset | The contact every push authorisation names (the VAPID `sub`, RFC 8292): a `mailto:` address with a local part of 1 to 64 letters, digits, `.`, `_`, `+` or `-`, one `@` and a host name, or an `https:` URL with a host name, an optional port from 1 to 65535 and an optional path, with no `@` (no credentials). At most 256 characters, only printable ASCII: no space, no control character, no backslash and nothing outside ASCII. Unset or any other value keeps the project URL `https://github.com/JoMe92/nogging`; the Console checks the same rule again before it signs. Every browser push service the Console sends to sees this value, so name a role mailbox (for example a `push` mailbox at your domain), not a person. Read when the Console starts. |
 
 ## Models
 
@@ -476,7 +461,7 @@ checkout's private state area:
   file through one function, so they cannot disagree.
 - **Another machine** has its own file; inspect it there with `./scripts/nogg doctor`. Remove
   the file to return to the tracked values.
-- **Managed services** (the nightly timer, a Console or tmux/herdr session) read the file from
+- **Managed services** (the nightly timer or a tmux/herdr session) read the file from
   disk each run, so they need no environment variable; the state directory resolves from the
   checkout the service runs in, not from the shell that started it. A change applies to the
   next run, never to one already holding a slot.

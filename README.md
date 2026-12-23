@@ -160,34 +160,6 @@ Replace `<name>` with the launched session name. Full access removes that restri
 - `./scripts/nogg session watch` reports progress and stalls across sessions.
 - `./scripts/nogg session send <name> "<message>"` and `session nudge <name>` steer a session.
 - `./scripts/nogg session stop <name>` ends it.
-- `./scripts/nogg console` shows every session live in a browser, also on a phone, behind
-  a one-time login; see the [Console](docs/console.md). It reads Nogging only through the
-  read-only [`nogg api`](docs/console-api.md).
-- The Console opens on a read-only [Cockpit](docs/console.md#cockpit): "Today" lists what waits
-  for you, act-now items first, with the system's health, and its Delivery, Discoveries,
-  [Usage](docs/console.md#usage) and Release pages show pull requests and CI, pending
-  discoveries, quota and tokens, and a release checklist.
-- In the Console, the [Agents](docs/console.md#agents) page lists and counts every session as
-  `running`, `idle` or `ended`; the Roadmap draws the [order of work](docs/console.md#the-order-of-work), which you
-  [change](docs/console.md#changing-the-order) by drag or a Move menu; and the
-  [Graph](docs/console.md#graph) maps every Bead and replays its history.
-- The Console's [Board](docs/console.md#board) and [Roadmap](docs/console.md#roadmap) show every
-  Bead as a ticket and every change with its progress. From a [ticket](docs/console.md#ticket)
-  you [hand it to a planner](docs/console.md#planning-a-ticket),
-  [release its plan](docs/console.md#releasing-a-plan) to at most five Leads and see their
-  [results](docs/console.md#results). On the Board you
-  [create a ticket](docs/console.md#creating-a-ticket) and
-  [move and order](docs/console.md#moving-and-ordering) human tickets; on a ticket you
-  [accept or reject its result](docs/console.md#accepting-a-result) and
-  [send a rejected result back](docs/console.md#sending-a-result-back). Each step is a confirmed,
-  audited [action](docs/console.md#actions).
-- The Console's [Settings](docs/console.md#settings) show the models per tier with where each
-  value comes from, the routing order and the defaults. From "Models per tier" you
-  [request a model or effort change](docs/console.md#changing-a-setting) for one tier
-  (`nogg ticket settings`); it lands through a Lead's pull request on
-  the project's [`tier_overrides`](docs/model-selection.md#project-overrides). A
-  [session page](docs/console.md#session) shows the live state first, readable times, a compact
-  lifecycle and the output in its own pane, and refreshes itself while the session runs.
 
 An optional always-on Orchestration Agent can drive these for you; see
 [Orchestration](docs/operating-model.md#orchestration). Session dispatch is on by

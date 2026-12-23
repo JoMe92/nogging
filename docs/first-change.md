@@ -227,34 +227,12 @@ check, and a pull request, if there is one, shows red checks. To recover:
 
 1. Read what failed: `bd show <id>` for the note, and `session log <name>` for the
    output.
-2. Do not accept the result. In the Console choose **Reject** and **Back to the
-   Leads** ([Sending a result back](console.md#sending-a-result-back)); from a
-   terminal tell the running Lead what is wrong with
+2. Do not accept the result. Tell the running Lead what is wrong with
    `./scripts/nogg session send <name> "The empty-search check fails: <detail>"`.
 3. The Lead fixes it in the same worktree and adds a commit; you review again.
 
 If the criterion itself was wrong, that is a plan change, not a bug: carry it
 into the next `/plan` session with a discovery (step 8).
-
-## Console actions and their CLI alternatives
-
-You can do the human steps in the [Console](console.md) or at a terminal. Both
-reach Nogging through the same `nogg ticket` commands, so the result is the same
-and each Console action asks you to confirm first.
-
-| In the Console | At a terminal | Where it is described |
-| --- | --- | --- |
-| Create a ticket on the Board | `nogg ticket create --title <t>` | [Creating a ticket](console.md#creating-a-ticket) |
-| Hand a ticket to a planner | `nogg ticket plan <id>` | [Planning a ticket](console.md#planning-a-ticket) |
-| Release the plan to Leads | `nogg ticket release <id>` | [Releasing a plan](console.md#releasing-a-plan) |
-| Accept a result | `nogg ticket accept <id>` | [Accepting a result](console.md#accepting-a-result) |
-| Reject a result | `nogg ticket reject <id> --note-file <f>` | [Accepting a result](console.md#accepting-a-result) |
-| Watch sessions and output | `session list`, `session log <name> --follow` | [Agents](console.md#agents), [Session](console.md#session) |
-
-The Console cannot stop or type into a session, and accepting a ticket's result
-is not the signed acceptance of the change: that remains your own signed report
-([Acceptance runbook](acceptance.md)). Console access is behind a login and
-described in the [security model](security-model.md#console-actions).
 
 ## Permissions and support boundaries
 
@@ -271,9 +249,8 @@ described in the [security model](security-model.md#console-actions).
   and [agent capabilities](agent-capabilities.md). Not every role is verified on
   every agent.
 - **Host.** Linux only. macOS and Windows are not claimed.
-- **Not covered here.** This page describes the released ticket and Console
-  flows. It makes no promise about guided planning chat or other features that
-  are still in development.
+- **Not covered here.** This page describes the command-line flow. It makes no
+  promise about features that are still in development.
 
 ## Where to go next
 
@@ -284,7 +261,7 @@ described in the [security model](security-model.md#console-actions).
 - [Using Nogging with Codex](using-with-codex.md) and
   [Pi](using-with-pi.md) cover running the same loop from another agent.
 - The [FAQ](faq.md) answers common questions about the workflow.
-- The [glossary](glossary.md) separates a ticket, a Bead, a change, a session, a
+- The [glossary](glossary.md) separates a Bead, a change, a session, a
   pull request and an acceptance.
 - Updating or rolling back: see [Installation](installation.md) and
   [Troubleshooting](troubleshooting.md).

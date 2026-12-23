@@ -290,7 +290,7 @@ product decision.
   liveness verification across PID namespaces without reading foreign `/proc` or
   signaling across namespaces, and an agreed-stopped server is recognized as
   definite down. `list` is read-only and runs in a bare SSH shell.
-- **Append-only log.** Console output is captured through
+- **Append-only log.** Terminal output is captured through
   `scripts/session-log-writer` to `<name>.log`, size-rotated to
   `session_log_rotation_depth` at `session_log_max_bytes` (on tmux via
   `tmux pipe-pane -o`; on herdr via `scripts/session-pty-recorder`).

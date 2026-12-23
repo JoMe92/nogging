@@ -32,8 +32,7 @@ Pi, like Claude Code, runs **without OS isolation under every profile**, by deci
 filesystem or network sandbox is built or planned for it, and `session capabilities` reads
 `isolation` as `no`, enforced by `none`. Its limits come from the guard extension (the command
 floor, the `openspec/` boundary and the restricted denies on Pi's own tools), the `openspec/`
-fence the launch enters, and visibility: every session has a record, a log and a place in the
-Console.
+fence the launch enters, and visibility: every session has a record and a log.
 
 Nogging never refuses a launch for missing isolation and has no setting that would. An operator
 who needs OS isolation routes the role to Codex's `restricted` level, or runs the whole host

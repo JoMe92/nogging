@@ -114,8 +114,7 @@ one that already holds a slot takes none.
 A run that holds a slot gives its tests `NOGG_TEST_JOBS` = cores ÷
 `max_parallel_heavy` (at least 1) unless the caller set it, so two runs on a
 four-core host take two cores each instead of four each, and runs them at `nice`
-10, so the Console and `nogg api` stay responsive. Those service reads are never
-gated. To share a small delivery host among several Leads, list every stage:
+10, so the host stays responsive. To share a small delivery host among several Leads, list every stage:
 `"heavy_stages": ["changed", "commit", "bead", "full"]`, as the Nogging repository
 does.
 

@@ -165,20 +165,6 @@ release another session's planning lock. A held planning lock never makes `opens
 an execution role. If an active Bead loses its task mapping, stop and resolve the orphan
 explicitly; do not delete it.
 
-A **Console-started Planner** is the same supervised planning session: the Product Owner starts it
-from the Console's "+" sheet (Neue Sitzung starten) with a chosen agent and tier, its planning id is
-`console-<8 hex>`, its description the kebab-case first line of the text, and the text is its first
-message instead of a kickoff. It is listed with every Planner and follows the rules above; nothing
-claims a Bead for it. "Sitzung beenden" in its conversation runs `nogg session stop` and keeps the
-worktree; while it holds the planning lock the stop is refused. Retiring its worktree stays with the
-operator or the Orchestration Agent (`./scripts/nogg worktree cleanup <record>`), never the Console.
-
-When two changes a planner plans will meet in the same files without one depending on the other
-(both rewrite `console/web/router.js`, say), the planner records the conflict with
-`./scripts/nogg roadmap conflict add <a> <b> --reason "<why, at most 200 characters>"` before it ends.
-The Roadmap's order of work then shows it on both changes, and no later move may put them in one step.
-Only the operator and planning sessions can record or remove a conflict; the Console cannot.
-
 ## Task sizing
 
 The Planning Agent writes each `tasks.md` task as a vertical slice that
@@ -381,18 +367,13 @@ if none is running, or naming the change to one already running — and never
 runs `openspec archive` itself.
 
 **Questions go to the chat, never to a dialog.** A runtime question dialog can only be answered
-at the terminal, never from the Console chat, so the Orchestration Agent asks the Product Owner
+at the terminal, never from the chat the Product Owner reads, so the Orchestration Agent asks the Product Owner
 in plain chat text, with numbered choices when there are choices, and the answer is an ordinary
 chat message. Its launch prompt states this rule. The Claude `orchestrator` profile also denies
 the question dialog tool (`AskUserQuestion`, a bare-name deny that removes it from the session;
 deny rules apply under `bypassPermissions` too). A Codex Orchestrator offers its question tool
 only in Plan collaboration mode (the default-mode switch `default_mode_request_user_input` ships
 off), which no launch switch removes, so for Codex the prompt rule is the only guard.
-
-**The dashboard is a Console page.** When the Product Owner asks for the dashboard, the
-Orchestration Agent sends one Console login link in its reply and names `#/dashboard`. It reports
-a retired dashboard exposure that `doctor` or `nogg dashboard status` shows, and runs
-`nogg dashboard service disable` only when asked. See [Dashboard](dashboard.md).
 
 **Recurring work is a loop.** Durable recurring work lives in an approved
 `nogg loop` definition, never in a session-only schedule. One minutely tick in
@@ -508,7 +489,7 @@ a `tier_overrides` change through the normal flow.
 
 `nogg orchestrator model --set <choice>` stores the tier in the canonical state's
 selection (`.nogging/state/orchestrator.json`) with `changed_at` and `via`
-(`operator`, or `console` for a switch from the Console's ⋯ menu), and every later
+(`operator`; a record written before 4.0 may read `console`), and every later
 `orchestrator run` launches with `--tier <tier>`; the orchestrator's tier is
 resolved again at every launch, an exact resume included. When the orchestrator
 is live and idle, the switch restarts it through the full restart path into its
@@ -516,8 +497,7 @@ exact conversation (Claude `--resume <id>`, Codex native resume) and appends a
 `model_choice` line with the old and new tier, model and effort to its session
 log. It refuses and changes nothing under Happier control (whose conversation is
 never resumed), when exact resume is not verified for the current conversation,
-while an unreconciled stop is on record, while the orchestrator is in a turn (the
-same fact as the chat's working line; nothing waits or retries for you) and for
+while an unreconciled stop is on record, while the orchestrator is in a turn (nothing waits or retries for you) and for
 any choice not offered. The current choice answers "already" and restarts
 nothing. When the orchestrator is not live the choice is only recorded and
 applies at the next start. A switch writes no `.nogging/model-selection.json`,
@@ -527,7 +507,7 @@ applies at the next start. A switch writes no `.nogging/model-selection.json`,
 ### Orchestrator prompt reference
 
 Reference material that the launch prompt `.nogging/launch-prompts/orchestrator.md` points here for.
-The prohibitions and the Console rules stay in the prompt itself.
+The prohibitions stay in the prompt itself.
 
 - **Recurring work.** Keep it in `nogg loop` definitions; never create a session-only schedule with
   `CronCreate` or `/loop`. When the Product Owner asks for recurring work, propose `nogg loop add`;
@@ -791,7 +771,7 @@ specialist:<type>> --bead <id> [--cwd <path>] [--read-only]
   (Bead ID, role, host, start time, working directory, redacted launch
   command, owner, lifecycle state, log path, backend) **before** the agent process
   starts, so the association survives an SSH drop or a restart of the launcher;
-- streams all console output to an append-only `<name>.log` beside the record
+- streams all terminal output to an append-only `<name>.log` beside the record
   (`tmux pipe-pane` or herdr `scripts/session-pty-recorder` →
   `scripts/session-log-writer`, streaming binary chunks via `O_APPEND` without waiting
   for newlines, size-rotated to strictly bounded generations);

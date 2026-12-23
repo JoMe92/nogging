@@ -136,7 +136,7 @@ without a run `missing`.
 
 **Hand-off.** The branch, whether everything is committed, whether the head is on the branch's
 remote-tracking ref (no fetch is made), the pull request (its number from the Lead's `done`
-signal or the notes, its state and CI from the same cached `gh pr view` the Console uses) and
+signal or the notes, its state and CI from a cached `gh pr view`) and
 whether the hand-off is complete: a merged pull request, or an open one with CI passing. A pull
 request counts only for a head that is pushed (or whose push state is unknown): the number may
 come from a note, and an unpushed head is in no pull request. For a restricted session, which
@@ -144,17 +144,15 @@ cannot push, "committed, not pushed" is complete.
 
 **Human decision**, read only: whether the newest acceptance report of the Bead's change
 (`docs/acceptance/<date>-<change>.md`) carries a `Signed-off-by:` value. Nothing here decides or
-writes it. Since Nogging 4.0 the view reads no ticket verdict.
+writes it.
 
 **Diagnostics.** The time since the claim (the Bead's `started_at`), the Bead's tokens from the
 token store when this host has one, and **repeated failure**: a stage whose last three runs all
 failed on the same failing tests, or with the same exit code when they name none. The view names
 the tests; a fourth identical attempt rarely helps.
 
-The brief's section 9 carries the view's short form; `nogg api ticket` adds the same view, with
-the same reasons, to each Bead of a ticket's results, and the Console ticket shows it (see
-[Console](console.md#results)). Unreachable Beads exits 3 and still prints the technical block
-from the run records.
+The brief's section 9 carries the view's short form. Unreachable Beads exits 3 and still prints
+the technical block from the run records.
 
 ## Switching runtimes
 
@@ -194,8 +192,8 @@ recovery](failure-recovery.md#a-lead-launch-refused-the-bead-already-has-a-write
 flags it under the hand-off block: each commit carrying the Bead's token, made after the newest
 hand-off, on a branch other than the current holder's, reads "late commit from an earlier holder"
 with its short hash, branch and time. The holder's own branch and its remote copy, and `develop`
-and `main`, are left out. Only `nogg bead checks` reads this from the refs; the ticket view and the
-brief do not.
+and `main`, are left out. Only `nogg bead checks` reads this from the refs; the
+brief does not.
 
 ## What the brief cannot know
 
@@ -298,7 +296,7 @@ A write is refused, before `bd` runs, when:
   U+E0000 to U+E007F), private-use or surrogate character (bytes that are no UTF-8); or a
   discovery under 40 characters.
 
-The caller is the session that process ancestry proves, as for `nogg evidence add`; a session
+The caller is the session that process ancestry proves, as for the other Bead commands; a session
 name the proof does not confirm is refused, and the refusal names the raw `bd update` form.
 Inside the OpenSpec fence, whose PID namespace hides the session process, nothing can be proven:
 only there, and only when ancestry proves no session at all, the one live record the environment
