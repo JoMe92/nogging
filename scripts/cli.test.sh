@@ -387,7 +387,7 @@ console_out=$( cd "$work" && mkdir -p unitsteps && cd unitsteps && git init -q &
 check "init names the units it suggests" grep -q "nogg-sync-unitsteps.timer" <<<"$console_out"
 check "init suggests nothing for the console unit" bash -c '! grep -qi "console" <<<"$1"' _ "$console_out"
 check "init installs no Console tree" test ! -e "$repo/console"
-check "init installs the Console guide" test -f "$repo/docs/nogging/console.md"
+check "init installs no Console guide" test ! -e "$repo/docs/nogging/console.md"
 
 # A repository named after a unit keeps its units' next steps apart.
 named="$work/orchestrator"

@@ -245,29 +245,17 @@ defaults:
       nav_order: 11
       description: Run tests through nogg test - one stage per testing moment, with budgets, the full-suite lock, host-wide heavy slots and a record of every run.
   - scope:
-      path: "dashboard.md"
-    values:
-      parent: Guides
-      nav_order: 12
-      description: The retired nogg dashboard - what moved to the Console's Dashboard page, what did not, and how to end an old exposure.
-  - scope:
       path: "work-context.md"
     values:
       parent: Guides
       nav_order: 15
       description: The task brief of nogg bead context - one read-only, sourced view of a Bead's task, requirements, dependencies, discoveries, rules, progress and test runs for every runtime, and what it says when it cannot know.
   - scope:
-      path: "console.md"
-    values:
-      parent: Guides
-      nav_order: 14
-      description: The Nogging Console - a read-only Cockpit of what needs you and how the system is doing, every agent in this repository live, and every Bead as a ticket on a Board and Roadmap that hands work to planners and Leads, behind a login, reading Nogging only through nogg api.
-  - scope:
       path: "product-tour.md"
     values:
       parent: Guides
       nav_order: 18
-      description: A short tour of one sample change from request to review decision on release v3.10.1, with a complete text path, the evidence gaps stated, and a recipe to recapture it.
+      description: A short tour of one sample change from request to review decision, as plain text.
   - scope:
       path: "agent-capabilities.md"
     values:
@@ -360,18 +348,6 @@ defaults:
       parent: Reference
       nav_order: 4
       description: Detailed Nogging architecture reference - component contracts, session and worktree boundaries, state files and the safety gates that guard agents.
-  - scope:
-      path: "console-api.md"
-    values:
-      parent: Reference
-      nav_order: 5
-      description: The versioned read-only JSON contract of nogg api - the response envelope, error codes and the schema of each call that the Nogging Console and its Cockpit read.
-  - scope:
-      path: "console-design-system.md"
-    values:
-      parent: Reference
-      nav_order: 6
-      description: The Nogging Console design system - tokens, shared components and their states, how a page uses them, the stylesheet scan and the reference page at #/design.
   - scope:
       path: "project.md"
     values:
