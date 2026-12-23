@@ -9,6 +9,15 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+### Three short skills for a Lead
+
+- `nogging-ui`, `nogging-design-review` and `nogging-debugging` (each at most 60 lines) ship under
+  `templates/skills/` and are installed under `.claude/skills/` and `.agents/skills/` in every
+  `ceremony.mode`. The design review says so first when no browser or screenshot tool is available
+  and never describes a screen it did not see; the debugging skill stops after three failed fixes with
+  a breadcrumb and a discovery. `scripts/instruction-budget.test.sh` keeps the three files at 60 lines
+  and the `templates/skills` group at 3,900 words. (TASK-LIS-009)
+
 ### Claude denies in every chat
 
 - The tracked `.claude/settings.json` denies the command floor and `Read`/`Edit` of `~/.t3/userdata/**`,
