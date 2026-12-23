@@ -85,6 +85,20 @@ check('every state file is classified as a secret, a service record or kept', ()
     for (const [rel, kind] of Object.entries(files)) assert.strictEqual(retire.classify(service, rel), kind, `${service}/${rel}`);
   }
 });
+check('doctor classifies every state file as update does', () => {
+  const pairs = Object.entries(STATE).flatMap(([service, files]) => Object.keys(files).map((rel) => [service, rel]));
+  const r = spawnSync('python3', ['-c', `
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import doctor_cli
+print(json.dumps([doctor_cli.retired_state_kind(s, r) for s, r in json.loads(sys.argv[2])]))
+`, path.join(root, 'scripts/lib'), JSON.stringify(pairs)], { encoding: 'utf8' });
+  assert.strictEqual(r.status, 0, r.stderr);
+  const doctor = JSON.parse(r.stdout);
+  pairs.forEach(([service, rel], i) =>
+    assert.strictEqual(doctor[i], retire.classify(service, rel) === 'kept' ? 'kept' : 'deleted', `${service}/${rel}`));
+});
+
 check('a service record\'s Tailscale mapping becomes its exact off command', () => {
   const record = { schema: 1, bind: '127.0.0.1', port: 8080, unit: 'nogg-console-r.service', at: 'now' };
   assert.strictEqual(retire.tailscaleOffCommand(JSON.stringify({ ...record, serveHost: 'h.tail1.ts.net', servePort: 8443 })),
@@ -295,5 +309,17 @@ check('a unit that cannot be stopped keeps its file and secrets and update exits
   assert.deepStrictEqual(stops(h), ['--user disable --now nogg-console-consumer.service']);
 });
 
+check('doctor warns about a leftover unit and kept files without changing anything', () => {
+  const h = host();
+  const dir = copy();
+  const file = unit(h, 'nogg-console-consumer.service', dir);
+  state(dir, 'console', { secret: 's', 'audit.jsonl': '{}\n' });
+  const out = spawnSync(path.join(dir, 'scripts/nogg'), ['doctor'], { cwd: dir, env: h.env, encoding: 'utf8', timeout: 300000 });
+  assert.match(out.stdout, /^WARN {2}retired Console unit nogg-console-consumer\.service is still installed; `update`/m, out.stdout);
+  assert.match(out.stdout, /^WARN {2}retired Console secrets or service records remain under \.nogging\/state\/console\/ \(1\); `update`/m);
+  assert.match(out.stdout, /^NOTE {2}retired Console state keeps 1 file\(s\) of yours under \.nogging\/state\/console\/; `update`/m);
+  assert.deepStrictEqual(stops(h), []);
+  assert.ok(fs.existsSync(file) && there(dir, '.nogging/state/console/secret'));
+});
 NODE
 echo 'Nogging: all retire-console checks passed'

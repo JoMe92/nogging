@@ -720,6 +720,89 @@ def openspec_write_diagnostics(h):
     return warnings, notes
 
 
+# The Console and dashboard services that `update` retires (t3-remove-console, Decision 2), and
+# which of their state files it deletes; the same table as bin/lib/retire.js, which a test keeps
+# in step. Every other file under the state directory is the user's and is kept.
+RETIRED_SERVICES = (("console", "Console"), ("dashboard", "dashboard"))
+RETIRED_STATE_DELETED = {
+    "console": (r"secret", r"\.secret\.[^/]*\.tmp", r"login-codes/.*", r"grants/.*",
+                r"notifications/vapid\.json", r"service\.json", r"\.service\.json\.[^/]*\.tmp",
+                r"served-build\.json", r"\.served-build\.json\.[^/]*\.tmp", r"pi-search\.sock"),
+    "dashboard": (r"secret", r"consent\.json", r"control\.sock"),
+}
+
+
+def retired_state_kind(service, rel):
+    """`deleted` (a secret or service record `update` deletes) or `kept`, for a path relative
+    to the service's state directory."""
+    return "deleted" if any(re.fullmatch(p, rel) for p in RETIRED_STATE_DELETED[service]) else "kept"
+
+
+def unit_names_checkout(text, root):
+    """Whether a unit file's WorkingDirectory= (`%%` unescaped) names the checkout `root`."""
+    found = None
+    for line in text.splitlines():
+        match = re.match(r"\s*WorkingDirectory\s*=\s*(.*?)\s*$", line)
+        if match:
+            found = match.group(1)
+    if not found:
+        return False
+    workdir = found.removeprefix("-").replace("%%", "%")
+    if not os.path.isabs(workdir):
+        return False
+    return (os.path.normpath(workdir) == os.path.normpath(str(root))
+            or os.path.realpath(workdir) == os.path.realpath(str(root)))
+
+
+def retired_service_diagnostics(root, slug, env=None):
+    """WARN for a Console or dashboard unit of this checkout still installed and for secrets
+    or service records left under their state, NOTE for the user's files kept there; each
+    names `update`. Reads names and the unit's working directory only; never runs systemctl,
+    follows no link and changes nothing."""
+    env = os.environ if env is None else env
+    config = env.get("XDG_CONFIG_HOME") or ""
+    if not os.path.isabs(config):
+        home = env.get("HOME") or ""
+        config = os.path.join(home, ".config") if os.path.isabs(home) else ""
+    warnings, notes = [], []
+    for key, label in RETIRED_SERVICES:
+        name = f"nogg-{key}-{slug}.service"
+        unit = Path(config, "systemd", "user", name) if config else None
+        if unit is not None and unit.is_symlink():
+            warnings.append(f"retired {label} unit {name} is still installed as a link ({unit}); "
+                            "check it, then retire it with `update`")
+        elif unit is not None and unit.is_file():
+            try:
+                text = unit.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                text = ""
+            if unit_names_checkout(text, root):
+                warnings.append(f"retired {label} unit {name} is still installed; `update` stops, "
+                                "disables and deletes it")
+        rel = f".nogging/state/{key}"
+        state = Path(root, rel)
+        if state.is_symlink():
+            notes.append(f"retired {label} state {rel} is a link; `update` does not follow it")
+            continue
+        if not state.is_dir():
+            continue
+        deleted, kept = 0, 0
+        for current, dirs, files in os.walk(state, followlinks=False):
+            for entry in files + [d for d in dirs if os.path.islink(os.path.join(current, d))]:
+                path = os.path.relpath(os.path.join(current, entry), state).replace(os.sep, "/")
+                if os.path.islink(os.path.join(current, entry)) or retired_state_kind(key, path) == "kept":
+                    kept += 1
+                else:
+                    deleted += 1
+        if deleted:
+            warnings.append(f"retired {label} secrets or service records remain under {rel}/ ({deleted}); "
+                            "`update` deletes them once the unit is gone")
+        if kept:
+            notes.append(f"retired {label} state keeps {kept} file(s) of yours under {rel}/; `update` "
+                         "retires the service and keeps them: delete them when you no longer need them")
+    return warnings, notes
+
+
 def t3_diagnostics(h):
     """Report the optional T3 executable and project setup, without failing doctor."""
     notes = []
@@ -818,8 +901,8 @@ def doctor(h, audit=False, with_recover=False, with_sandbox=False, refuse_task_f
         delivery_warnings, delivery_notes = [], [f"orchestrator: delivery health unavailable: {exc}"]
     warnings.extend(delivery_warnings)
     dispatch_notes = dispatch_notes + delivery_notes
-    dash_warnings, dash_notes = h.dashboard_diagnostics()
-    warnings.extend(dash_warnings)
+    retired_warnings, retired_notes = retired_service_diagnostics(h.ORCHESTRATOR_HOME, h.orchestrator_slug())
+    warnings.extend(retired_warnings)
     if h.FAILURE_RECORD.exists():
         try: rec = json.loads(h.FAILURE_RECORD.read_text())
         except (ValueError, OSError): rec = {}
@@ -875,7 +958,7 @@ def doctor(h, audit=False, with_recover=False, with_sandbox=False, refuse_task_f
     notes.extend(loop_notes)
     notes.extend(pause_notes)
     notes.extend(dispatch_notes)
-    notes.extend(dash_notes)
+    notes.extend(retired_notes)
     notes.extend(warm_diagnostics(h))
     notes.extend(h.mapping_health_lines())
     try:

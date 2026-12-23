@@ -82,5 +82,60 @@ class HostTest(unittest.TestCase):
                              ([], ["paused until read from pause.json"]))
 
 
+class RetiredServiceTest(unittest.TestCase):
+    """TASK-T3R-005: a Console or dashboard leftover of this checkout is reported, nothing else
+    is, and nothing is changed. Every path is under a temporary HOME."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.root = self.tmp / "src" / "repo"
+        (self.root / ".nogging/state").mkdir(parents=True)
+        self.units = self.tmp / "config/systemd/user"
+        self.units.mkdir(parents=True)
+        self.env = {"HOME": str(self.tmp / "home"), "XDG_CONFIG_HOME": str(self.tmp / "config")}
+
+    def diagnose(self):
+        return doctor_cli.retired_service_diagnostics(self.root, "repo", self.env)
+
+    def test_nothing_installed_reports_nothing(self):
+        self.assertEqual(self.diagnose(), ([], []))
+
+    def test_a_unit_of_this_checkout_is_a_warning_naming_update(self):
+        unit = self.units / "nogg-console-repo.service"
+        unit.write_text(f"[Service]\nWorkingDirectory={self.root}\n")
+        warnings, notes = self.diagnose()
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("nogg-console-repo.service", warnings[0])
+        self.assertIn("`update`", warnings[0])
+        self.assertTrue(unit.exists())
+
+    def test_another_checkouts_unit_with_the_same_slug_is_not_reported(self):
+        (self.units / "nogg-dashboard-repo.service").write_text("[Service]\nWorkingDirectory=/elsewhere/repo\n")
+        self.assertEqual(self.diagnose(), ([], []))
+
+    def test_secrets_warn_and_kept_files_are_a_note(self):
+        state = self.root / ".nogging/state/dashboard"
+        state.mkdir()
+        (state / "secret").write_text("s")
+        (state / "audit.jsonl").write_text("{}\n")
+        warnings, notes = self.diagnose()
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("dashboard secrets or service records remain", warnings[0])
+        self.assertEqual(len(notes), 1)
+        self.assertIn("keeps 1 file(s)", notes[0])
+        self.assertIn("`update`", notes[0])
+
+    def test_a_linked_state_directory_is_not_followed(self):
+        other = self.tmp / "other"
+        other.mkdir()
+        (other / "secret").write_text("s")
+        (self.root / ".nogging/state/console").symlink_to(other)
+        warnings, notes = self.diagnose()
+        self.assertEqual(warnings, [])
+        self.assertEqual(len(notes), 1)
+        self.assertIn("is a link", notes[0])
+
+
 if __name__ == "__main__":
     unittest.main()
