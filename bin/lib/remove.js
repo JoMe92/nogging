@@ -8,9 +8,15 @@ const {
   GUARD_MARKER, CLAUDE_DENY_RULES, CODEX_HOOKS, namesBriefHook, CLAUDE_FILES, eolOf, markerBlocks, spliceBlocks, readOwnText, leftAlone, UNPAIRED,
 } = require('./merge');
 const { skillFiles } = require('./skills');
+const fsops = require('./fsops');
 const { MANIFEST_REL_PATH, readManifest } = require('./manifest-store');
 
 const ARTIFACT_SUFFIXES = ['.nogging-new', '.orig'];
+const FIX = 'Take the Nogging entries out of it yourself.';
+
+// May `rel` be read and rewritten? Not when it resolves outside the repository, is dangling, loops
+// or cannot be resolved: the run then warns and leaves it. A link inside the repository is followed.
+const mayRewrite = (ctx, rel) => fsops.allowed(rel, ctx, { fix: FIX });
 
 function sourceFiles(root, rel, prefix = rel) {
   const full = path.join(root, rel);
@@ -25,9 +31,12 @@ function sourceFiles(root, rel, prefix = rel) {
   return out;
 }
 
+// Removing a link removes only the link, so the last component is not followed; every parent
+// directory is, and one that leads outside the repository leaves the file alone.
 function removeFile(ctx, rel) {
   const full = path.join(ctx.targetRoot, rel);
-  if (!fs.existsSync(full)) return;
+  try { fs.lstatSync(full); } catch (_) { return; }
+  if (!fsops.allowed(rel, ctx, { asLink: true, fix: FIX })) return;
   if (ctx.dryRun) {
     ctx.log.add('remove', rel, 'dry-run');
     return;
@@ -97,6 +106,7 @@ function readJson(full) {
 function removeClaudeGuard(ctx) {
   const rel = '.claude/settings.json';
   const full = path.join(ctx.targetRoot, rel);
+  if (!mayRewrite(ctx, rel)) return;
   const data = readJson(full);
   if (!data || typeof data !== 'object') return;
   const removed = [];
@@ -144,6 +154,7 @@ function removeClaudeGuard(ctx) {
 function removeCodexHooks(ctx) {
   const rel = '.codex/hooks.json';
   const full = path.join(ctx.targetRoot, rel);
+  if (!mayRewrite(ctx, rel)) return;
   const data = readJson(full);
   if (!data?.hooks || typeof data.hooks !== 'object') return;
   let changed = false;
@@ -163,6 +174,7 @@ function removeCodexHooks(ctx) {
 function removeAntigravityHooks(ctx) {
   const rel = '.agents/hooks.json';
   const full = path.join(ctx.targetRoot, rel);
+  if (!mayRewrite(ctx, rel)) return;
   if (!fs.existsSync(full)) return;
   const data = JSON.parse(fs.readFileSync(full, 'utf8'));
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
@@ -184,6 +196,7 @@ function removeAntigravityHooks(ctx) {
 function removeT3(ctx) {
   const rel = 't3.json';
   const full = path.join(ctx.targetRoot, rel);
+  if (!mayRewrite(ctx, rel)) return;
   const data = readJson(full);
   if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.scripts)) return;
   const scripts = data.scripts.filter(script => script?.name !== 'Nogging worktree setup');
@@ -200,7 +213,7 @@ function removeT3(ctx) {
 
 function removeInstallation(ctx) {
   // The manifest goes before the settings are cleaned: read what it recorded first.
-  const recorded = readManifest(ctx.targetRoot);
+  const recorded = fsops.allowed(MANIFEST_REL_PATH, ctx, { fix: FIX }) ? readManifest(ctx.targetRoot) : null;
   ctx.recordedClaudeDenies = recorded && recorded.claude_deny_rules ? recorded.claude_deny_rules : null;
   ctx.log.setClass('tools');
   for (const rel of manifest.verbatim) removeManagedFile(ctx, rel);
@@ -219,7 +232,7 @@ function removeInstallation(ctx) {
   for (const unit of manifest.systemd) {
     const rel = unit.to.replace('{slug}', ctx.slug);
     // Enable-able units, named by the next steps so they can be disabled first.
-    if (fs.existsSync(path.join(ctx.targetRoot, rel))) {
+    if (fs.existsSync(path.join(ctx.targetRoot, rel)) && fsops.allowed(rel, ctx, { asLink: true, fix: FIX })) {
       if (rel.endsWith('.timer')) ctx.units.push({ kind: 'timer', rel });
       else if (path.basename(rel).startsWith('nogg-orchestrator-')) ctx.units.push({ kind: 'orchestrator', rel });
     }
