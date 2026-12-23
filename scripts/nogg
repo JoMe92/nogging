@@ -14415,6 +14415,16 @@ def main():
                                 "(the holding Lead or the operator)")
     bhand.add_argument("bead_id")
     bhand.add_argument("--next", default=None, help="the next step, in words (default: derived from the checks)")
+    plan_parser = sub.add_parser("plan", help="hand a planning brief Bead to a planner child and record its return")
+    plan_sub = plan_parser.add_subparsers(dest="plan_command", required=True)
+    pdelegate = plan_sub.add_parser("delegate", help="render the hand-off text of a planner child (read-only)")
+    pdelegate.add_argument("brief_bead")
+    pdelegate.add_argument("planning_id", help="kebab-case planning id for `worktree adopt --plan`")
+    pdelegate.add_argument("description", help="kebab-case planning description for `worktree adopt --plan`")
+    preturn = plan_sub.add_parser("return", help="check a planner's return and record it on the brief Bead "
+                                  "(from the main checkout)")
+    preturn.add_argument("brief_bead")
+    preturn.add_argument("--file", required=True, help="return text file, or - for standard input")
     evidence_parser = sub.add_parser("evidence", help="a ticket Lead's summary and screenshots (its Lead or the operator)")
     evidence_sub = evidence_parser.add_subparsers(dest="evidence_action", required=True)
     eadd = evidence_sub.add_parser("add", help="store a summary and screenshots for a Bead")
@@ -14912,6 +14922,9 @@ def main():
         {"checks": bead_checks_cmd, "handoff": bead_handoff_cmd, "progress": bead_write_cmd,
          "return": bead_write_cmd, "delegate": lambda a: _bead_cli().bead_delegate_cmd(WORKTREE_HOST, a),
          "discovery": bead_write_cmd}.get(args.bead_command, bead_context_cmd)(args)
+    elif args.command == "plan":
+        plan_cli = _bead_cli()
+        {"delegate": plan_cli.plan_delegate_cmd, "return": plan_cli.plan_return_cmd}[args.plan_command](WORKTREE_HOST, args)
     elif args.command == "evidence":
         code = console_evidence_add(args)
         if code:

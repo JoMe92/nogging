@@ -185,6 +185,37 @@ least 40 characters, and the working directory inside the Bead's worktree or the
 A refusal exits 2 before `bd` runs; a `bd` failure exits 1. Raw `bd update` stays valid. See
 [Work context](work-context.md).
 
+## plan
+
+**Purpose.** The two ends of a planning hand-off to a T3 `delegate_task` planner child: the text
+the child gets, and the check and record of what it returns. Neither command takes the planning
+lock or touches `openspec/`.
+
+**Common forms.**
+
+```bash
+./scripts/nogg plan delegate <brief-bead> <planning-id> <description>
+./scripts/nogg plan return <brief-bead> --file <path|->
+```
+
+**Used by.** An orchestrator chat, or the operator, from the main checkout.
+
+`delegate` prints one text for an open brief Bead and writes nothing: the Bead's description and
+notes (quoted as data, newest lines kept, within the 16 KiB of `bead context`), the `worktree adopt
+--plan <planning-id> <description>` command, the planner's rules, the line that says how the child
+treats a message from the Product Owner, and the return format `Change:`, `Commits:`, `Beads:`,
+`Open questions:`. It points to the planning skill for the sequence and does not copy it. A closed
+or unknown Bead is refused and nothing is printed.
+
+`return` reads a UTF-8 file (or standard input with `-`) and accepts it only when all four headings
+are present, `Commits:` and `Beads:` hold nothing but SHAs or Bead IDs, the text holds no JSON or
+`key: value` block, each commit exists, carries the `Nogging-Writer: planning` trailer and is
+reachable from local `develop`, and each Bead carries `openspec:change:<change>` of the named
+change. It then appends one `return:` note to the brief Bead, as `bead return` does. A refusal
+names the wrong part, exits 2 and writes nothing; so does a closed brief Bead or a run outside the
+main checkout. `bead delegate` carries the same Product Owner line for a Lead child. See
+[Work context](work-context.md).
+
 ## evidence
 
 **Purpose.** Store a ticket Lead's summary and screenshots for its Bead, shown on the ticket in
