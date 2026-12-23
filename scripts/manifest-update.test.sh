@@ -649,7 +649,7 @@ try {
     }
     assert.strictEqual(fs.readFileSync(path.join(dir, 'console/web/app.js'), 'utf8'), 'operator edit\n');
     assert.strictEqual(fs.readFileSync(path.join(dir, 'console/web/notes.txt'), 'utf8'), 'not installed by Nogging\n');
-    assert.deepStrictEqual(ctx.review.filter(r => r.kind === 'retired'), [{ kind: 'retired', path: 'console/web/app.js' }]);
+    assert.deepStrictEqual(ctx.review.filter(r => r.kind === 'retired'), [{ kind: 'retired', path: 'console/web/app.js', reason: 'modified' }]);
     assert.strictEqual(ctx.log.entries.find(e => e.path === 'console/web/app.js').action, 'keep');
     assert.deepStrictEqual(Object.keys(store.readManifest(dir).files), ['console/web/app.js']);
   });
