@@ -358,16 +358,12 @@ module.exports = {
   markerBegin: '<!-- nogging:begin -->',
   markerEnd: '<!-- nogging:end -->',
 
-  // The AGENTS.md block per `ceremony.mode` (full under `always-full`, lean otherwise)
-  // and the skills of the lean install: one source, copied under every skill
-  // root only while the mode is lean (see lib/ceremony.js).
-  ceremony: {
-    blocks: {
-      full: { 'AGENTS.md': 'templates/agents-block.md' },
-      lean: { 'AGENTS.md': 'templates/agents-block-lean.md' },
-    },
-    skillsFrom: 'templates/skills',
-    skillRoots: ['.claude/skills', '.agents/skills'],
+  // The one Nogging block of AGENTS.md, in every `ceremony.mode`, and the skills, one source
+  // copied under every skill root in every mode (lean-instruction-set TASK-LIS-002; lib/skills.js).
+  agentsBlock: 'templates/agents-block.md',
+  skills: {
+    from: 'templates/skills',
+    roots: ['.claude/skills', '.agents/skills'],
   },
 
   // Rendered systemd units: template -> target basename pattern ({slug} filled in).

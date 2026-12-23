@@ -142,15 +142,15 @@ upstream release content to `<file>.nogging-new`.
 A planning or development run can stop mid-way — the token budget runs out, the
 process crashes, the SSH session drops, or the operator switches tools. On the
 next start — fresh, resumed, or after a tool switch — every agent runs
-`./scripts/nogg recover` **before** `bd ready` (see `AGENTS.md` §
-"Resuming a run"), then resolves what it reports with this playbook:
+`./scripts/nogg recover` **before** `bd ready` (`AGENTS.md` *Roles and sessions*
+states it in one line), then resolves what it reports with this playbook:
 
 | `recover` reports | Action |
 | --- | --- |
 | Stale `planning.lock` | Confirm no planning session is actually running, then `./scripts/nogg plan-end --force`. A lock that names a supervised session is refused while that owner is alive; `recover` names the owner. Never release another session's lock by stopping or cleaning up your own. To release a stopped planner's own lock, run `./scripts/nogg session stop <name>` (see *A planning worktree whose cleanup is refused*). |
 | Fresh `planning.lock`, not yours | A planning session is active elsewhere. Do not start execution that depends on unmaterialized work — wait or coordinate. |
 | Stale `orchestrator.lock` | The lock holder's process is verified dead or start time mismatched (or expired on a remote host). Reclaim with `./scripts/nogg orchestrator run --force` or restart the supervisor. An unverifiable holder (fenced caller or foreign PID namespace) is never reported stale. |
-| `LIMBO: <id> committed … but status=<status>` | The Bead has committed work: all of it, or only its first steps (a Bead committed in several steps shows `(newest of N token commits)`). List the commits (`git log --oneline --grep '\[<id>\]'`) and compare them with the task slice. Finish anything still missing from the last commit on. Once it is complete, run `./scripts/nogg test bead` (the full suite is CI's job), add the evidence note listing every commit SHA (`bd update <id> --append-notes "commits <sha>, <sha>; <evidence>"`), and `bd close <id>`. **Do not re-implement committed work** — that produces duplicate commits. |
+| `LIMBO: <id> committed … but status=<status>` | The Bead has committed work: all of it, or only its first steps (a Bead committed in several steps shows `(newest of N token commits)`). List the commits (`git log --oneline --grep '\[<id>\]'`) and compare them with the task slice. Finish anything still missing from the last commit on. Once it is complete, run `./scripts/nogg test commit` (`nogg test bead` and the full suite are CI's job), add the evidence note (`bd update <id> --append-notes "<the checks that ran; anything open>"`), and `bd close <id>`. **Do not re-implement committed work** — that produces duplicate commits. |
 | A Bead or worktree marked `owned by session <name>` | Another Lead is running on it, so it is not yours to adopt: its launch Bead, or any open Bead of a change `session kickoff --change` authorized it for, until it signals `done`. Leave its worktree, branch, commits and notes alone, even if it looks unfinished, and report it instead; `worktree implement` refuses it. It raises no attention unless that Lead signalled `blocked`, when a person decides. A Lead proven dead holds nothing, so its Bead reads as an ordinary interrupted run, unless a live Lead holds its change. A session's own Bead is not marked. |
 | A Bead marked `session <name> may still be running` | Its liveness could not be established. Confirm the session ended (`./scripts/nogg session reap`) before adopting the Bead; `worktree implement` refuses it until then. |
 | `in_progress` Bead, `resumable` | Same as `LIMBO`: it has committed work. Check what is complete, finish what is missing, then verify, note and close. Never re-implement. |
@@ -255,7 +255,7 @@ the mechanical layer never does.)
 
 ## Diverged Dolt histories under multi-machine mode
 
-With `multi_machine: true` (see `AGENTS.md` *Multi-machine mode*), two
+With `multi_machine: true` (see `AGENTS.md` *Roles and sessions*), two
 machines writing Beads before either has pulled the other's commits becomes a
 newly *likely* scenario — it was always possible, just unlikely without a
 protocol encouraging concurrent local writes. `bd dolt push`/`pull` already

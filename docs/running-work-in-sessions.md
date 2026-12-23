@@ -154,8 +154,8 @@ If the session is **resuming** interrupted work — a previous session ran out o
 budget or crashed, or you are switching tools — have it run
 `./scripts/nogg recover` and work through what it reports (the
 [`failure-recovery.md`](failure-recovery.md) § "Resuming an interrupted run"
-playbook) *before* it selects work with `bd ready`. `AGENTS.md` § "Resuming a
-run" is the tool-neutral protocol; a `LIMBO` / `resumable` Bead is verified and
+playbook) *before* it selects work with `bd ready`. That playbook is the
+tool-neutral protocol; a `LIMBO` / `resumable` Bead is verified and
 closed, never re-implemented.
 
 To continue the same **conversation** instead of starting a new one, launch with
@@ -494,7 +494,7 @@ branch, open a pull request into `develop` — launch it with broader authority:
   one named change end to end and open one pull request to `develop` (it never
   merges it), while keeping every hard rule: never edit `openspec/`, work only
   that change's Beads, record discoveries, and before closing a Bead run the
-  affected suite once (the full suite is CI's job) and note every commit SHA.
+  affected suite once (the full suite is CI's job) and leave an evidence note.
   It runs every long command as one blocking call and never polls it.
 
 You can also pass the two flags separately, or point either at a file of your

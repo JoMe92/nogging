@@ -314,35 +314,6 @@ def installer_artifact_diagnostics(h):
             notes.append(f"locally modified installed file: {rel} (differs from {INSTALLED_MANIFEST})")
     return warnings, notes
 
-# The lean install (adaptive-ceremony, design Decision 7): the installer writes the
-# lean block pair, marked by this line, when `ceremony.mode` is not `always-full`.
-# A mode change takes effect at the next `update`; until then doctor says so.
-CEREMONY_LEAN_SIGNATURE = "<!-- nogging:instructions lean -->"
-
-def ceremony_install_mode(h, cfg=None):
-    """The mode the installer acts on. An absent block or an unknown mode is `always-full`.
-
-    Read through `ceremony_settings`, the one accessor of the block."""
-    return h.ceremony_settings(cfg)[0]["mode"]
-
-def ceremony_install_diagnostics(h, root=None, cfg=None):
-    """WARN lines when the installed Nogging block in AGENTS.md does not match the mode.
-    A file without the managed markers (never installed, or removed) is not checked."""
-    try:
-        text = ((h.ROOT if root is None else root) / "AGENTS.md").read_text()
-    except (OSError, ValueError):
-        return []
-    begin, end = text.find("<!-- nogging:begin -->"), text.find("<!-- nogging:end -->")
-    if begin < 0 or end < begin:
-        return []
-    mode = ceremony_install_mode(h, cfg)
-    installed = "lean" if CEREMONY_LEAN_SIGNATURE in text[begin:end] else "full"
-    wanted = "full" if mode == "always-full" else "lean"
-    if installed == wanted:
-        return []
-    return [f"AGENTS.md carries the {installed} Nogging block, but ceremony.mode is {mode}, which installs "
-            f"the {wanted} one; run `npx github:JoMe92/nogging update` to switch the blocks and the skills"]
-
 # Claude Code reads AGENTS.md by itself from 2.1.277 on, but only while no CLAUDE.md,
 # .claude/CLAUDE.md or CLAUDE.local.md in the repository or a directory above it hides it
 # (lean-instruction-set design Decisions 11 and 12). The installed fix is a Nogging block in a
@@ -1008,7 +979,6 @@ def doctor(h, audit=False, with_recover=False, with_sandbox=False, refuse_task_f
     herdr_checks, herdr_warnings, herdr_notes = herdr_doctor_diagnostics(h)
     checks.extend(herdr_checks)
     warnings.extend(herdr_warnings)
-    warnings.extend(ceremony_install_diagnostics(h))
     warnings.extend(claude_instructions_diagnostics(h))
     # Agent routing: an invalid file is a FAIL (every routed launch would
     # refuse); per-entry caveats are NOTEs (design decision 8).

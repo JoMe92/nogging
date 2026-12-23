@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# The lean install (adaptive-ceremony TASK-CER-006): the lean agents block and the
-# on-demand skills, chosen by the target's `ceremony.mode`; no mode writes a CLAUDE.md
-# (lean-instruction-set TASK-LIS-006). Under the default `always-full` an install is unchanged.
+# One instruction block and the Nogging skills in every ceremony mode (lean-instruction-set
+# TASK-LIS-002, design Decision 3): `ceremony.mode` no longer chooses instruction text, `update`
+# replaces an earlier lean or full block, and `doctor` has no block-mismatch warning. No mode
+# writes a CLAUDE.md (TASK-LIS-006).
 # Offline: no network, no bd/Dolt (stubbed for doctor), no tmux server, no systemd.
 set -euo pipefail
 
@@ -16,107 +17,97 @@ check() { # <description> <test-expr...>
 }
 
 # --- small: the sources ------------------------------------------------------
-if python3 - "$root" <<'PY'
+if python3 - "$root" <<'PY2'
 import re, sys
 from pathlib import Path
 
 root = Path(sys.argv[1])
-norm = lambda text: " ".join(text.split())
-full = norm((root / "templates/agents-block.md").read_text())
-lean_raw = (root / "templates/agents-block-lean.md").read_text()
-lean = norm(lean_raw)
-skills_dir = root / "templates/skills"
-skills = {path.parent.name: path.read_text() for path in sorted(skills_dir.glob("*/SKILL.md"))}
-everything = lean + " " + norm(" ".join(skills.values()))
+skills = {path.parent.name: path.read_text() for path in sorted((root / "templates/skills").glob("*/SKILL.md"))}
 bad = []
-
-if len(lean_raw.splitlines()) >= 150:
-    bad.append(f"the lean agents block has {len(lean_raw.splitlines())} lines, not under 150")
-if "<!-- nogging:instructions lean -->" not in lean_raw:
-    bad.append("the lean agents block lacks the line doctor recognises it by")
-
-# Every skill path the block names exists in the one source, under both roots'
-# names, and every source skill is named; a skill's name is its directory.
-named = set(re.findall(r"\.(claude|agents)/skills/([a-z][a-z-]*)/SKILL\.md", lean_raw))
-for kind, name in sorted(named):
-    if name not in skills:
-        bad.append(f"the lean block names .{kind}/skills/{name}/SKILL.md, which has no source")
+if (root / "templates/agents-block-lean.md").exists():
+    bad.append("templates/agents-block-lean.md still ships; there is one block")
+if "nogging:instructions lean" in (root / "templates/agents-block.md").read_text():
+    bad.append("the agents block carries the retired lean marker line")
 for name, raw in skills.items():
-    for kind in ("claude", "agents"):
-        if (kind, name) not in named:
-            bad.append(f"the lean block does not name .{kind}/skills/{name}/SKILL.md")
     front_matter = re.match(r"^---\n(.*?)\n---\n", raw, re.S)
     fields = front_matter.group(1).splitlines() if front_matter else []
     if not fields or fields[0] != f"name: {name}" or not any(
         re.match(r"^description: \S", field) for field in fields[1:]
     ):
         bad.append(f"{name}/SKILL.md lacks the name and description front matter")
-if set(skills) != {"nogging-lead-workflow", "nogging-planning", "nogging-sessions",
-                   "nogging-specialists", "nogging-recovery", "source-review",
-                   "planner-handoff"}:
-    bad.append(f"unexpected skill set: {sorted(skills)}")
-
-# "The hard rules survive the diet": every phrase is in today's block (so the
-# list stays honest) and in the lean block or a skill it names. The Antigravity
-# paragraph is not listed: its rules stay in the installed guide, which the
-# sessions skill points to, and the diet adds nothing specific to it.
+if not skills:
+    bad.append("templates/skills holds no skill")
+# The hard-rule phrases that stay in the one block (lean-instruction-set TASK-LIS-002, replacing
+# "The hard rules survive the diet"): the write boundary, the claimed-Bead scope, the commit and
+# test rules, test integrity, the task-done close, discoveries, the breadcrumb, the end signal and
+# the refusal rule, the Git rule, review and sign-off, credentials, the roles and the skills.
+block = " ".join((root / "templates/agents-block.md").read_text().split())
 phrases = [
-    "must not edit `openspec/`",
+    "must not edit `openspec/`", "`.nogging/locks/planning.lock`",
+    "a held lock never makes it writable for an execution role",
     "Work only on a Bead that has been claimed by the Main Worker",
-    "Commit a Bead in several coherent steps, not as one commit at the end",
-    "`task_sizing.commit_lines`", "`./scripts/nogg task-sizing`",
     "Conventional Commit containing the Bead ID (e.g. `[SPEC-abc]`)",
     "holds the tests for the code it changes",
-    "`./scripts/nogg test changed`", "`./scripts/nogg test commit`", "`./scripts/nogg test bead`",
-    "`./scripts/nogg test full` is only for a release, the nightly run or an explicit recorded reason",
-    "`Test-Integrity: <reason>` commit trailer and a discovery note on the Bead",
-    "`./scripts/nogg run-quiet -- <command>`", "never poll a running command",
-    "`bd close <id>`", "`./scripts/nogg task-done <id>`", "refuses unless the Bead is already closed",
-    "listing every commit SHA",
-    "`discovery` label plus a required human-readable note", "`bd list --label discovery`",
-    "`progress: <next step>`", "`in_progress`", "breadcrumb",
-    "`.nogging/locks/planning.lock`", "`.nogging/locks/openspec.readonly`",
-    "A held planning lock never makes `openspec/` writable for an execution role",
-    "claiming a Bead, closing it, writing the evidence note, and committing stay with the Main Worker",
-    "no delegated context may write `openspec/`",
+    "`./scripts/nogg test changed`", "`./scripts/nogg test commit`", "`./scripts/nogg test bead` runs in CI",
+    "`./scripts/nogg test full` is for a release", "`Test-Integrity: <reason>`",
+    "`./scripts/nogg run-quiet -- <command>`", "never poll it",
+    "`bd close <id>`", "`./scripts/nogg task-done <id>`", "Leave an evidence note",
+    "`discovery` label plus a required human-readable note", "launched for one Bead", "without a fixed Bead",
+    "`progress: <next step>`", "`in_progress`",
+    "`./scripts/nogg session signal done \"PR #<n> open\"`", "`./scripts/nogg session signal blocked",
+    "names an allowed alternative means use that alternative once", "committed, not pushed",
+    "never force-pushes", "never merges its own pull request",
+    "only the Product Owner signs an acceptance report", "Never echo a credential",
+    "Working without a Nogging session", "`nogg bead return`",
+    "`./scripts/nogg recover` before selecting work with `bd ready`", "`owned by session <name>`",
     "`Co-authored-by: <specialist persona name> <specialist persona email>`",
-    "`./scripts/nogg worktree plan <planning-id> <description>`", "is never claimed",
-    "`NOGGING_WRITER=planning`", "`plan-end` always precedes worktree retirement",
-    "`openspec validate <change> --strict --no-interactive`",
-    "never release another session's planning lock",
-    "The commit precedes `materialize`",
-    "orchestrate-only by default", "never signs an acceptance report", "`/orchestrate takeover {plan|code}`",
-    "`bd dolt pull` once at session start", "`bd dolt push` before the session ends",
-    "`scripts/hooks/pre-tool-use-openspec-guard`",
-    "The assigned `claude/*` branch is never a PR source",
-    "`.codex/rules/nogging.rules`", "never a loop of one-second polls",
-    "`.pi/extensions/nogging-guard.ts`", "`restricted` is floor-only",
+    "commits before `materialize`", "orchestrate-only by default", "`bd dolt pull`", "`bd dolt push`",
+    "Where Beads' own guidance", "`bd remember`",
+    "`scripts/hooks/pre-tool-use-openspec-guard`", "The assigned `claude/*` branch is never a PR source",
+    "`.codex/rules/nogging.rules`", "`.pi/extensions/nogging-guard.ts`", "`scripts/hooks/agy-guard`",
     "`npx github:JoMe92/nogging update`",
 ]
 for phrase in phrases:
-    if phrase not in full:
-        bad.append(f"test list: '{phrase}' is not a phrase of today's block")
-    if phrase not in everything:
-        bad.append(f"hard rule lost in the diet: '{phrase}'")
+    if phrase not in block:
+        bad.append(f"the one block lost a hard-rule phrase: '{phrase}'")
+# The safety rules that left the block live in a home Nogging ships to every consumer (PR #1407
+# review): a key phrase per rule, not a sentence, since TASK-LIS-003 and TASK-LIS-004 shorten
+# these files. A home is shipped when it is the block, a skill, a launch prompt or a reference
+# doc that bin/lib/manifest.js copies.
+manifest = (root / "bin/lib/manifest.js").read_text()
+def shipped(rel):
+    return (rel == "templates/agents-block.md" or rel.startswith("templates/skills/")
+            or (rel.startswith(".nogging/launch-prompts/") and "from: '.nogging/launch-prompts'" in manifest)
+            or f"from: '{rel}', to: 'docs/nogging/" in manifest)
+homes = [
+    ("a second planner reports the owner and stops", "docs/operating-model.md", "second planner reports the named owner and stops"),
+    ("a second planner reports the owner and stops", ".nogging/launch-prompts/planning.md", "report the named owner and stop"),
+    ("never release another session's planning lock", "templates/skills/nogging-planning/SKILL.md", "never release another session's planning lock"),
+    ("never release another session's planning lock", "docs/operating-model.md", "release another session's planning lock"),
+    ("plan-end before worktree cleanup", "templates/agents-block.md", "runs `plan-end` before `worktree cleanup`"),
+    ("plan-end before worktree cleanup", "templates/skills/nogging-planning/SKILL.md", "always precedes worktree retirement"),
+    ("only the Product Owner signs an acceptance report", "templates/agents-block.md", "only the Product Owner signs an acceptance report"),
+    ("the orchestrator never signs an acceptance report", "templates/skills/nogging-sessions/SKILL.md", "never signs an acceptance report"),
+    ("the orchestrator never signs an acceptance report", ".nogging/launch-prompts/orchestrator.md", "never complete the `Signed-off-by:` line"),
+    ("Pi's restricted level has no sandbox", "docs/using-with-pi.md", "the two levels are not a sandbox split"),
+]
+for rule, rel, phrase in homes:
+    if not shipped(rel):
+        bad.append(f"the home of '{rule}', {rel}, is not shipped to consumers")
+    elif phrase not in " ".join((root / rel).read_text().split()):
+        bad.append(f"'{rule}' lost its shipped home: {rel} lacks '{phrase}'")
 
-# The write boundary, the Bead token and the test commands stay in the block
-# itself, with the rules the lean block states beyond today's block.
-for phrase in ["must not edit `openspec/`", "`openspec/` is read-only for every execution agent",
-               "`.nogging/locks/planning.lock`", "(e.g. `[SPEC-abc]`)", "configured commit range",
-               "`./scripts/nogg test changed`", "`./scripts/nogg test commit`", "`./scripts/nogg test bead`",
-               "`Test-Integrity: <reason>`", "`discovery` label plus a required human-readable note",
-               "`progress: <next step>`", "`./scripts/nogg session signal done", "`./scripts/nogg session signal blocked",
-               "`./scripts/nogg recover` before selecting work with `bd ready`",
-               "Product Owner", "Orchestration Agent", "Planning Agent", "Main Worker", "Specialists"]:
-    if phrase not in lean:
-        bad.append(f"the lean block itself does not carry '{phrase}'")
+named = set(re.findall(r"`([a-z][a-z-]*)`", block))
+for name in skills:
+    if name not in named:
+        bad.append(f"the one block does not name the skill {name}")
 
 for line in bad:
     print("FAIL -", line)
 sys.exit(1 if bad else 0)
-PY
+PY2
 then
-  echo "ok   - the lean block is under 150 lines, names every skill, and keeps the hard rules"
+  echo "ok   - one block without the lean marker, the hard-rule phrases that stay, every skill named"
 else
   fail=1
 fi
@@ -173,11 +164,6 @@ block = installed[installed.index(begin) + len(begin):installed.index(end)]
 sys.exit(0 if block == template.rstrip() + "\n" else 1)
 PY
 }
-skills_absent() { # <repo>: no Nogging skill of the lean install, under either root
-  [ ! -e "$1/.claude/skills" ] && ! compgen -G "$1/.agents/skills/nogging-lead-workflow" >/dev/null \
-    && [ -z "$(cd "$1" && grep -l 'skills/nogging-\(lead-workflow\|planning\|sessions\|specialists\|recovery\)/' \
-      .nogging/installed-manifest.json)" ]
-}
 skills_installed() { # <repo>: every source skill, byte-equal, under both roots
   local name
   for name in "$root"/templates/skills/*/; do
@@ -186,95 +172,77 @@ skills_installed() { # <repo>: every source skill, byte-equal, under both roots
     cmp -s "$root/templates/skills/$name/SKILL.md" "$1/.agents/skills/$name/SKILL.md" || return 1
   done
 }
-named_skills_exist() { # <repo>: every skill path the installed block names is a file
-  local rel
-  for rel in $(grep -o '\.\(claude\|agents\)/skills/[a-z][a-z-]*/SKILL\.md' "$1/AGENTS.md" | sort -u); do
-    [ -f "$1/$rel" ] || return 1
+named_skills_exist() { # <repo>: every skill the installed block's Skills paragraph names is a file
+  local name names
+  names=$(sed -n '/^### Skills$/,/^### /p' "$1/AGENTS.md" | grep -o '`[a-z][a-z-]*`' | tr -d '`' | grep -- '-') || return 1
+  for name in $names; do
+    [ -f "$1/.agents/skills/$name/SKILL.md" ] && [ -f "$1/.claude/skills/$name/SKILL.md" ] || return 1
   done
-  grep -q 'skills/nogging-' "$1/AGENTS.md"
 }
-lean_installed() { block_is "$1" AGENTS.md templates/agents-block-lean.md && skills_installed "$1"; }
 block_lines() { sed -n '/<!-- nogging:begin -->/,/<!-- nogging:end -->/p' "$1/AGENTS.md" | wc -l; }
-mismatch='^WARN  AGENTS.md carries the .* Nogging block, but ceremony.mode is'
+one_block() { block_is "$1" AGENTS.md templates/agents-block.md && skills_installed "$1"; }
+mismatch='Nogging block, but ceremony.mode is'
 
-# "The default install is unchanged": no ceremony block, today's blocks, no new skill.
+# "Both modes install the same block and the skills": no ceremony block, then `adaptive`.
 plain="$work/plain/repo"; new_repo "$plain"
 run "$plain" init "${flags[@]}"
 check "default init: exits 0" test "$status" -eq 0
-check "default init: the agents block equals today's template" block_is "$plain" AGENTS.md templates/agents-block.md
+check "default init: the agents block equals the one template" block_is "$plain" AGENTS.md templates/agents-block.md
+check "default init: the skills are installed under both roots" skills_installed "$plain"
 check "default init: no CLAUDE.md" test ! -e "$plain/CLAUDE.md"
-check "default init: no new skill" skills_absent "$plain"
-default_tree=$(tree "$plain")
+before=$(tree "$plain")
+run "$plain" update "${flags[@]}"
+check "default update, no change: writes nothing" test "$before" = "$(tree "$plain")"
 
-repo="$work/switch/repo"; new_repo "$repo"
+repo="$work/adaptive/repo"; new_repo "$repo"
 printf '# My project\n\nOwn instructions.\n' >"$repo/AGENTS.md"
 run "$repo" init "${flags[@]}"
-cp "$repo/.nogging/config.json" "$work/config.default.json"
-doctor "$repo"
-check "default install: doctor reports no block mismatch" bash -c '! grep -Eq "$1" <<<"$2"' _ "$mismatch" "$out"
-
-# An unknown mode falls back to the default.
-set_mode "$repo" sometimes
-run "$repo" update "${flags[@]}"
-check "unknown mode: the full block stays" block_is "$repo" AGENTS.md templates/agents-block.md
-check "unknown mode: no new skill" skills_absent "$repo"
-
-# "A mode change is noticed": the mode is switched and update has not run yet.
 set_mode "$repo" adaptive
-doctor "$repo"
-check "mode switched to adaptive, no update yet: doctor warns" \
-  grep -Eq '^WARN  AGENTS.md carries the full Nogging block, but ceremony.mode is adaptive' <<<"$out"
-
-# "The lean install is short": init in a repository whose mode is adaptive.
 run "$repo" init "${flags[@]}"
-check "lean init: exits 0" test "$status" -eq 0
-check "lean init: the agents block is the lean template" block_is "$repo" AGENTS.md templates/agents-block-lean.md
-check "lean init: the agents block has fewer than 150 lines" test "$(block_lines "$repo")" -lt 150
-check "lean init: no CLAUDE.md" test ! -e "$repo/CLAUDE.md"
-check "lean init: the skills are installed under both roots" skills_installed "$repo"
-check "lean init: every skill the block names exists" named_skills_exist "$repo"
-check "lean init: the repository's own instructions are kept" grep -Fxq 'Own instructions.' "$repo/AGENTS.md"
-doctor "$repo"
-check "lean install: doctor reports no block mismatch" bash -c '! grep -Eq "$1" <<<"$2"' _ "$mismatch" "$out"
-before=$(tree "$repo")
-run "$repo" update "${flags[@]}"
-check "lean update, no change: writes nothing" test "$before" = "$(tree "$repo")"
+check "adaptive init: exits 0" test "$status" -eq 0
+check "adaptive init: the same block and the skills" one_block "$repo"
+check "adaptive init: the block is the default install's, byte for byte" \
+  cmp -s <(sed -n '/<!-- nogging:begin -->/,/<!-- nogging:end -->/p' "$plain/AGENTS.md") \
+         <(sed -n '/<!-- nogging:begin -->/,/<!-- nogging:end -->/p' "$repo/AGENTS.md")
+check "adaptive init: the block has at most 80 lines between the markers" test "$(block_lines "$repo")" -le 82
+check "adaptive init: every skill the block names is installed" named_skills_exist "$repo"
+check "adaptive init: no CLAUDE.md" test ! -e "$repo/CLAUDE.md"
+check "adaptive init: the repository's own instructions are kept" grep -Fxq 'Own instructions.' "$repo/AGENTS.md"
 
-# `always-fast` is lean as well.
+# "No mismatch warning remains": doctor in an adaptive install, and in always-fast.
+doctor "$repo"
+check "adaptive install: doctor prints no block warning" bash -c '! grep -Fq "$1" <<<"$2"' _ "$mismatch" "$out"
 set_mode "$repo" always-fast
 run "$repo" update "${flags[@]}"
-check "always-fast: the lean block and the skills stay" lean_installed "$repo"
-
-# Back to the default: doctor notices, update switches the blocks and removes the skills.
-cp "$work/config.default.json" "$repo/.nogging/config.json"
+check "always-fast: the same block and the skills stay" one_block "$repo"
 doctor "$repo"
-check "mode switched back, no update yet: doctor warns" \
-  grep -Eq '^WARN  AGENTS.md carries the lean Nogging block, but ceremony.mode is always-full' <<<"$out"
-run "$repo" update "${flags[@]}"
-check "update after switching back: exits 0" test "$status" -eq 0
-check "update after switching back: today's agents block" block_is "$repo" AGENTS.md templates/agents-block.md
-check "update after switching back: no CLAUDE.md" test ! -e "$repo/CLAUDE.md"
-check "update after switching back: the skills are gone" skills_absent "$repo"
-doctor "$repo"
-check "after switching back: doctor reports no block mismatch" bash -c '! grep -Eq "$1" <<<"$2"' _ "$mismatch" "$out"
-# Apart from the repository's own AGENTS.md text, the round trip leaves a default install.
-check "the round trip leaves the default install, byte for byte" \
-  test "$(grep -v ' ./AGENTS.md$' <<<"$default_tree")" = "$(tree "$repo" | grep -v ' ./AGENTS.md$')"
+check "always-fast install: doctor prints no block warning" bash -c '! grep -Fq "$1" <<<"$2"' _ "$mismatch" "$out"
 
-# A skill the operator edited is kept when the mode goes back, and named.
-set_mode "$repo" adaptive
-run "$repo" update "${flags[@]}"
-printf '\nOwn note.\n' >>"$repo/.claude/skills/nogging-recovery/SKILL.md"
-cp "$work/config.default.json" "$repo/.nogging/config.json"
-run "$repo" update "${flags[@]}"
-check "an edited skill is kept on the way back" grep -Fxq 'Own note.' "$repo/.claude/skills/nogging-recovery/SKILL.md"
-check "an edited skill is named in the output" \
-  grep -Fq '.claude/skills/nogging-recovery/SKILL.md was edited locally and is kept' <<<"$out"
-check "the unedited skills are removed" test ! -e "$repo/.agents/skills/nogging-recovery"
+# "An old lean block is replaced": an install carrying the lean block and its marker line.
+lean="$work/lean/repo"; new_repo "$lean"
+run "$lean" init "${flags[@]}"
+python3 - "$lean/AGENTS.md" <<'PY3'
+import sys
+path = sys.argv[1]
+text = open(path).read()
+begin, end = "<!-- nogging:begin -->\n", "<!-- nogging:end -->\n"
+lean = begin + "<!-- nogging:instructions lean -->\n## Nogging agent instructions\n\nThe lean block.\n" + end
+open(path, "w").write("# Mine\n\nTop text.\n\n" + text[:text.index(begin)] + lean + "\nBottom text.\n")
+PY3
+run "$lean" update "${flags[@]}"
+check "lean block: update exits 0" test "$status" -eq 0
+check "lean block: the block equals the one template" block_is "$lean" AGENTS.md templates/agents-block.md
+check "lean block: the marker line is gone" bash -c '! grep -Fq "nogging:instructions lean" "$1"' _ "$lean/AGENTS.md"
+check "lean block: the text outside the markers is unchanged" \
+  bash -c 'grep -Fxq "Top text." "$1" && grep -Fxq "Bottom text." "$1"' _ "$lean/AGENTS.md"
 
-# `remove` takes the skills of a lean install with it.
-set_mode "$repo" adaptive
-run "$repo" update --force "${flags[@]}"
+# An edited skill is kept on update, with the new release beside it.
+printf '\nOwn note.\n' >>"$plain/.claude/skills/nogging-recovery/SKILL.md"
+run "$plain" update "${flags[@]}"
+check "an edited skill is kept" grep -Fxq 'Own note.' "$plain/.claude/skills/nogging-recovery/SKILL.md"
+check "an edited skill gets the release beside it" test -f "$plain/.claude/skills/nogging-recovery/SKILL.md.nogging-new"
+
+# `remove` takes the skills with it.
 run "$repo" remove
 check "remove: exits 0" test "$status" -eq 0
 check "remove: the skills are gone" test ! -e "$repo/.agents/skills/nogging-lead-workflow/SKILL.md" -a \

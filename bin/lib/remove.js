@@ -7,7 +7,7 @@ const manifest = require('./manifest');
 const {
   GUARD_MARKER, CLAUDE_DENY_RULES, CODEX_HOOKS, namesBriefHook, CLAUDE_FILES, eolOf, markerBlocks, spliceBlocks, readOwnText, leftAlone, UNPAIRED,
 } = require('./merge');
-const { skillFiles } = require('./ceremony');
+const { skillFiles } = require('./skills');
 const { MANIFEST_REL_PATH, readManifest } = require('./manifest-store');
 
 const ARTIFACT_SUFFIXES = ['.nogging-new', '.orig'];

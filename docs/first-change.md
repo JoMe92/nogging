@@ -171,8 +171,9 @@ Check the Bead too:
 bd show <id>
 ```
 
-You should see the status `closed` and a note listing every commit SHA and
-the evidence the Lead gathered.
+You should see the status `closed` and an evidence note: the checks the Lead
+ran and anything left open. `git log --oneline --grep '\[<id>\]'` lists the
+Bead's commits.
 
 ## 7. Mirror the evidence back
 

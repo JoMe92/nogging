@@ -263,11 +263,10 @@ install that never sets it behaves exactly as before. When `true`, a
 `trusted` or orchestrator session runs `bd dolt pull` once at session start
 and `bd dolt push` before it ends if it made any Bead write; `restricted`
 sessions are unaffected, since they already cannot reach `bd dolt`
-push/pull — see `AGENTS.md` *Multi-machine mode*. `doctor` separately prints
+push/pull — see `AGENTS.md` *Roles and sessions*. `doctor` separately prints
 a NOTE (never a FAIL) when local Dolt is ahead of its configured remote,
-read from local Dolt refs with no network call — see *Multi-machine mode*
-in `AGENTS.md` and the diverged-history recovery path in
-`docs/failure-recovery.md`.
+read from local Dolt refs with no network call — see the diverged-history
+recovery path in `docs/failure-recovery.md`.
 
 ## Session supervision
 

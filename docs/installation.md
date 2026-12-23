@@ -125,7 +125,7 @@ command above.
 
 | Class | Paths | Behaviour |
 | --- | --- | --- |
-| Tool files | `scripts/nogg`, `scripts/session-launch`, `scripts/session-log-writer`, `scripts/install-hooks`, `scripts/test`, shipped `scripts/*.test.sh`, `scripts/hooks/*`, `.agents/skills/**` (Beads and OpenSpec skills) | copied verbatim; tracked in `.nogging/installed-manifest.json`; unmodified files update cleanly, locally modified files preserved as `<file>.nogging-new` (or overwritten to `<file>.orig` with `--force`); runtime helpers installed executable |
+| Tool files | `scripts/nogg`, `scripts/session-launch`, `scripts/session-log-writer`, `scripts/install-hooks`, `scripts/test`, shipped `scripts/*.test.sh`, `scripts/hooks/*`, `.agents/skills/**` (Beads and OpenSpec skills), and the Nogging skills under `.claude/skills/` and `.agents/skills/` (see [Instructions and skills](#instructions-and-skills-in-every-ceremonymode)) | copied verbatim; tracked in `.nogging/installed-manifest.json`; unmodified files update cleanly, locally modified files preserved as `<file>.nogging-new` (or overwritten to `<file>.orig` with `--force`); runtime helpers installed executable |
 | Reference docs | `docs/nogging/{operating-model,architecture,compatibility,failure-recovery,security-model,using-with-codex,using-with-pi,using-with-antigravity,using-with-herdr,worktree-workflow,model-selection,token-usage}.md` (twelve pages) | copied verbatim; tracked in manifest; locally modified files preserved as `<file>.nogging-new` |
 | Scaffold | `openspec/config.yaml`, `openspec/project.md`, `.nogging/config.json` | written **only when absent** — never overwritten |
 | Merged | `.claude/settings.json`, `.gitignore`, `AGENTS.md`, `.codex/hooks.json`, and a `CLAUDE.md` you keep (never created; see [No `CLAUDE.md`](#no-claudemd-claude-code-reads-agentsmd)) | edited idempotently; your other content is preserved (a `bd`-written `.codex/hooks.json` is never clobbered). `.claude/settings.json` gets the `PreToolUse` OpenSpec guard and the `SessionStart` entry that runs `nogg bead context --hook claude`; `.codex/hooks.json` gets the `SessionStart` entry that runs `nogg bead context --hook codex`, and is created when `bd init` did not write it. Each entry is added once, and one you already have is kept as it is (see [the work context](work-context.md#the-brief-arrives-by-itself)) |
@@ -162,29 +162,21 @@ writer trailers and a single Bead-tagged task tick are accepted. A trailer can b
 typed by anyone: this is a review backstop, not proof of authority. See the
 [security model](security-model.md#openspec-history-backstop).
 
-### The lean install (`ceremony.mode`)
+### Instructions and skills in every `ceremony.mode`
 
-By default (`ceremony.mode` unset or `always-full`) `init` and `update` write
-the blocks and files of the table above, nothing else. When
-`.nogging/config.json` sets `ceremony.mode` to `adaptive` or `always-fast`,
-the next `update` (or a re-run of `init`) writes a lean set of instructions
-instead:
+`init` and `update` write one Nogging block into `AGENTS.md`, at most 80 lines: the hard rules,
+the session and role rules in one paragraph, the list of skills and a short note per runtime. They
+install the Nogging skills under `.claude/skills/<name>/SKILL.md` and
+`.agents/skills/<name>/SKILL.md`, the same file under both roots and tracked in the manifest like
+every copied file: `nogging-lead-workflow`, `nogging-planning`, `nogging-sessions`,
+`nogging-specialists`, `nogging-recovery`, `source-review` and `planner-handoff`. They carry the
+detail that is not in the block, and an agent reads one when its situation arises; a runtime that
+does not load skills by itself reads the file by its path.
 
-| Path | Lean install |
-| --- | --- |
-| `AGENTS.md` block | the lean block, under 150 lines: the hard rules, the write boundary, the roles in one line each, and the list of skills with their paths and when to read each |
-| `.claude/skills/nogging-<name>/SKILL.md` and `.agents/skills/nogging-<name>/SKILL.md` | five skills, the same file under both roots: `nogging-lead-workflow`, `nogging-planning`, `nogging-sessions`, `nogging-specialists`, `nogging-recovery`. They carry the text that left the block. Tracked in the manifest like every copied file. |
-
-An agent reads a skill when its situation arises, so a session no longer loads
-the planning, orchestration and per-runtime text it does not need. A runtime
-that does not load skills by itself reads the file by the path the block names.
-
-A mode change takes effect at the next `update`, in both directions: back under
-`always-full`, `update` restores the full blocks and removes the five skills (a
-skill you edited is kept and named in the output). Until then
-`./scripts/nogg doctor` prints a WARN that the installed block does not match
-the mode. `remove` deletes the skills with the rest of the payload. See
-[Configuration](configuration.md#ceremony).
+The same block and the same skills go into every install, whatever `ceremony.mode` says: the mode
+governs triage and lanes only (see [Configuration](configuration.md#ceremony)). A skill you edited
+is kept at `update`, with the release beside it as `<file>.nogging-new`. `remove` deletes the skills
+with the rest of the payload.
 
 ### Flags
 
@@ -333,9 +325,26 @@ npx github:JoMe92/nogging#<new-tag> update
 `openspec/project.md`, the config `name`, and everything under
 `openspec/changes/` are left exactly as they are.
 
-`update` also applies a changed `ceremony.mode`: it switches the `AGENTS.md`
-block and installs or removes the Nogging skills (see
-[The lean install](#the-lean-install-ceremonymode)).
+`update` replaces whatever stands between the Nogging markers in `AGENTS.md` with the one block
+and installs the Nogging skills (see
+[Instructions and skills](#instructions-and-skills-in-every-ceremonymode)). An `AGENTS.md` that
+is a symbolic link, not UTF-8 text, not a regular file, or whose Nogging markers do not pair up is
+left unchanged with a warning that names the fix; several Nogging blocks become one, and a file
+with CRLF line breaks keeps them.
+
+### Upgrading to 4.0: one block and the skills
+
+- `update` replaces the Nogging block in `AGENTS.md` with the one block, in every
+  `ceremony.mode`; an earlier full or lean block (with its `<!-- nogging:instructions lean -->`
+  line) is replaced. A local edit inside the markers is replaced as before: edits belong outside
+  the markers.
+- The Nogging skills are now installed under `.claude/skills/` and `.agents/skills/` in every mode.
+- `doctor` no longer warns about a block that does not match the mode.
+- Rules that changed: `nogg test bead` runs in CI. A Lead pushes its own branch and opens a pull
+  request, and never merges it itself. A one-Bead session stops on a blocking discovery. There is
+  no commit line range (`task_sizing.commit_lines` stays an optional key) and no SHA list in the
+  evidence note, and no instruction asks an agent to read the README or the operating model before
+  work.
 
 ### No `CLAUDE.md`: Claude Code reads `AGENTS.md`
 

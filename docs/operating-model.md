@@ -63,12 +63,12 @@ there. For each Bead the Lead Agent follows this path:
 8. Request tests and a review pass (`test-runner`, `code-reviewer`) as needed.
 9. If a specialist surfaces a plan-relevant finding, the Lead Agent records the
    discovery (`bd update <id> --add-label discovery --append-notes "<prose>"`;
-   `--status blocked` and move to the next independent Bead if it blocks). A
+   `--status blocked` if it blocks: a session launched for one Bead then signals
+   `blocked` and stops, a whole-change run moves to the next independent Bead). A
    specialist never labels or re-statuses the Bead itself.
-10. Commit the Bead in several coherent steps within the configured commit
-   range (`task_sizing.commit_lines`, default 100–600 changed lines;
-   `./scripts/nogg task-sizing` prints it); every commit carries the `[<ID>]`
-   token and the tests for the code it changes. Test in stages
+10. Commit the Bead as Conventional Commits; every commit carries the `[<ID>]`
+   token and the tests for the code it changes. `recover` and `nogg bead checks`
+   find a Bead's commits by that token, however many there are. Test in stages
    ([testing policy](testing-policy.md)): `nogg test changed` while working,
    `nogg test commit` before each commit. `nogg test bead` runs in CI, or
    locally only with a reason in the Bead note. The full suite is CI's job (`nogg test full` only for a
@@ -76,9 +76,9 @@ there. For each Bead the Lead Agent follows this path:
    test takes a `Test-Integrity: <reason>` trailer and a discovery note. Run a long command as one blocking call
    with a timeout that covers it (`./scripts/nogg run-quiet -- <command>`) and
    never poll it: every poll re-sends the agent's whole context, so waiting
-   costs tokens without doing work. Then write the
-   evidence note listing every commit SHA and `bd close <id>`. The sync timer
-   then mirrors the closure into `execution-log.md`.
+   costs tokens without doing work. Then `bd close <id>`, `./scripts/nogg
+   task-done <id>` and the evidence note: the checks that ran and anything open.
+   The sync timer then mirrors the closure into `execution-log.md`.
 
 When a direct `bd` claim or write waits during multi-machine sync, run it once
 as a single blocking call with a generous timeout. Silence does not establish
@@ -197,8 +197,8 @@ its reason in the tag, for example `[~80 loc: security fix]`.
 `./scripts/nogg validate` only prints a NOTE for a miss and never fails a
 change. 500–1000 production lines per Bead cost the fewest tokens per line;
 raising the maximum far above that costs more per line, not less (see
-[Configuration](https://jome92.github.io/nogging/configuration/#task_sizing)). The Lead Agent then commits such a Bead in several steps within the
-configured commit range (step 10 above). See
+[Configuration](https://jome92.github.io/nogging/configuration/#task_sizing)). `task_sizing.commit_lines` is an optional target for one commit, which
+`./scripts/nogg task-sizing` prints; no instruction and no hook enforces it. See
 [Configuration](https://jome92.github.io/nogging/configuration/#task_sizing).
 
 Each task also carries a `Tests:` field that names the scenarios to test and
@@ -300,7 +300,7 @@ why it is fast. The steps:
    lines over the whole branch; test files do not count); when the work
    outgrows a limit, stop and hand the task back with `needs-spec`.
 4. The Lead validates, commits and closes as for every Bead: each commit
-   carries the `[<bead-id>]` token and the Bead's note lists every commit SHA.
+   carries the `[<bead-id>]` token and the Bead closes with an evidence note.
    `./scripts/nogg task-done <bead-id>` ticks nothing for a fast-lane Bead and
    exits zero. There is no execution-log entry, because there is no change to
    mirror into.
@@ -451,8 +451,8 @@ interim form and keeps `tier=<tier>`.
 the form `/orchestrate takeover {plan|code} <description>` does it perform one
 task directly — a planning task run as a full `plan-begin` … `plan-end`
 sequence committed with the `Nogging-Writer: planning` trailer (`plan-end` from the planning worktree, then `worktree cleanup` from the surviving canonical checkout), or a code task
-claimed, implemented, committed in coherent steps that each carry the
-`[<bead-id>]` token, evidence-noted with every commit SHA and closed. After the
+claimed, implemented, committed with the `[<bead-id>]` token on every commit,
+evidence-noted and closed. After the
 one task it returns to orchestrate-only. Nothing mechanical enforces the
 return: the orchestrator profile is god-mode (see *Launch
 profiles* under *Session supervision*), so the discipline lives in
@@ -602,8 +602,8 @@ those needs a decision. The agent then resolves each item with the playbook in
 [`failure-recovery.md`](failure-recovery.md) § "Resuming an interrupted run" —
 in particular, a `LIMBO` / `resumable` Bead has committed work, complete or
 only its first steps: what is missing is finished, the whole is verified and
-closed, and committed work is never re-implemented. `AGENTS.md` § "Resuming a run" states
-the protocol tool-neutrally; `doctor` also prints a one-line `recover` summary.
+closed, and committed work is never re-implemented. [Failure recovery](failure-recovery.md) §
+"Resuming an interrupted run" states the protocol tool-neutrally; `doctor` also prints a one-line `recover` summary.
 
 ## Branches and commits
 

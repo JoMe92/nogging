@@ -27,6 +27,18 @@ and GitHub Releases for that history.
   Code 2.1.277 or later is needed, and `doctor` warns about an older one and about a `CLAUDE.md`
   that hides `AGENTS.md`. This repository's `CLAUDE.md` and the shipped
   `templates/claude-block.md` and `templates/claude-block-lean.md` are gone. (TASK-LIS-006)
+- `update` replaces the Nogging block in `AGENTS.md` with one block of at most 80 lines, in every
+  `ceremony.mode`: an earlier full or lean block is replaced, and `templates/agents-block-lean.md`
+  is gone. A local edit inside the markers is replaced as before; edits belong outside the
+  markers. An `AGENTS.md` that is a link, not UTF-8 text or not a regular file, or whose markers do
+  not pair up, is left unchanged with a warning. (TASK-LIS-002)
+- The Nogging skills are now installed under `.claude/skills/` and `.agents/skills/` in every
+  mode. (TASK-LIS-002)
+- `doctor` no longer warns about a block that does not match the mode. (TASK-LIS-002)
+- Rules that changed: `nogg test bead` runs in CI. A Lead pushes its own branch and opens a pull
+  request, and never self-merges. A one-Bead session stops on a blocking discovery. There is no
+  commit line range and no SHA list in the evidence note, and `AGENTS.md` (80 lines) links the
+  README and the operating model instead of requiring them before work. (TASK-LIS-002)
 
 ### Fixed
 
