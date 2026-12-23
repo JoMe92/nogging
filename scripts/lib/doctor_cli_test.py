@@ -211,6 +211,30 @@ class ClaudeInstructionsTest(unittest.TestCase):
         (home / ".claude/CLAUDE.md").write_text("personal\n")
         self.assertEqual(doctor_cli.claude_instructions_diagnostics(self.host(), home=home), [])
 
+    def test_a_claude_md_linked_to_agents_md_hides_nothing(self):
+        (self.root / "CLAUDE.md").symlink_to("AGENTS.md")
+        self.assertEqual(self.diagnose(), [])
+
+    def test_a_dot_claude_md_linked_to_agents_md_hides_nothing(self):
+        (self.root / ".claude").mkdir()
+        (self.root / ".claude/CLAUDE.md").symlink_to("../AGENTS.md")
+        (self.root / "CLAUDE.local.md").write_text("mine\n")
+        self.assertEqual(self.diagnose(), [])
+
+    def test_a_claude_md_linked_elsewhere_still_hides_agents_md(self):
+        (self.tmp / "shared.md").write_text("# Shared\n")
+        (self.root / "CLAUDE.md").symlink_to(self.tmp / "shared.md")
+        warnings = self.diagnose()
+        self.assertEqual(len(warnings), 1)
+        self.assertTrue(warnings[0].startswith("CLAUDE.md hides AGENTS.md"))
+
+    def test_an_unreadable_or_directory_claude_md_does_not_break_doctor(self):
+        (self.root / "CLAUDE.md").mkdir()
+        (self.root / ".claude").mkdir()
+        (self.root / ".claude/CLAUDE.md").write_bytes(b"caf\xe9\n")
+        warnings = self.diagnose()
+        self.assertEqual([w.split(" ")[0] for w in warnings], [".claude/CLAUDE.md"])
+
     def test_without_agents_md_nothing_is_hidden(self):
         (self.root / "AGENTS.md").unlink()
         (self.root / "CLAUDE.md").write_text("# Mine\n")

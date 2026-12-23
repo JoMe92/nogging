@@ -370,10 +370,14 @@ def claude_reads_both(home):
 
 def claude_shadow_warnings(root, home):
     """One WARN per instruction file that keeps Claude Code from loading AGENTS.md."""
-    if not (root / "AGENTS.md").is_file():
+    agents = root / "AGENTS.md"
+    if not agents.is_file():
         return []
     for rel, line in CLAUDE_IMPORT_LINES.items():
         try:
+            # A link to AGENTS.md itself loads it; so does the import line.
+            if (root / rel).resolve() == agents.resolve():
+                return []
             if line in (l.strip() for l in (root / rel).read_text().splitlines()):
                 return []
         except (OSError, ValueError):
