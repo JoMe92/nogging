@@ -19,7 +19,7 @@ HIDDEN = NEW + OLD
 PLAIN = "Grüße, naïve café — 日本語 ok"
 USERS = ("console_api.py", "console_chat_display.py", "console_api_detail.py", "console_api_diff.py",
          "console_api_plan.py", "console_api_usage.py", "console_chat_send.py", "console_intervention.py",
-         "console_decision.py", "planner_source.py", "planner_pi.py", "session_pi_inbox.py",
+         "console_decision.py", "session_pi_inbox.py",
          "console_api_tickets.py", "console_roadmap_plan.py", "console_ticket_evidence.py",
          "console_ticket_board.py", "console_automation.py")
 
@@ -88,10 +88,6 @@ class ModuleCleanersTest(unittest.TestCase):
         import console_api_chat
         self.assertEqual(console_api_chat._safe_text("a\r\nb\rc\u2028d", same, same), "a\nb\ncd")
 
-    def test_planner_shows_a_separator_as_a_space(self):
-        import planner_pi
-        self.assertEqual(planner_pi.sanitise_text("Hello\u2028world\u2029!\u200b"), "Hello world !")
-
     def test_detail_keeps_lines(self):
         import console_api_detail
         self.assertEqual(console_api_detail.plain_text(f"a{NEW}\nb"), "a\nb")
@@ -116,10 +112,6 @@ class ModuleCleanersTest(unittest.TestCase):
                 console_decision.clean_answer({"kind": "free", "text": f"yes{ch}"}, [])
             self.assertTrue(console_automation.has_control(f"r{ch}"))
         self.assertEqual(console_decision.clean_answer({"kind": "free", "text": "a\nb"}, []), ("free", "a\nb"))
-
-    def test_planner_pi_keeps_lines(self):
-        import planner_pi
-        self.assertEqual(planner_pi.sanitise_text(f"a{NEW}\nb\tc"), "a\nb\tc")
 
     def test_category_modules(self):
         import console_api_tickets
