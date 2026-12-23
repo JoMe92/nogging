@@ -582,10 +582,28 @@ try {
     const unreadable = (() => { try { fs.readFileSync(path.join(dir, BEADS)); return false; } catch (_) { return true; } })();
     const ctx = updateSkills(dir);
     assert.ok(fs.statSync(path.join(dir, PROPOSE)).isDirectory(), 'a directory at a file path stays');
+    assert.strictEqual(ctx.review.find(r => r.path === PROPOSE).reason, 'not-a-file');
     assert.ok(exists(dir, BEADS), 'the unreadable file stays');
     fs.chmodSync(path.join(dir, BEADS), 0o644);
     // Run as root the mode does not stop the read, and the unmodified file would go; elsewhere it stays.
     assert.deepStrictEqual(reviewed(ctx).sort(), (unreadable ? [BEADS, PROPOSE] : [PROPOSE]).sort());
+  });
+
+  check('A manifest entry that climbs out of the repository is never read or removed', () => {
+    const outside = path.join(work, `victim-${++count}`);
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, 'secret.txt'), 'known bytes\n');
+    const dir = skillRepo({ [BEADS]: 'beads\n' });
+    const climb = `.agents/skills/beads/../../../../${path.basename(outside)}/secret.txt`;
+    const m = store.readManifest(dir);
+    m.files[climb] = store.sha256('known bytes\n');
+    m.files['.agents/skills/beads//x'] = store.sha256('x');
+    store.writeManifest(dir, m);
+    const ctx = updateSkills(dir);
+    assert.strictEqual(fs.readFileSync(path.join(outside, 'secret.txt'), 'utf8'), 'known bytes\n');
+    assert.ok(fs.statSync(outside).isDirectory());
+    assert.ok(!removed(ctx).includes(climb));
+    assert.ok(!exists(dir, BEADS), 'the recorded skill inside the repository still goes');
   });
 
   check('A dry run names the retired skills it would remove and changes nothing', () => {

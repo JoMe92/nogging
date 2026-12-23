@@ -146,10 +146,12 @@ function retireFiles(ctx) {
         continue;
       }
       if (state.kind === 'link') { keep(file, 'retired, a link', 'link'); continue; }
-      if (state.kind !== 'file') { keep(file, 'retired, not a regular file', 'unreadable'); continue; }
+      if (state.kind !== 'file') { keep(file, 'retired, not a regular file', 'not-a-file'); continue; }
       if (state.digest == null) { keep(file, 'retired, unreadable', 'unreadable'); continue; }
       if (state.digest !== String(digest).toLowerCase()) { keep(file, 'retired, modified', 'modified'); continue; }
       if (!ctx.dryRun) {
+        // Look again right before the unlink, so a directory swapped for a link meanwhile is refused.
+        if (inspectRetired(ctx.targetRoot, file).kind !== 'file') { keep(file, 'retired, a link', 'link'); continue; }
         try { fs.unlinkSync(state.abs); } catch (_) { keep(file, 'retired, could not be removed', 'unreadable'); continue; }
       }
       delete ctx.nextInstalledManifest.files[file];
@@ -169,7 +171,7 @@ function retireFiles(ctx) {
 // under it. With an installed manifest, its entries decide; without one (a legacy install), a file
 // on disk counts as recorded when its bytes match a release baseline for that path.
 function retiredCandidates(ctx, rel, prefix) {
-  const inScope = (file) => file === rel || file.startsWith(prefix);
+  const inScope = (file) => (file === rel || file.startsWith(prefix)) && insideRepository(ctx.targetRoot, file);
   if (ctx.installedManifest) {
     return Object.entries(ctx.installedManifest.files).filter(([file]) => inScope(file));
   }
@@ -187,10 +189,21 @@ function retiredCandidates(ctx, rel, prefix) {
   return out;
 }
 
+// A recorded path names a file inside the repository only when it is relative, uses `/`, and has
+// no empty, `.` or `..` segment: a manifest entry such as `.agents/skills/beads/../../x` (the
+// manifest is a tracked file anyone can edit) is never read or removed.
+function insideRepository(targetRoot, file) {
+  if (typeof file !== 'string' || file === '' || file.includes('\\') || path.isAbsolute(file)) return false;
+  if (file.split('/').some((part) => part === '' || part === '.' || part === '..')) return false;
+  const relative = path.relative(targetRoot, path.join(targetRoot, file));
+  return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
+}
+
 // What stands at a retired path, without following a link: 'missing', 'link' (the path or a
 // directory on the way to it is a link), 'other' (not a regular file) or 'file' with its digest
 // (null when it cannot be read).
 function inspectRetired(targetRoot, file) {
+  if (!insideRepository(targetRoot, file)) return { kind: 'other', abs: null };
   const parts = file.split('/');
   let abs = targetRoot;
   for (let i = 0; i < parts.length; i += 1) {
