@@ -361,35 +361,27 @@ try {
     }
   });
 
-  check('Update and remove put dashboard disable first while its unit is enabled', () => {
-    const bin = path.join(work, `systemctl-${++count}`);
-    fs.mkdirSync(bin);
-    const systemctl = path.join(bin, 'systemctl');
-    fs.writeFileSync(systemctl, '#!/bin/sh\n[ "$2" = is-enabled ] && { echo enabled; exit 0; }\nexit 3\n',
-      { mode: 0o755 });
+  check('Update and remove put an unfinished service retirement and the Tailscale step first', () => {
     const nextsteps = require(path.join(root, 'bin/lib/nextsteps'));
-    const ctx = { slug: 'consumer', units: [], version: 'next', review: [], nightlyWorktree: null };
-    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+    const retirement = { lines: [], failures: ['systemctl --user disable --now nogg-console-consumer.service'],
+      operatorSteps: ['tailscale serve --https=8443 --set-path=/ off'] };
+    const ctx = { slug: 'consumer', units: [], version: 'next', review: [], nightlyWorktree: null, retirement };
     for (const command of ['update', 'remove']) {
-      const items = nextsteps.nextStepItems(ctx, command, [], env);
-      assert.match(items[0].text, /\.\/scripts\/nogg dashboard service disable/);
+      const items = nextsteps.nextStepItems(ctx, command, [], process.env);
+      assert.match(items[0].text, /run `systemctl --user disable --now nogg-console-consumer\.service` yourself, then run `/);
+      assert.ok(items[0].text.includes(`\`${command}\` again`));
+      assert.match(items[1].text, /never runs tailscale\): `tailscale serve --https=8443 --set-path=\/ off`/);
+      assert.doesNotMatch(items.map((i) => i.text).join('\n'), /dashboard service disable/);
     }
   });
 
-  check('Update and remove put dashboard disable first while its unit is active but disabled', () => {
-    const bin = path.join(work, `systemctl-${++count}`);
-    fs.mkdirSync(bin);
-    const systemctl = path.join(bin, 'systemctl');
-    fs.writeFileSync(systemctl,
-      '#!/bin/sh\n[ "$2" = is-enabled ] && { echo disabled; exit 1; }\n' +
-      '[ "$2" = is-active ] && { echo active; exit 0; }\nexit 3\n',
-      { mode: 0o755 });
+  check('Update and remove name no service step when nothing was retired', () => {
     const nextsteps = require(path.join(root, 'bin/lib/nextsteps'));
-    const ctx = { slug: 'consumer', units: [], version: 'next', review: [], nightlyWorktree: null };
-    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+    const ctx = { slug: 'consumer', units: [], version: 'next', review: [], nightlyWorktree: null,
+      retirement: { lines: [], failures: [], operatorSteps: [] } };
     for (const command of ['update', 'remove']) {
-      const items = nextsteps.nextStepItems(ctx, command, [], env);
-      assert.match(items[0].text, /\.\/scripts\/nogg dashboard service disable/);
+      const text = nextsteps.nextStepItems(ctx, command, [], process.env).map((i) => i.text).join('\n');
+      assert.doesNotMatch(text, /retired|tailscale|dashboard/i);
     }
   });
 

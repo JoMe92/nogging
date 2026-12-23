@@ -192,5 +192,78 @@ check('a dry run names the retirement and changes nothing', () => {
   assert.ok(result.lines.some((l) => l.startsWith('would stop, disable and delete nogg-console-consumer.service')));
 });
 
+// --- medium: the installer commands ------------------------------------------
+// One init, copied for each case; `basename` is the slug, so every copy is `consumer`.
+const seed = path.join(work, 'seed', 'consumer');
+const seedHost = host();
+fs.mkdirSync(seed, { recursive: true });
+spawnSync('git', ['init', '-q'], { cwd: seed });
+const init = spawnSync('node', [path.join(root, 'bin/cli.js'), 'init', '--no-beads', '--no-hooks'],
+  { cwd: seed, env: seedHost.env, encoding: 'utf8' });
+assert.strictEqual(init.status, 0, init.stderr);
+function copy() {
+  const dir = path.join(work, `case-${++count}`, 'consumer');
+  fs.mkdirSync(path.dirname(dir), { recursive: true });
+  fs.cpSync(seed, dir, { recursive: true });
+  return dir;
+}
+function cli(dir, h, command, extra = {}) {
+  return spawnSync('node', [path.join(root, 'bin/cli.js'), command, '--no-hooks'],
+    { cwd: dir, env: { ...h.env, ...extra }, encoding: 'utf8', timeout: 300000 });
+}
+const stops = (h) => h.calls().filter((c) => !/^--user is-(enabled|active) /.test(c));
+
+check('update retires an enabled Console unit, deletes its secrets and keeps the audit log and chat images', () => {
+  const h = host();
+  const dir = copy();
+  const file = unit(h, 'nogg-console-consumer.service', dir);
+  state(dir, 'console', CONSOLE_FILES);
+  const out = cli(dir, h, 'update');
+  assert.strictEqual(out.status, 0, out.stderr + out.stdout);
+  assert.deepStrictEqual(stops(h), ['--user disable --now nogg-console-consumer.service', '--user daemon-reload']);
+  assert.ok(!fs.existsSync(file));
+  for (const rel of ['secret', 'login-codes/aa', 'grants/bb.json', 'notifications/vapid.json', 'service.json']) {
+    assert.ok(!there(dir, `.nogging/state/console/${rel}`), rel);
+  }
+  for (const rel of ['audit.jsonl', 'chat-images/0123456789abcdef0123456789abcdef.png', 'chat-images/index.json']) {
+    assert.ok(there(dir, `.nogging/state/console/${rel}`), rel);
+    assert.match(out.stdout, new RegExp(`kept \\.nogging/state/console/${rel.replace(/\./g, '\\.')}`));
+  }
+  assert.match(out.stdout, /stopped, disabled and deleted nogg-console-consumer\.service/);
+  assert.match(out.stdout, /tailscale serve --https=8443 --set-path=\/ off/);
+  assert.doesNotMatch(out.stdout, /dashboard service disable/);
+  assert.ok(!fs.existsSync(path.join(work, 'tailscale-ran')), 'tailscale ran');
+});
+
+check('remove retires the dashboard unit without asking for `nogg dashboard service disable`', () => {
+  const h = host();
+  const dir = copy();
+  const file = unit(h, 'nogg-dashboard-consumer.service', dir);
+  state(dir, 'dashboard', { secret: 's', 'consent.json': '{}', 'audit.jsonl': '{}\n' });
+  const out = cli(dir, h, 'remove');
+  assert.strictEqual(out.status, 0, out.stderr + out.stdout);
+  assert.deepStrictEqual(stops(h), ['--user disable --now nogg-dashboard-consumer.service', '--user daemon-reload']);
+  assert.ok(!fs.existsSync(file));
+  assert.ok(!there(dir, '.nogging/state/dashboard/secret') && !there(dir, '.nogging/state/dashboard/consent.json'));
+  assert.ok(there(dir, '.nogging/state/dashboard/audit.jsonl'));
+  assert.doesNotMatch(out.stdout, /dashboard service disable/);
+});
+
+check('a unit that cannot be stopped keeps its file and secrets and update exits non-zero naming the command', () => {
+  const h = host();
+  const dir = copy();
+  const file = unit(h, 'nogg-console-consumer.service', dir);
+  state(dir, 'console', CONSOLE_FILES);
+  fs.rmSync(path.join(dir, 'scripts/nogg'));
+  const out = cli(dir, h, 'update', { SYSTEMCTL_FAIL: '1' });
+  assert.notStrictEqual(out.status, 0);
+  assert.ok(fs.existsSync(file));
+  for (const rel of ['secret', 'login-codes/aa', 'grants/bb.json', 'service.json']) assert.ok(there(dir, `.nogging/state/console/${rel}`), rel);
+  assert.match(out.stderr, /`systemctl --user disable --now nogg-console-consumer\.service`/);
+  assert.match(out.stdout, /FAILED: `systemctl --user disable --now nogg-console-consumer\.service`/);
+  assert.ok(there(dir, 'scripts/nogg'), 'the payload was not updated');
+  assert.deepStrictEqual(stops(h), ['--user disable --now nogg-console-consumer.service']);
+});
+
 NODE
 echo 'Nogging: all retire-console checks passed'

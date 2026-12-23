@@ -138,6 +138,13 @@ function review(ctx) {
   return lines;
 }
 
+// What retire.js did to the Console and dashboard services; nothing when none was installed.
+function retirement(ctx) {
+  const lines = ctx.retirement ? ctx.retirement.lines : [];
+  if (!lines.length) return [];
+  return ['Retired Console and dashboard services', ...lines.map((l) => `  ${l}`)];
+}
+
 function warnings(ctx) {
   const uniq = [...new Set(ctx.warnings)];
   if (uniq.length === 0) return [];
@@ -154,6 +161,7 @@ function render(ctx) {
   const blocks = [
     changes(ctx, !!ctx.verbose),
     review(ctx),
+    retirement(ctx),
     warnings(ctx),
     notes(ctx),
   ].filter((b) => b.length);

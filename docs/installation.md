@@ -392,6 +392,74 @@ runtime, run `scripts/nogg orchestrator stop`, check `orchestrator status`, back
 Installing the Codex orchestrator's trust is your step, not the installer's
 (`using-with-codex.md` *Trust setup*).
 
+### Upgrading from 3.x: the Console is retired
+
+Nogging 4.0 has no Console and no dashboard, and no `nogg console` or `nogg dashboard` command
+to stop them. `update` and `remove` therefore retire an installed `nogg-console-<slug>.service`
+or `nogg-dashboard-<slug>.service` of this checkout themselves:
+
+1. A unit in the user unit directory (`$XDG_CONFIG_HOME/systemd/user`, else
+   `~/.config/systemd/user`) is retired only when its `WorkingDirectory=` names this checkout.
+   A checkout with the same directory name elsewhere has the same slug: its unit is left
+   untouched and named in the output.
+2. The unit is stopped and disabled (`systemctl --user disable --now <unit>`), its file is
+   deleted and the user manager reloaded (`systemctl --user daemon-reload`).
+3. Only then are the secrets and service records deleted: under `.nogging/state/console/` the
+   `secret`, `login-codes/`, `grants/`, `notifications/vapid.json`, `service.json`,
+   `served-build.json` and `pi-search.sock`; under `.nogging/state/dashboard/` the `secret`,
+   `consent.json` and `control.sock`.
+4. Every other file there may be yours and is kept and listed: the audit log, chat images,
+   planning conversations, voice settings, sent-message receipts. Delete them when you no longer
+   need them.
+
+A unit that cannot be stopped (no `systemctl`, no user manager, a failing call) keeps its file and
+the secrets: the command finishes its other work, prints the exact `systemctl` command and exits
+non-zero. Run that command yourself, then run `update` again. A symbolic link, as the unit file,
+the state directory or an entry in it, is reported and never followed or deleted. With nothing
+installed the retirement prints nothing.
+
+A Tailscale Serve mapping is your host's configuration: when the Console's service record names
+one, the output prints the exact command, for example
+`tailscale serve --https=8443 --set-path=/ off`, and the installer never runs `tailscale`.
+
+The rendered stub `systemd/nogg-console-<slug>.service` leaves like every retired file: unmodified,
+it is removed; changed, it is kept and listed under *Needs your review*. `init` no longer renders
+it. Until the retirement is done, `./scripts/nogg doctor` warns about a leftover unit or secrets
+and notes the files kept, each time naming `update`; it never starts, stops or changes a unit.
+
+The Pi search key you stored (`~/.config/nogging/pi-search.key` by default) is your provider
+credential, not a Nogging secret: nothing reads or deletes it any more.
+
+#### A host whose checkout is the Nogging source
+
+A checkout of the Nogging repository itself, such as the delivery host, is not installed by
+`update`, so its Console is retired by hand. Run this in the canonical checkout, from a login
+terminal, before or after the 4.0 code reaches it (the running Console stops working once it
+does):
+
+```bash
+slug=$(basename "$PWD" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]\{1,\}/-/g; s/^-//; s/-$//')
+units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+# Each unit must name this checkout; leave one that names another.
+grep -H '^WorkingDirectory=' "$units/nogg-console-$slug.service" "$units/nogg-dashboard-$slug.service"
+# Only if Tailscale Serve was enabled for the Console (servePort in
+# .nogging/state/console/service.json, 8443 by default):
+tailscale serve --https=8443 --set-path=/ off
+systemctl --user disable --now "nogg-console-$slug.service"
+systemctl --user disable --now "nogg-dashboard-$slug.service"   # only if it is installed
+rm -f "$units/nogg-console-$slug.service" "$units/nogg-dashboard-$slug.service"
+systemctl --user daemon-reload
+# Once both units are stopped: the secrets and service records, nothing else.
+( cd .nogging/state/console && rm -rf secret login-codes grants notifications/vapid.json \
+    service.json served-build.json pi-search.sock )
+( cd .nogging/state/dashboard 2>/dev/null && rm -f secret consent.json control.sock )
+rm -f "systemd/nogg-console-$slug.service"
+./scripts/nogg doctor   # no retired Console or dashboard WARN remains
+```
+
+If `disable --now` fails, stop there: keep the unit file and the secrets until the unit is
+stopped.
+
 ### Repairing session helpers
 
 `scripts/nogg`, `scripts/session-launch`, and `scripts/session-log-writer`
@@ -424,8 +492,9 @@ Run the pinned successor package that is currently installed:
 npx github:JoMe92/nogging#<tag> remove
 ```
 
-`remove` deletes exact manifest-owned tool, prompt, agent, reference-document,
-and generated-unit files. It also removes the managed blocks from `AGENTS.md`
+`remove` first retires an installed Console or dashboard service of this checkout, as `update`
+does ([Upgrading from 3.x](#upgrading-from-3x-the-console-is-retired)), then deletes exact
+manifest-owned tool, prompt, agent, reference-document, and generated-unit files. It also removes the managed blocks from `AGENTS.md`
 and `CLAUDE.md`, the matching Claude guard entry and the brief hook entries of
 `.claude/settings.json` and `.codex/hooks.json`. It preserves OpenSpec,
 Beads, `.nogging/` configuration/state/reports (including the saved orchestrator selection and

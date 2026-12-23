@@ -8,6 +8,7 @@ const install = require('./lib/install');
 const { applyMerges } = require('./lib/merge');
 const { renderSystemd } = require('./lib/systemd');
 const { removeInstallation } = require('./lib/remove');
+const { retireServices } = require('./lib/retire');
 const { runPreflight, bootstrapHint } = require('./lib/preflight');
 const reporter = require('./lib/report');
 const nextsteps = require('./lib/nextsteps');
@@ -75,6 +76,15 @@ function printNextSteps(ctx, command, gaps) {
   if (lines.length) process.stdout.write(`\n${lines.join('\n')}\n`);
 }
 
+// A retired service that could not be stopped fails the run once its other work is done,
+// naming the exact command (retire.js keeps the unit file and the secrets).
+function failOnRetirement(ctx) {
+  const failures = ctx.retirement ? ctx.retirement.failures : [];
+  if (!failures.length) return;
+  for (const command of failures) process.stderr.write(`nogg: could not retire a service: run \`${command}\`, then run this command again\n`);
+  process.exitCode = 1;
+}
+
 function cmdInit(args) {
   const ctx = install.makeContext(args);
   process.stdout.write(`${reporter.header(ctx, 'init')}\n\n`);
@@ -112,6 +122,7 @@ function cmdUpdate(args) {
   }
   install.copyVerbatim(ctx);
   install.retireFiles(ctx);
+  retireServices(ctx);
   install.copyDocs(ctx);
   install.writeScaffold(ctx, { updating: true });
   applyMerges(ctx);
@@ -125,14 +136,17 @@ function cmdUpdate(args) {
   if (testingNotice) process.stdout.write(`\n${testingNotice}\n`);
   const gaps = install.readinessVerdict(ctx);
   printNextSteps(ctx, 'update', gaps);
+  failOnRetirement(ctx);
 }
 
 function cmdRemove(args) {
   const ctx = install.makeContext(args);
   process.stdout.write(`${reporter.header(ctx, 'remove')}\n\n`);
+  retireServices(ctx);
   removeInstallation(ctx);
   process.stdout.write(reporter.render(ctx));
   printNextSteps(ctx, 'remove', []);
+  failOnRetirement(ctx);
 }
 
 // Runs `scripts/nogg doctor` once, prints its report unchanged, then the same
