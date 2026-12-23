@@ -29,7 +29,7 @@ function checkout(entries = {}) {
 }
 
 test("Roster tools map to Pi tools", () => {
-	const entry = parseRosterEntry("backend-engineer", entryFile("Read, Grep, Glob, Bash, Edit, Write"));
+	const entry = parseRosterEntry("code-reviewer", entryFile("Read, Grep, Glob, Bash, Edit, Write"));
 	assert.equal(entry.unavailable, undefined);
 	assert.deepEqual(entry.tools, ["read", "grep", "find", "ls", "bash", "edit", "write"]);
 	assert.equal(entry.writer, true);
@@ -46,25 +46,31 @@ test("An entry listing any other tool is unavailable, naming the tool", () => {
 	}
 });
 
-test("The stock roster loads six available entries with their classes", () => {
+test("The stock code reviewer is read-only", () => {
 	const roster = loadRoster(ROSTER);
-	assert.deepEqual(roster.map((e) => e.type),
-		["architect", "backend-engineer", "code-reviewer", "frontend-engineer", "test-runner", "ui-ux-designer"]);
+	assert.deepEqual(roster.map((e) => e.type), ["code-reviewer"]);
 	assert.deepEqual(roster.filter((e) => e.unavailable), []);
-	assert.deepEqual(roster.filter((e) => e.writer).map((e) => e.type), ["backend-engineer", "frontend-engineer", "test-runner"]);
+	assert.deepEqual(roster.filter((e) => e.writer).map((e) => e.type), [], "the stock roster holds no writer");
 	assert.deepEqual(roster.find((e) => e.type === "code-reviewer").tools, ["read", "grep", "find", "ls", "bash"]);
+	const readOnly = { NOGG_SESSION_NAME: "sf-lead-x", NOGG_SESSION_READ_ONLY: "1", NOGG_SESSION_AUTHORITY: "restricted" };
+	assert.deepEqual(offeredEntries(roster, readOnly).offered.map((e) => e.type), ["code-reviewer"]);
 	// An edited roster cannot make a reviewer that edits run beside a writer.
 	assert.equal(parseRosterEntry("code-reviewer", entryFile("Read, Edit")).writer, true);
 	assert.equal(parseRosterEntry("my-notes", entryFile("Read, Grep")).writer, false);
 	assert.equal(parseRosterEntry("my-runner", entryFile("Read, Bash")).writer, true);
 });
 
-test("Only the six stock entries are ever read", (t) => {
-	const root = checkout({ "code-reviewer": entryFile("Read"), "web-researcher": entryFile("Read"), "Bad_Name": entryFile("Read") });
+test("Only the stock code reviewer is ever read", (t) => {
+	const removed = ["architect", "backend-engineer", "frontend-engineer", "test-runner", "ui-ux-designer"];
+	const root = checkout({ "code-reviewer": entryFile("Read"), "web-researcher": entryFile("Read"), "Bad_Name": entryFile("Read"),
+		...Object.fromEntries(removed.map((type) => [type, entryFile("Read, Edit, Write")])) });
 	t.after(() => rmSync(root, { recursive: true, force: true }));
-	assert.deepEqual(loadRoster(join(root, ".claude/agents")).map((e) => e.type), ["code-reviewer"]);
+	const read = [];
+	const roster = loadRoster(join(root, ".claude/agents"), (p) => { read.push(p); return readFileSync(p, "utf8"); });
+	assert.deepEqual(roster.map((e) => e.type), ["code-reviewer"]);
+	assert.deepEqual(read, [join(root, ".claude/agents", "code-reviewer.md")], "an edited copy of a removed definition is never read");
 	assert.deepEqual(loadRoster(undefined), []);
-	assert.deepEqual(ROSTER_TYPES, ["architect", "backend-engineer", "code-reviewer", "frontend-engineer", "test-runner", "ui-ux-designer"]);
+	assert.deepEqual(ROSTER_TYPES, ["code-reviewer"]);
 });
 
 test("A supervised session reads the roster only from its launch snapshot", (t) => {
@@ -84,12 +90,14 @@ test("A supervised session reads the roster only from its launch snapshot", (t) 
 test("A read-only Lead offers only reviewers, with read-only tools", () => {
 	const roster = loadRoster(ROSTER);
 	const readOnly = { NOGG_SESSION_NAME: "sf-lead-x", NOGG_SESSION_READ_ONLY: "1", NOGG_SESSION_AUTHORITY: "restricted" };
-	const { offered, withheld } = offeredEntries(roster, readOnly);
-	assert.deepEqual(offered.map((e) => e.type), ["architect", "code-reviewer", "ui-ux-designer"]);
-	assert.deepEqual(withheld.map(([e, why]) => [e.type, /read-only/.test(why)]),
-		[["backend-engineer", true], ["frontend-engineer", true], ["test-runner", true]]);
-	assert.deepEqual(childTools(offered[1], readOnly), ["read", "grep", "find", "ls"]);
-	assert.equal(offeredEntries(roster, { NOGG_SESSION_NAME: "sf-lead-x" }).offered.length, 6);
+	const { offered } = offeredEntries(roster, readOnly);
+	assert.deepEqual(offered.map((e) => e.type), ["code-reviewer"]);
+	assert.deepEqual(childTools(offered[0], readOnly), ["read", "grep", "find", "ls"]);
+	// A code-reviewer.md edited to write is withheld from a read-only parent.
+	const edited = [parseRosterEntry("code-reviewer", entryFile("Read, Edit, Write"))];
+	const withheld = offeredEntries(edited, readOnly).withheld;
+	assert.deepEqual(withheld.map(([e, why]) => [e.type, /read-only/.test(why)]), [["code-reviewer", true]]);
+	assert.equal(offeredEntries(roster, { NOGG_SESSION_NAME: "sf-lead-x" }).offered.length, 1);
 });
 
 test("The child's Git configuration follows any the parent passed", () => {
@@ -144,7 +152,7 @@ test("The child environment has no session name, the specialist role and the par
 
 test("Inert in a specialist and in a child of another runtime", () => {
 	assert.equal(isInert({ NOGG_SPECIALIST_OF: "sf-lead-a" }), true);
-	assert.equal(isInert({ NOGG_SESSION_NAME: "sf-spec-x", NOGG_SESSION_ROLE: "specialist:architect" }), true);
+	assert.equal(isInert({ NOGG_SESSION_NAME: "sf-spec-x", NOGG_SESSION_ROLE: "specialist:code-reviewer" }), true);
 	assert.equal(isInert({ NOGG_SESSION_AGENT: "claude" }), true);
 	assert.equal(isInert({ NOGG_SESSION_NAME: "sf-lead-a", NOGG_SESSION_ROLE: "lead", NOGG_SESSION_AGENT: "pi" }), false);
 	assert.equal(isInert({}), false);
@@ -188,7 +196,9 @@ test("The Git state names the commit and changes with every tracked or untracked
 // --- The tool, through a fake pi, ctx and spawner -------------------------------
 
 const { createSpecialistsExtension, createEventReader, capBytes, runChild } = mod;
-const STOCK = ["architect", "backend-engineer", "code-reviewer", "frontend-engineer", "test-runner", "ui-ux-designer"];
+const STOCK = ["code-reviewer"];
+// A code-reviewer.md a user edited to write: the one way a writer reaches the roster.
+const WRITING_REVIEWER = { "code-reviewer": entryFile("Read, Grep, Glob, Bash, Edit, Write") };
 const LEAD = { NOGG_SESSION_NAME: "sf-lead-spec-1", NOGG_SESSION_ROLE: "lead", NOGG_SESSION_AGENT: "pi",
 	NOGG_SESSION_AUTHORITY: "trusted", NOGG_SESSION_ROOT: "/main", PATH: "/usr/bin" };
 const PARENT_CTX = { model: { provider: "zai", id: "glm-5.3" }, thinkingLevel: "high" };
@@ -360,36 +370,38 @@ test("A third concurrent specialist is refused, naming the cap of two", async (t
 	const l = lab();
 	t.after(l.cleanup);
 	l.behaviours.push({ hang: true }, { hang: true });
-	const first = l.call("architect");
+	const first = l.call("code-reviewer");
 	const second = l.call("code-reviewer");
 	await until(() => l.children.length === 2);
-	await assert.rejects(l.call("ui-ux-designer"), /at most 2 specialists run at once/);
+	await assert.rejects(l.call("code-reviewer"), /at most 2 specialists run at once/);
 	assert.equal(l.children.length, 2, "the refused call starts no child");
 	await l.pi.emit("session_shutdown", { reason: "quit" });
 	await Promise.all([first, second]);
 });
 
 test("Two writers never run at once", async (t) => {
-	const l = lab();
+	const l = lab({ extra: WRITING_REVIEWER });
 	t.after(l.cleanup);
 	l.behaviours.push({ hang: true });
-	const writer = l.call("backend-engineer");
+	const writer = l.call("code-reviewer");
 	await until(() => l.children.length === 1);
-	await assert.rejects(l.call("test-runner"), /writing specialist backend-engineer is already running/);
-	assert.equal(l.children.length, 1);
-	const beside = await l.call("code-reviewer");
-	assert.equal(beside.isError, false, "a read-only entry runs beside the writer");
+	await assert.rejects(l.call("code-reviewer"), /writing specialist code-reviewer is already running/);
+	assert.equal(l.children.length, 1, "the refused call starts no child");
 	l.children[0].close(0);
 	await writer;
-	assert.equal((await l.call("test-runner")).isError, false, "the next writer runs once the first is done");
+	assert.equal((await l.call("code-reviewer")).isError, false, "the next writer runs once the first is done");
 });
 
 test("A read-only Lead offers only reviewers", async (t) => {
-	const l = lab({ env: { ...LEAD, NOGG_SESSION_AUTHORITY: "restricted", NOGG_SESSION_READ_ONLY: "1" } });
+	const editedEnv = { ...LEAD, NOGG_SESSION_AUTHORITY: "restricted", NOGG_SESSION_READ_ONLY: "1" };
+	const edited = lab({ env: editedEnv, extra: WRITING_REVIEWER });
+	t.after(edited.cleanup);
+	assert.match(edited.tool.description, /code-reviewer: not offered: this session is read-only/);
+	await assert.rejects(edited.call("code-reviewer"), /writes and this session is read-only/);
+	assert.equal(edited.children.length, 0);
+	const l = lab({ env: editedEnv });
 	t.after(l.cleanup);
-	assert.deepEqual(l.tool.parameters.properties.type.enum, ["architect", "code-reviewer", "ui-ux-designer"]);
-	assert.match(l.tool.description, /backend-engineer: not offered: this session is read-only/);
-	await assert.rejects(l.call("frontend-engineer"), /writes and this session is read-only/);
+	assert.deepEqual(l.tool.parameters.properties.type.enum, ["code-reviewer"]);
 	const result = await l.call("code-reviewer");
 	const args = l.children[0].args;
 	assert.equal(args[args.indexOf("--tools") + 1], "read,grep,find,ls");
@@ -397,15 +409,28 @@ test("A read-only Lead offers only reviewers", async (t) => {
 	assert.deepEqual(result.details.tools, ["read", "grep", "find", "ls"]);
 });
 
-test("Unknown, unavailable and unguarded calls are refused before any child starts", async (t) => {
-	const l = lab({ extra: { "ui-ux-designer": entryFile("Read, WebFetch"), "web-researcher": entryFile("Read") } });
+test("A removed type is not offered", async (t) => {
+	// update kept an edited backend-engineer.md beside the code reviewer.
+	const l = lab({ extra: { "backend-engineer": entryFile("Read, Grep, Glob, Bash, Edit, Write", { name: "backend-engineer" }) } });
 	t.after(l.cleanup);
-	assert.match(l.tool.description, /ui-ux-designer: unavailable: it names the tool WebFetch/);
-	assert.doesNotMatch(l.tool.description, /web-researcher/, "a file beside the six is never offered");
-	assert.ok(!l.tool.parameters.properties.type.enum.includes("ui-ux-designer"));
-	await assert.rejects(l.call("sorcerer"), /unknown specialist type "sorcerer"; available: architect/);
+	assert.deepEqual(l.tool.parameters.properties.type.enum, ["code-reviewer"]);
+	assert.doesNotMatch(l.tool.description, /backend-engineer/);
+	await assert.rejects(l.call("backend-engineer"), /unknown specialist type "backend-engineer"; available: code-reviewer$/);
+	assert.equal(l.children.length, 0, "no child starts");
+});
+
+test("Unknown, unavailable and unguarded calls are refused before any child starts", async (t) => {
+	const unmapped = lab({ extra: { "code-reviewer": entryFile("Read, WebFetch") } });
+	t.after(unmapped.cleanup);
+	assert.match(unmapped.tool.description, /code-reviewer: unavailable: it names the tool WebFetch/);
+	assert.equal(unmapped.tool.parameters.properties.type.enum, undefined);
+	await assert.rejects(unmapped.call("code-reviewer"), /code-reviewer is unavailable: .*WebFetch/);
+	assert.equal(unmapped.children.length, 0);
+	const l = lab({ extra: { "web-researcher": entryFile("Read") } });
+	t.after(l.cleanup);
+	assert.doesNotMatch(l.tool.description, /web-researcher/, "a file beside the code reviewer is never offered");
+	await assert.rejects(l.call("sorcerer"), /unknown specialist type "sorcerer"; available: code-reviewer/);
 	await assert.rejects(l.call("web-researcher"), /unknown specialist type "web-researcher"/);
-	await assert.rejects(l.call("ui-ux-designer"), /ui-ux-designer is unavailable: .*WebFetch/);
 	await assert.rejects(l.call("../etc"), /must be a roster entry name/);
 	await assert.rejects(l.call("code-reviewer", "  "), /`task` must say/);
 	await assert.rejects(l.call("code-reviewer", "x".repeat(33 * 1024)), /over 32 KiB/);
@@ -439,7 +464,7 @@ test("An aborted call leaves no child behind", async (t) => {
 	t.after(l.cleanup);
 	l.behaviours.push({ hang: true });
 	const controller = new AbortController();
-	const pending = l.call("architect", "Design it", controller.signal);
+	const pending = l.call("code-reviewer", "Review it", controller.signal);
 	await until(() => l.children.length === 1);
 	assert.equal(l.hooks.size, 1);
 	controller.abort();
@@ -451,14 +476,14 @@ test("An aborted call leaves no child behind", async (t) => {
 	assert.equal(l.hooks.size, 0);
 	const already = new AbortController();
 	already.abort();
-	await assert.rejects(l.call("architect", "x", already.signal), /aborted before the child started/);
+	await assert.rejects(l.call("code-reviewer", "x", already.signal), /aborted before the child started/);
 });
 
 test("No child survives a reload", async (t) => {
 	const l = lab();
 	t.after(l.cleanup);
 	l.behaviours.push({ hang: true, ignoreTerm: true });
-	const pending = l.call("backend-engineer");
+	const pending = l.call("code-reviewer");
 	await until(() => l.children.length === 1);
 	await l.pi.emit("session_shutdown", { reason: "reload" });
 	const result = await pending;
@@ -504,7 +529,7 @@ test("The final text and the stderr tail are capped", async (t) => {
 });
 
 test("Inert in a child: a specialist registers nothing", () => {
-	for (const env of [{ ...LEAD, NOGG_SPECIALIST_OF: "sf-lead-spec-1" }, { ...LEAD, NOGG_SESSION_ROLE: "specialist:architect" }]) {
+	for (const env of [{ ...LEAD, NOGG_SPECIALIST_OF: "sf-lead-spec-1" }, { ...LEAD, NOGG_SESSION_ROLE: "specialist:code-reviewer" }]) {
 		const seen = [];
 		createSpecialistsExtension({ env })({ registerTool: () => seen.push("tool"), on: () => seen.push("on") });
 		assert.deepEqual(seen, []);
@@ -569,10 +594,10 @@ test("A failed, empty or oversized brief adds nothing, and the worktree's nogg n
 		const l = lab({ env: { ...LEAD, NOGG_SESSION_ROOT: main } });
 		t.after(l.cleanup);
 		l.behaviours.push(behaviour);
-		const result = await l.call("architect", "Design it");
+		const result = await l.call("code-reviewer", "Review it");
 		assert.equal(l.children.length, 2, why);
 		assert.ok(!promptOf(l.children[1]).includes(BRIEF_HEADING), why);
-		assert.ok(promptOf(l.children[1]).endsWith(loadRoster(ROSTER).find((e) => e.type === "architect").body), why);
+		assert.ok(promptOf(l.children[1]).endsWith(loadRoster(ROSTER).find((e) => e.type === "code-reviewer").body), why);
 		assert.equal(result.isError, false, why);
 		assert.equal(result.details.parent_brief, false, why);
 	}
@@ -581,7 +606,7 @@ test("A failed, empty or oversized brief adds nothing, and the worktree's nogg n
 	t.after(l.cleanup);
 	mkdirSync(join(l.root, "scripts"));
 	writeFileSync(join(l.root, "scripts/nogg"), "#!/bin/sh\n");
-	await l.call("architect", "Design it");
+	await l.call("code-reviewer", "Review it");
 	assert.deepEqual(l.children.map((c) => c.command), ["/node"]);
 	assert.equal(briefCommand({ NOGG_SESSION_NAME: "sf-lead-x" }), undefined, "no launching checkout, no brief");
 	assert.equal(briefCommand({ NOGG_SESSION_ROOT: main }), undefined, "standalone Pi runs no brief");
@@ -590,12 +615,12 @@ test("A failed, empty or oversized brief adds nothing, and the worktree's nogg n
 
 test("A stuck brief is killed at its bound, and its call holds the slot meanwhile", async (t) => {
 	const main = launchingCheckout(t);
-	const l = lab({ env: { ...LEAD, NOGG_SESSION_ROOT: main }, briefTimeoutMs: 60 });
+	const l = lab({ env: { ...LEAD, NOGG_SESSION_ROOT: main }, briefTimeoutMs: 60, extra: WRITING_REVIEWER });
 	t.after(l.cleanup);
 	l.behaviours.push({ hang: true });
-	const writer = l.call("backend-engineer", "Implement SPEC-1");
+	const writer = l.call("code-reviewer", "Implement SPEC-1");
 	await until(() => l.children.length === 1);
-	await assert.rejects(l.call("test-runner"), /writing specialist backend-engineer is already running/);
+	await assert.rejects(l.call("code-reviewer"), /writing specialist code-reviewer is already running/);
 	assert.equal(l.children.length, 1, "the refused call starts nothing");
 	const result = await writer;
 	assert.deepEqual(l.kills.map((k) => [k.child === l.children[0], k.signal]), [[true, "SIGKILL"]]);
@@ -620,10 +645,10 @@ test("A shutdown or an abort while the brief runs starts no child", async (t) =>
 	t.after(a.cleanup);
 	a.behaviours.push({ hang: true });
 	const controller = new AbortController();
-	const aborted = a.call("architect", "Design it", controller.signal);
+	const aborted = a.call("code-reviewer", "Review it", controller.signal);
 	await until(() => a.children.length === 1);
 	controller.abort();
 	await assert.rejects(aborted, /aborted before the child started/);
 	assert.deepEqual([a.children.length, a.kills.map((k) => k.signal), a.hooks.size], [1, ["SIGKILL"], 0]);
-	assert.equal((await a.call("architect", "Again")).isError, false, "the slot is free again");
+	assert.equal((await a.call("code-reviewer", "Again")).isError, false, "the slot is free again");
 });

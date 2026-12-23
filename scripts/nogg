@@ -5385,8 +5385,8 @@ PI_OWN_EXTENSIONS = ("nogging-guard.ts", "nogging-lifecycle.ts", "nogging-contex
                      "nogging-beads.ts", "nogging-specialists.ts")
 def pi_extension_snapshot(source_root, target):
     """Copy Nogging's own Pi extensions from `<source_root>/.pi/extensions` into a
-    new owner-only directory `target`, each file read-only (0400), with the six
-    stock roster entries of `.claude/agents` under `roster/` and the specialist
+    new owner-only directory `target`, each file read-only (0400), with the stock
+    roster entry of `.claude/agents` (`code-reviewer.md`) under `roster/` and the specialist
     layer under `specialist-layer/` when the specialists extension is among
     them, and return the SHA-256 of each copied file by its path in `target`
     (a layer file by its source path). The directory stays owner-writable so cleanup
@@ -5415,8 +5415,8 @@ def pi_extension_snapshot(source_root, target):
                 fh.write(data)
             os.chmod(target / name, 0o400)
             hashes[name] = hashlib.sha256(data).hexdigest()
-        # The specialists extension and an out-of-process Pi specialist read the six
-        # roster entries only from this copy, never from a worktree (L1).
+        # The specialists extension and an out-of-process Pi specialist read the stock
+        # roster entry only from this copy, never from a worktree (L1).
         if "nogging-specialists.ts" in hashes:
             (target / "roster").mkdir(mode=0o700)
             os.chmod(target / "roster", 0o700)
@@ -5489,9 +5489,10 @@ def pi_herdr_extension(backend_name, backend):
 # (pi-harness-parity Decision 8). An entry naming any other tool is unavailable.
 PI_ROSTER_DIR = ".claude/agents"
 PI_ROSTER_TOOLS = ("Read", "Grep", "Glob", "Bash", "Edit", "Write")
-# The six stock specialists, the only roster entries a Pi session is ever given
-# (security review of PR #555, L1); ROSTER_TYPES in the extension is the same list.
-PI_ROSTER_TYPES = ("architect", "backend-engineer", "code-reviewer", "frontend-engineer", "test-runner", "ui-ux-designer")
+# The one stock specialist, the only roster entry a Pi session is ever given
+# (security review of PR #555, L1; lean-instruction-set Decision 15); ROSTER_TYPES
+# in the extension is the same list.
+PI_ROSTER_TYPES = ("code-reviewer",)
 # The fixed boundary rules before a Pi specialist's roster body. The same text
 # as BOUNDARY_RULES in .pi/extensions/nogging-specialists.ts; scripts/pi-specialists.test.sh
 # keeps the two equal.
@@ -5552,14 +5553,14 @@ def pi_specialist_roster_text(role_meta, directory):
     """The text an out-of-process Pi specialist's launch prompt gains: the fixed
     boundary rules and the body of `<type>.md` in the roster directory: the
     launching checkout's `.claude/agents` to refuse before any side effect, then
-    the launch snapshot's copy. Refuses a type that is not one of the six stock
-    specialists, or one that is missing or unreadable."""
+    the launch snapshot's copy. Refuses a type other than the stock code
+    reviewer, a removed one included, or one that is missing or unreadable."""
     kind = role_meta.split(":", 1)[1]
     root = Path(directory)
     known = ", ".join(k for k, _ in pi_roster(root)) or "none"
     if kind not in PI_ROSTER_TYPES:
-        raise RuntimeError(f"--role {role_meta}: not one of the six Nogging specialists; "
-                           f"known: {known}; launch refused")
+        raise RuntimeError(f"--role {role_meta}: not a Nogging specialist; the one known type is "
+                           f"{', '.join(PI_ROSTER_TYPES)}; launch refused")
     # A Pi specialist runs only with its structural layer (git, bd, dolt and mysql
     # shims and pinned Git hooks), checked before any side effect.
     missing = pi_specialist_layer_missing(ROOT)

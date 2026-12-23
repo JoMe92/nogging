@@ -3,8 +3,9 @@
  * 13, 14 and 18).
  *
  * Gives a Pi Lead what Claude's Task tool gives a Claude Lead: one `specialist`
- * tool that runs one of the six stock roster entries `.claude/agents/<type>.md`
- * (the files Claude uses) as a bounded child Pi process. A supervised session
+ * tool that runs the one stock roster entry, `.claude/agents/code-reviewer.md`
+ * (the file Claude uses), as a bounded child Pi process (lean-instruction-set
+ * Decision 15). A supervised session
  * reads them only from the read-only copy in its launch snapshot (`roster/`
  * beside this file), never from the worktree it can write:
  *
@@ -23,8 +24,8 @@
  *   Lead's repository (`NOGG_SPECIALIST_GIT_COMMON_DIR`). No child starts
  *   without it.
  * - At most two children run at once, at most one of them a writing specialist
- *   (`backend-engineer`, `frontend-engineer`, `test-runner`); a read-only
- *   parent offers only the read-only entries. Each child has a wall time
+ *   (the stock code reviewer is read-only, so only a `code-reviewer.md` edited to
+ *   list Edit or Write writes); a read-only parent offers only the read-only entries. Each child has a wall time
  *   (`pi_specialists.timeout_seconds`, default 1800), is killed with its
  *   process group on abort and in `session_shutdown`, so none survives a
  *   `/reload`, and returns at most 64 KiB of final text and a 2 KiB stderr tail.
@@ -81,9 +82,8 @@ export const TOOL_MAP: Record<string, string[]> = {
 	Write: ["write"],
 };
 export const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
-/** The writing and the read-only entries of the stock roster (Decision 18). */
-export const WRITERS = new Set(["backend-engineer", "frontend-engineer", "test-runner"]);
-export const READERS = new Set(["architect", "code-reviewer", "ui-ux-designer"]);
+/** The stock entries whose `Bash` does not make them a writer (Decision 18); the stock roster holds no writer. */
+export const READERS = new Set(["code-reviewer"]);
 const TYPE_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 /** The fixed boundary rules every specialist child and out-of-process Pi
@@ -136,8 +136,8 @@ export function parseRosterEntry(type: string, text: string): RosterEntry {
 		if (!mapped) unknown.push(name);
 		else for (const tool of mapped) if (!tools.includes(tool)) tools.push(tool);
 	}
-	// A file-writing tool always makes a writer; `bash` does except for the stock reviewers (Decision 18).
-	const writer = WRITERS.has(type) || tools.includes("edit") || tools.includes("write")
+	// A file-writing tool always makes a writer; `bash` does except for the stock code reviewer (Decision 18).
+	const writer = tools.includes("edit") || tools.includes("write")
 		|| (!READERS.has(type) && tools.some((t) => !READ_ONLY_TOOLS.has(t)));
 	const entry: RosterEntry = { type, description: fields.description ?? "", tools, body, writer };
 	if (fields.name !== undefined && fields.name !== type) entry.unavailable = `its frontmatter names ${JSON.stringify(fields.name)}, not ${type}`;
@@ -147,8 +147,9 @@ export function parseRosterEntry(type: string, text: string): RosterEntry {
 	return entry;
 }
 
-/** The six stock specialists, the only roster entries ever offered (security review of PR #555, L1). */
-export const ROSTER_TYPES = ["architect", "backend-engineer", "code-reviewer", "frontend-engineer", "test-runner", "ui-ux-designer"];
+/** The one stock specialist, the only roster entry ever offered (security review of PR #555, L1;
+ * lean-instruction-set Decision 15): an edited copy of a removed definition is never read. */
+export const ROSTER_TYPES = ["code-reviewer"];
 
 /** The stock entries found in the roster directory `dir`, in name order; any other file there is never read. */
 export function loadRoster(dir: string | undefined, readFile = (p: string) => readFileSync(p, "utf8")): RosterEntry[] {
@@ -712,7 +713,7 @@ export function createSpecialistsExtension(options: SpecialistsOptions = {}) {
 		const layerPath = options.layerDir ?? layerDir();
 		const baseline = layerDigest(layerPath, guardPath);
 		const { offered, withheld } = offeredEntries(roster, env);
-		const typeSchema: Record<string, unknown> = { type: "string", description: "The roster entry to run: one of the six Nogging specialists" };
+		const typeSchema: Record<string, unknown> = { type: "string", description: "The roster entry to run: the Nogging code reviewer, code-reviewer" };
 		if (offered.length) typeSchema.enum = offered.map((e) => e.type);
 
 		const execute = async (toolCallId: string, params: any, signal: AbortSignal | undefined, _onUpdate: unknown, ctx: any) => {
