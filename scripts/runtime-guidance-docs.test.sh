@@ -103,6 +103,17 @@ require("docs/using-with-t3.md", "Orchestrating in T3", "`delegate_task`", "`nog
         "`task_status`", "`t3_thread_send`", "`task_cancel`", "`t3 thread configure`", "progress: owner:",
         "enter a running child", "Full access", "What no longer holds", "no singleton lock",
         "not a sandbox", "`bd update", "live acceptance run", "Opus 5.6", "Sonnet 5.6")
+# PR #1413 review: the guide does not say the orchestrator integrates nothing, claims no Write rule
+# the tracked settings lack, and both texts give the independent review and the one-tier-up retry.
+require("templates/t3/roles/orchestrator.md", 'role: "review"', "never the Lead's chat",
+        "pull-request review", "`t3 thread configure`", "resume it once")
+require("docs/using-with-t3.md", 'role: "review"', "never the Lead's own chat", "pull-request review",
+        "resumes the same child once, one tier up", "no `Write` rule", "not shown by a test here",
+        "writes no `openspec/` and no code")
+guide = text("docs/using-with-t3.md")
+for stale in ("integrates nothing itself", "`Read`, `Edit` and `Write` denies", "retried one tier up"):
+    if stale in guide or stale in text("templates/t3/roles/orchestrator.md"):
+        bad.append(f"T3 orchestration text still says {stale!r}")
 if "orchestrator remain session-based" in text("docs/using-with-t3.md"):
     bad.append("docs/using-with-t3.md: still says the orchestrator stays session-based")
 for copied in ("Hard rule", "hard rules of", "Never echo a credential"):

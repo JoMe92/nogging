@@ -97,7 +97,8 @@ session wake and loops of 3.x stay session-based and are not used by the chat fl
 The Product Owner works mostly in one orchestrator chat. It opens Planner and Lead chats, the Product
 Owner can step into any of them, and T3 manages the chats; Nogging adds no session manager, watcher
 or timer for them. The roles are the ones of [the operating model](operating-model.md): the
-orchestrator plans and integrates nothing itself, a planner owns `openspec/` under the planning lock,
+orchestrator writes no `openspec/` and no code and integrates only after an independent review and green
+CI, a planner owns `openspec/` under the planning lock,
 a Lead works one claimed Bead, review comes before merge, and only the Product Owner signs an
 acceptance report. In this section `nogg` is `./scripts/nogg`, run from the main checkout.
 
@@ -149,8 +150,8 @@ in its role file and copies the tier and the target into the Bead note; there is
 | `standard` | Claude Sonnet 5.6 | high |
 | `complex`, every planner, the orchestrator chat | Claude Opus 5.6 | high |
 
-A retry after a failure goes one tier up. The Product Owner changes a running chat's model in T3, or
-with `t3 thread configure`. A Codex chat is not used for a child until that live run shows that T3's
+A retry after a failure resumes the same child once, one tier up, with its model set by `t3 thread
+configure`; the Product Owner can also change a running chat's model in T3. A Codex chat is not used for a child until that live run shows that T3's
 Codex adapter loads `.codex/rules/nogging.rules`.
 
 ### How a result returns
@@ -168,9 +169,10 @@ A Lead returns `Commits:`, `Tests:`, `Open points:` and `PR:`. A planner returns
 `Commits:`, `Beads:` and `Open questions:`, with no text before the first heading; its `Commits:` and
 `Beads:` lines hold SHAs and Bead IDs only. A refusal names the wrong part and writes nothing; the
 orchestrator sends that reason to the child once with `t3_thread_send`, which starts a new turn in the
-same thread and worktree. After a Lead's return the branch is reviewed and CI is green before the
-orchestrator integrates it; a pull request that needs the Product Owner's judgement is theirs to
-merge. Acceptance stays with the Product Owner: the orchestrator never fills `Signed-off-by:`.
+same thread and worktree. The orchestrator integrates a Lead's branch only after an independent
+review without a blocking finding and green CI. The review is a separate `delegate_task` child with
+`role: "review"` and its own worktree, never the Lead's own chat, or the pull-request review; a pull
+request that needs the Product Owner's judgement is theirs to merge. Acceptance stays with the Product Owner: the orchestrator never fills `Signed-off-by:`.
 
 ### A child that asks, fails or does not return
 
@@ -179,9 +181,9 @@ merge. Acceptance stays with the Product Owner: the orchestrator never fills `Si
   which child asks what, as plain numbered text, and they answer here or in the child. Whether an
   `async` child's question wakes the parent is not proven yet.
 - **It fails or is interrupted.** The orchestrator reads the child's last messages, records a
-  `progress:` line with `nogg bead progress <id> "<text>"` and tells the Product Owner. It resumes the
-  same child with one `t3_thread_send`, so committed work in that worktree is kept; a second failure
-  goes to the Product Owner.
+  `progress:` line with `nogg bead progress <id> "<text>"` and tells the Product Owner. It sets the model
+  one tier up with `t3 thread configure` and resumes the same child once with `t3_thread_send`, so
+  committed work in that worktree is kept; a second failure goes to the Product Owner.
 - **It never returns.** Nothing times out. When the Product Owner asks for the status, the
   orchestrator reads `task_status` once per open child. It uses `task_cancel` only on their word and
   then records a `progress:` line; the worktree and its commits stay for `nogg recover`.
@@ -208,7 +210,7 @@ Claude chat the same guards, with the limits stated:
 | --- | --- | --- |
 | `openspec/` writes | the `PreToolUse` hook, the pre-commit hook and `scripts/check-openspec-writes` in CI | a shell write is caught at commit and in CI, not at the write |
 | Command floor | tracked `Bash(...)` deny rules, the list `scripts/floor-parity.test.sh` checks | a prefix match: a script the agent writes is not seen |
-| Credentials | `Read`, `Edit` and `Write` denies for `~/.t3/userdata/**`, the Nogging bytecode key and `.nogging/state/console/**` | `cat` of a secret through Bash is not seen |
+| Credentials | `Read` and `Edit` denies for `~/.t3/userdata/**`, the Nogging bytecode key and `.nogging/state/console/**`; there is no `Write` rule, because Claude Code reports `Write(...)` as never matching | `cat` of a secret through Bash is not seen; that `Edit` also stops the `Write` tool is not shown by a test here |
 | Branches and commits | commit-msg, pre-commit and pre-push hooks, CI, branch protection | unchanged |
 
 This is not a sandbox: a T3 chat has no `openspec/` mount fence and no network or filesystem sandbox,

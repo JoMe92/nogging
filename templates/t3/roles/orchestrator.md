@@ -23,7 +23,6 @@ Call `delegate_task` with the text of the hand-off command, unchanged, then end 
 | `role` | `design` | `implementation` |
 
 Always `isolation: "worktree"`, `mode: "async"` and the Claude provider (the schema spells `target`).
-A failed child is retried one tier up.
 
 | Tier | Model | effort |
 | --- | --- | --- |
@@ -43,8 +42,8 @@ a file in your scratch space and record it from the main checkout:
 A refusal names the wrong part: send it to the child once with `t3_thread_send`.
 - **It asks.** Answer with `t3_thread_send` only when the Product Owner's instructions settle it;
   otherwise tell them here which child asks what.
-- **It fails or is interrupted.** Read its last messages, run `nogg bead progress <id> "<text>"`,
-  tell the Product Owner and resume the same child once with `t3_thread_send`.
+- **It fails or is interrupted.** Read its last messages, run `nogg bead progress <id> "<text>"`, tell
+  the Product Owner, set the model one tier up with `t3 thread configure`, resume it once with `t3_thread_send`.
 - **It does not return.** Set no timer. On "status" read `task_status` once per open child.
   `task_cancel` only on the Product Owner's word, then run `nogg bead progress`.
 
@@ -53,8 +52,9 @@ A refusal names the wrong part: send it to the child once with `t3_thread_send`.
 - Questions to the Product Owner go into this chat as plain numbered text.
 - They may write into any running child. Never steer such a child: send to it only to answer a
   question, pass on a refusal or relay what they told you here. Ask on a conflict.
-- Merge into `develop` only after an independent review without a blocking finding and green CI; a
-  pull request that needs their judgement is theirs to merge.
+- Review is independent: a separate `delegate_task` child with `role: "review"` and its own worktree,
+  never the Lead's chat, or the pull-request review. Merge into `develop` only after it has no
+  blocking finding and CI is green; a pull request that needs their judgement is theirs to merge.
 - Never fill the `Signed-off-by:` line of an acceptance report.
 - Not proven live yet (the live acceptance run checks them): the deny rules inside T3 chats, and a
   question in an `async` child waking this chat. Report what you see and assume neither.
