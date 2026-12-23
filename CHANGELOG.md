@@ -9,6 +9,15 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+### Claude denies in every chat
+
+- The tracked `.claude/settings.json` denies the command floor and `Read`/`Edit` of `~/.t3/userdata/**`,
+  the Nogging bytecode key and `.nogging/state/console/**`, so a Claude chat T3 starts refuses them.
+  `init` and `update` merge the same rules into a consumer's `.claude/settings.json` once, beside its
+  own; `remove` takes out only those. The floor spells `mkfs.*` as `Bash(mkfs.*)`, the form Claude
+  Code matches. These denies also reach the old orchestrator session until it is retired.
+  (TASK-TCO-001)
+
 ### 4.0 migration for installed repositories (breaking)
 
 - Nogging no longer writes `CLAUDE.md`. `update` takes the Nogging block out of it and deletes the
