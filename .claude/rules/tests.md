@@ -1,7 +1,6 @@
 ---
 paths:
   - "scripts/**/*.test.sh"
-  - "console/test/**"
 ---
 
 # Writing and running tests
