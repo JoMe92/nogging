@@ -1,0 +1,87 @@
+# A lean instruction set
+
+## Why
+
+On 2026-12-23 the Product Owner ordered three things for Nogging 4.0 (brief on SPEC-mphzn): resolve
+the contradictions in the rules, simplify the rules, and cut the skills to fewer lines, so that the
+whole set is clearly smaller. A breaking change is fine.
+
+Read in the source on 2026-12-23:
+
+- The 48 instruction files hold 4,837 lines and 39,750 words: `AGENTS.md` (196 lines),
+  `CLAUDE.md` (116), two shipped agents blocks (202 and 113), two shipped Claude blocks, five
+  launch prompts (431 lines, `autonomous.md` alone 117), seven Nogging skills, three Antigravity
+  skills, eight skills under `.agents/skills/` (1,342 lines, six of them OpenSpec's own), six
+  specialist definitions, four Claude commands with their Codex and Pi copies, and two path rules.
+  The table and the command that measures it are in `design.md`.
+- The files contradict each other in seven places. `AGENTS.md` and `.claude/rules/tests.md` leave
+  `nogg test bead` to CI, but the shipped blocks, `autonomous.md` and the Lead workflow skill tell
+  a Lead to run it once per Bead before closing. The managed Beads block in `CLAUDE.md` says "do
+  not commit or push unless asked" and bans `MEMORY.md`, while hard rules 3 and 6 require commits
+  and a pushed pull request, and the Claude runtime has its own memory. The lean block and the Lead
+  workflow skill say "a refused step means signal blocked", while the full block and hard rule 6
+  say "use a named alternative once". Hard rule 4 sends every blocking discovery to the next ready
+  Bead, while *Resuming a run* limits a `--bead` session to its one Bead. The sessions skill lets a
+  `--full-access` session fast-forward-merge to `develop`, while `autonomous.md` forbids
+  self-merge. The sessions skill and `orchestrator.md` call the Orchestration Agent "Claude Code
+  only", while `AGENTS.md` says Claude Code or Codex.
+- The same rule lives in many places. Hard rule 3 alone appears, in slightly different wording, in
+  `AGENTS.md`, both shipped blocks, `autonomous.md`, the Lead workflow skill and
+  `docs/operating-model.md`. Each copy drifted on its own: discovery SPEC-0aig found that the test
+  stage change of 2026-12-11 reached only `AGENTS.md`.
+- Several rules cost text, and nothing depends on them. No code enforces `task_sizing.commit_lines`
+  (the commit hook checks the Bead token, the writer trailer and the fast-lane limits). No code
+  reads the SHA list in the evidence note: `recover` finds commits by their `[<id>]` token in
+  `git log`, and `nogg bead checks` reads run records, never note text.
+
+## What changes
+
+- **Contradictions first** (one task that can start at once): the seven are settled with the
+  Product Owner's decisions. Locally a Lead runs only `test changed` and `test commit`. A Lead
+  commits on its own branch, pushes it and opens a pull request where its profile allows, and
+  never touches a protected branch, force-pushes or self-merges. A refusal that names an
+  alternative is answered by using it once; with none, the run signals blocked. A session
+  launched for one Bead signals blocked on a blocking discovery and stops. Only a session without
+  a fixed Bead takes the next one. Project facts go to `bd remember`, and the runtime's own memory
+  is not banned. A new small check keeps the old wording out of every instruction file.
+- **One shipped block, smaller**: `init` and `update` write one agents block and one Claude block
+  in every `ceremony.mode`, and install the Nogging skills in every mode. The lean pair and the
+  doctor warning about a mismatch between block and mode go away. `AGENTS.md` and the shipped
+  agents block are at most 80 lines each, `CLAUDE.md` and the shipped Claude block at most 40.
+  Every rule has one home. Hard rules stay in the block, detail moves to the skill or runtime guide
+  that only its reader loads, and there is no duty to read `README.md` or the operating model
+  before work.
+- **Launch prompts state only the session's scope**: `autonomous.md` at most 40 lines, the other
+  launch prompts clearly shorter, and none repeats `AGENTS.md`.
+- **Skills at most 60 lines each**, and skills nobody needs are gone: OpenSpec's six workflow
+  skills and the Beads skill leave the payload, and the Console-era `planner-handoff` skill is
+  deleted. `update` retires an unmodified installed copy and keeps an edited one.
+- **Specialist definitions and commands shortened the same way**: each specialist is at most 45
+  lines, and each command and its Codex and Pi copies at most 60 lines (`orchestrate` at most
+  100).
+- `scripts/instruction-budget.test.sh` enforces every limit.
+
+## What stays
+
+The `openspec/` write guard, the commit and branch hooks, the command floor, the planning lock,
+the credential rule, no weakening of tests, independent review, the Product Owner's sign-off, the
+claimed-Bead scope and the feature freeze (one line). No hook, guard or permission is loosened. A
+hard rule that leaves the text is enforced mechanically, or it stays as one line. `design.md`
+lists each removed rule with its reason or the check that replaces it.
+
+## Out of scope
+
+The `ceremony.mode` default, the Console text (`t3-remove-console` TASK-T3R-010, SPEC-3b6we, owns
+it), and the code that stages 3 to 5 of the 4.0 rebuild delete. Tasks that rewrite a file
+TASK-T3R-010 also edits depend on it. The contradiction task only edits lines that TASK-T3R-010
+leaves alone.
+
+## Impact
+
+- Breaking for installed repositories (4.0): the lean block and its marker line are gone, the
+  Nogging skills are installed in every mode, and seven skills leave the payload. `CHANGELOG.md`
+  carries the migration note (`design.md` Decision 9).
+- Specs: `agent-instructions`, `test-policy`, `codex-onboarding` and `installer` change, and the
+  two lean-install requirements of `adaptive-ceremony` are removed. This change archives after
+  `adaptive-ceremony` and `t3-foundation` (Decision 10).
+- Expected size: from 39,750 words to at most about 15,400 (Decision 8).
