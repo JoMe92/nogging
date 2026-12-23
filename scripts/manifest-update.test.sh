@@ -330,22 +330,37 @@ try {
   });
 
   // --- TASK-TCO-001: the Claude deny rules in a target's settings --------
-  function denyRepo(settings) {
+  function denyRepo(settings, raw) {
     const dir = path.join(work, `deny-${++count}`);
     fs.mkdirSync(path.join(dir, '.git'), { recursive: true });
     fs.mkdirSync(path.join(dir, '.nogging'), { recursive: true });
-    if (settings !== undefined) {
+    if (settings !== undefined || raw !== undefined) {
       fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
-      fs.writeFileSync(path.join(dir, '.claude/settings.json'), JSON.stringify(settings, null, 2) + '\n');
+      fs.writeFileSync(path.join(dir, '.claude/settings.json'), raw !== undefined ? raw : JSON.stringify(settings, null, 2) + '\n');
     }
     return dir;
   }
-  const readSettings = (dir) => JSON.parse(fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8'));
-  const mergeSettings = (dir) => merge.mergeClaudeSettings(install.makeContext({ targetRoot: dir }));
-  check('The Claude denies are added to an absent settings file', () => {
+  const settingsPath = (dir) => path.join(dir, '.claude/settings.json');
+  const readSettings = (dir) => JSON.parse(fs.readFileSync(settingsPath(dir), 'utf8'));
+  // What `init` and `update` do to the settings and the manifest, in their order.
+  function mergeSettings(dir) {
+    const ctx = install.makeContext({ targetRoot: dir });
+    install.prepareInstalledManifest(ctx);
+    merge.mergeClaudeSettings(ctx);
+    install.recordVersion(ctx);
+    return ctx;
+  }
+  const recordOf = (dir) => (store.readManifest(dir) || {}).claude_deny_rules;
+  const removeAll = (dir) => {
+    const ctx = install.makeContext({ targetRoot: dir });
+    removeLib.removeInstallation(ctx);
+    return ctx;
+  };
+  check('The Claude denies are added to an absent settings file and recorded', () => {
     const dir = denyRepo();
     mergeSettings(dir);
     assert.deepStrictEqual(readSettings(dir).permissions.deny, merge.CLAUDE_DENY_RULES);
+    assert.deepStrictEqual(recordOf(dir), merge.CLAUDE_DENY_RULES);
   });
   check('The Claude denies join the target\'s own deny rule and keep its other settings', () => {
     const dir = denyRepo({ model: 'sonnet', permissions: { allow: ['Bash(npm test:*)'], deny: ['Bash(npm publish:*)'] } });
@@ -355,7 +370,7 @@ try {
     assert.deepStrictEqual(s.permissions.allow, ['Bash(npm test:*)']);
     assert.strictEqual(s.model, 'sonnet');
   });
-  check('Running the merge twice adds each Claude deny once, and a rule already there is not repeated', () => {
+  check('Running the merge twice changes nothing, and a rule the target had is never claimed', () => {
     const dir = denyRepo({ permissions: { deny: ['Bash(sudo:*)', 'Bash(npm publish:*)'] } });
     mergeSettings(dir);
     const once = snapshot(dir);
@@ -363,7 +378,8 @@ try {
     assert.deepStrictEqual(snapshot(dir), once);
     const deny = readSettings(dir).permissions.deny;
     assert.strictEqual(new Set(deny).size, deny.length);
-    assert.strictEqual(deny.filter((r) => r === 'Bash(sudo:*)').length, 1);
+    assert.ok(!recordOf(dir).includes('Bash(sudo:*)'));
+    assert.deepStrictEqual(recordOf(dir), merge.CLAUDE_DENY_RULES.filter((r) => r !== 'Bash(sudo:*)'));
   });
   check('No Claude deny covers T3 worktrees, and none is a rule Claude Code reports as dead', () => {
     for (const rule of merge.CLAUDE_DENY_RULES) {
@@ -372,15 +388,69 @@ try {
       assert.ok(!/\*:\*\)$/.test(rule), rule);
     }
   });
-  check('remove takes out only the Claude denies Nogging adds', () => {
-    const dir = denyRepo({ permissions: { deny: ['Bash(npm publish:*)'] } });
+  check('remove takes out only the rules the merge added, and the target\'s own identical rule stays', () => {
+    const dir = denyRepo({ permissions: { deny: ['Bash(sudo:*)', 'Bash(npm publish:*)'] } });
     mergeSettings(dir);
-    removeLib.removeInstallation(install.makeContext({ targetRoot: dir }));
-    assert.deepStrictEqual(readSettings(dir).permissions.deny, ['Bash(npm publish:*)']);
+    mergeSettings(dir);
+    removeAll(dir);
+    assert.deepStrictEqual(readSettings(dir).permissions.deny, ['Bash(sudo:*)', 'Bash(npm publish:*)']);
     const bare = denyRepo();
     mergeSettings(bare);
-    removeLib.removeInstallation(install.makeContext({ targetRoot: bare }));
+    removeAll(bare);
     assert.strictEqual(readSettings(bare).permissions, undefined);
+  });
+  check('remove without a record keeps the rules and says so', () => {
+    const dir = denyRepo({ permissions: { deny: ['Bash(npm publish:*)', ...merge.CLAUDE_DENY_RULES] } });
+    const before = fs.readFileSync(settingsPath(dir), 'utf8');
+    const ctx = removeAll(dir);
+    assert.strictEqual(fs.readFileSync(settingsPath(dir), 'utf8'), before);
+    assert.ok(ctx.notes.concat(ctx.warnings).some((n) => /deny rules/.test(n) && /does not record/.test(n)), JSON.stringify(ctx.notes));
+  });
+  const WARN = /NOT installed/;
+  function leftUnchanged(label, make) {
+    check(`A settings file that ${label} is left unchanged with a warning`, () => {
+      const { dir, bytes } = make();
+      const ctx = mergeSettings(dir);
+      assert.ok(ctx.warnings.some((w) => w.includes('.claude/settings.json') && WARN.test(w)), JSON.stringify(ctx.warnings));
+      if (bytes !== undefined) assert.strictEqual(fs.readFileSync(settingsPath(dir), 'utf8'), bytes);
+      assert.strictEqual(recordOf(dir), undefined);
+    });
+  }
+  const rawRepo = (raw) => ({ dir: denyRepo(undefined, raw), bytes: raw });
+  leftUnchanged('does not parse (a comment)', () => rawRepo('{\n  // mine\n  "model": "sonnet"\n}\n'));
+  leftUnchanged('does not parse (a trailing comma)', () => rawRepo('{ "model": "sonnet", }\n'));
+  leftUnchanged('is JSON null', () => rawRepo('null\n'));
+  leftUnchanged('is a JSON array', () => rawRepo('[]\n'));
+  leftUnchanged('has permissions that is no object', () => rawRepo('{ "permissions": "strict" }\n'));
+  leftUnchanged('has a deny that is no array', () => rawRepo('{ "permissions": { "deny": "Bash(npm publish:*)" } }\n'));
+  leftUnchanged('is a directory', () => {
+    const dir = denyRepo();
+    fs.mkdirSync(path.join(dir, '.claude/settings.json'), { recursive: true });
+    return { dir };
+  });
+  leftUnchanged('is a symbolic link', () => {
+    const dir = denyRepo({ model: 'sonnet' });
+    const real = path.join(dir, 'shared-settings.json');
+    fs.renameSync(settingsPath(dir), real);
+    fs.symlinkSync(real, settingsPath(dir));
+    return { dir, bytes: fs.readFileSync(real, 'utf8') };
+  });
+  if (process.getuid && process.getuid() !== 0) {
+    leftUnchanged('cannot be read', () => {
+      const dir = denyRepo({ model: 'sonnet' });
+      fs.chmodSync(settingsPath(dir), 0o000);
+      return { dir };
+    });
+  }
+  check('A symlinked settings file is not written through', () => {
+    const dir = denyRepo({ model: 'sonnet' });
+    const real = path.join(dir, 'shared-settings.json');
+    fs.renameSync(settingsPath(dir), real);
+    fs.symlinkSync(real, settingsPath(dir));
+    const before = fs.readFileSync(real, 'utf8');
+    mergeSettings(dir);
+    assert.strictEqual(fs.readFileSync(real, 'utf8'), before);
+    assert.ok(fs.lstatSync(settingsPath(dir)).isSymbolicLink());
   });
 
   check('An unmodified retired directory is removed while local files are reported and kept', () => {

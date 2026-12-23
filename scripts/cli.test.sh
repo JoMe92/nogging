@@ -242,15 +242,16 @@ check "the Claude brief hook is added exactly once" \
 check "unrelated setting preserved" node -e "process.exit(require('$merged/.claude/settings.json').model === 'sonnet' ? 0 : 1)"
 
 # --- the Claude denies in a target's settings (t3-chat-orchestration TASK-TCO-001) -------
-# A target with its own deny rule: init and update add Nogging's rules exactly once beside it,
-# every other setting stays, and remove takes out only Nogging's rules.
+# A target with its own deny rules, one of them also in Nogging's list: init and update add
+# Nogging's rules exactly once beside them, every other setting stays, and remove takes out only
+# the rules Nogging added (the manifest records them).
 denied="$work/denied"
 mkdir -p "$denied/.claude"
 git -C "$denied" init -q
 cat > "$denied/.claude/settings.json" <<'JSON'
 {
   "model": "sonnet",
-  "permissions": { "allow": ["Bash(npm test:*)"], "deny": ["Bash(npm publish:*)"] }
+  "permissions": { "allow": ["Bash(npm test:*)"], "deny": ["Bash(npm publish:*)", "Bash(sudo:*)"] }
 }
 JSON
 ( cd "$denied" && node "$cli" init --no-beads >/dev/null )
@@ -262,18 +263,30 @@ deny_report() { # <file>: own=<n> nogging-total=<n> distinct=<n> rm=<n> mkfs=<n>
     const own = d.filter((r) => r === 'Bash(npm publish:*)').length;
     const w = d.filter((r) => /^(Read|Edit)\\(/.test(r) && /\\.t3\\/userdata|bytecode\\.key|state\\/console/.test(r)).length;
     const t3 = d.filter((r) => r.includes('.t3/worktrees')).length;
-    process.stdout.write('own=' + own + ' distinct=' + (new Set(d).size === d.length) + ' rm=' + d.includes('Bash(rm -rf:*)') +
+    process.stdout.write('own=' + own + ' sudo=' + d.filter((r) => r === 'Bash(sudo:*)').length + ' distinct=' + (new Set(d).size === d.length) + ' rm=' + d.includes('Bash(rm -rf:*)') +
       ' mkfs=' + d.includes('Bash(mkfs.*)') + ' secrets=' + w + ' worktrees=' + t3 + ' model=' + s.model +
       ' allow=' + JSON.stringify(s.permissions && s.permissions.allow));
   " "$1"
 }
 check "init and update add the Claude denies once beside the target's own rule" \
-  [ "$(deny_report "$denied/.claude/settings.json")" = 'own=1 distinct=true rm=true mkfs=true secrets=8 worktrees=0 model=sonnet allow=["Bash(npm test:*)"]' ]
+  [ "$(deny_report "$denied/.claude/settings.json")" = 'own=1 sudo=1 distinct=true rm=true mkfs=true secrets=8 worktrees=0 model=sonnet allow=["Bash(npm test:*)"]' ]
 ( cd "$denied" && node "$cli" remove >/dev/null 2>&1 ) || true
 check "remove takes out Nogging's deny rules and keeps the target's own" \
-  [ "$(deny_report "$denied/.claude/settings.json")" = 'own=1 distinct=true rm=false mkfs=false secrets=0 worktrees=0 model=sonnet allow=["Bash(npm test:*)"]' ]
-check "remove leaves exactly the target's own deny rule" \
-  node -e "const d = require('$denied/.claude/settings.json').permissions.deny; process.exit(d.length === 1 && d[0] === 'Bash(npm publish:*)' ? 0 : 1)"
+  [ "$(deny_report "$denied/.claude/settings.json")" = 'own=1 sudo=1 distinct=true rm=false mkfs=false secrets=0 worktrees=0 model=sonnet allow=["Bash(npm test:*)"]' ]
+check "remove leaves exactly the target's own deny rules, one it shares with Nogging's list included" \
+  node -e "const d = require('$denied/.claude/settings.json').permissions.deny; process.exit(JSON.stringify(d) === JSON.stringify(['Bash(npm publish:*)', 'Bash(sudo:*)']) ? 0 : 1)"
+
+# A settings file that does not parse (a comment) is left byte for byte and named in a warning
+# that the guard and the denies are not installed.
+commented="$work/commented"
+mkdir -p "$commented/.claude"
+git -C "$commented" init -q
+printf '{\n  // mine\n  "model": "sonnet"\n}\n' > "$commented/.claude/settings.json"
+cp "$commented/.claude/settings.json" "$work/commented.orig"
+commented_out=$( cd "$commented" && node "$cli" init --no-beads 2>&1 ) || true
+check "a settings file with a comment is left unchanged" cmp -s "$commented/.claude/settings.json" "$work/commented.orig"
+check "init warns that the guard and denies are not installed in it" \
+  bash -c "grep -q 'settings.json.*NOT installed' <<< \"\$0\"" "$commented_out"
 
 check "gitignore keeps original line" grep -qx 'node_modules/' "$merged/.gitignore"
 check "gitignore adds locks line once" [ "$(grep -cx '.nogging/locks/' "$merged/.gitignore")" = "1" ]

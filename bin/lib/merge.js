@@ -91,12 +91,33 @@ function retiredHookMarkers(ctx) {
 }
 
 // Ensure .claude/settings.json wires the PreToolUse OpenSpec guard and the SessionStart
-// brief hook and carries every CLAUDE_DENY_RULES entry exactly once each, and drops the entry of every retired hook whose file is
-// gone, leaving every other setting and hook untouched.
+// brief hook and carries every CLAUDE_DENY_RULES entry exactly once each, and drops the entry
+// of every retired hook whose file is gone, leaving every other setting and hook untouched.
+// The deny rules it adds are recorded in the install manifest, for `remove`. A file it cannot
+// read, parse or extend safely is left unchanged and named in a warning (no guard, no denies).
 function mergeClaudeSettings(ctx) {
   const rel = '.claude/settings.json';
-  const cur = fsops.readTarget(rel, ctx);
-  const data = parseJsonOr(cur, {});
+  const own = readOwnText(ctx, rel);
+  const left = (why) => leftAlone(ctx, rel, why,
+    'The OpenSpec guard hook, the Bead brief hook and the Claude deny rules are NOT installed until it is a regular ' +
+    'JSON object file in the repository (no comments); then run `nogg update`.');
+  let data = {};
+  if (own && own.skip) return left(own.skip);
+  if (own) {
+    try {
+      data = own.text.trim() === '' ? {} : JSON.parse(own.text);
+    } catch (_) {
+      return left('is not valid JSON');
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return left('is not a JSON object');
+    const perms = data.permissions;
+    if (perms !== undefined && (!perms || typeof perms !== 'object' || Array.isArray(perms))) {
+      return left('has a "permissions" value that is not an object');
+    }
+    if (perms && perms.deny !== undefined && !Array.isArray(perms.deny)) {
+      return left('has a "permissions.deny" value that is not a list');
+    }
+  }
 
   data.hooks = data.hooks && typeof data.hooks === 'object' ? data.hooks : {};
   const pre = Array.isArray(data.hooks.PreToolUse) ? data.hooks.PreToolUse : [];
@@ -114,14 +135,19 @@ function mergeClaudeSettings(ctx) {
     );
 
   let changed = false;
-  const perms = data.permissions && typeof data.permissions === 'object' && !Array.isArray(data.permissions)
-    ? data.permissions : null;
-  const deny = Array.isArray(perms && perms.deny) ? perms.deny : [];
+  const deny = data.permissions && Array.isArray(data.permissions.deny) ? data.permissions.deny : [];
   const missing = CLAUDE_DENY_RULES.filter((rule) => !deny.includes(rule));
   if (missing.length) {
-    data.permissions = perms || {};
+    data.permissions = data.permissions || {};
     data.permissions.deny = [...deny, ...missing];
     changed = true;
+  }
+  // Record the rules this installer put there: a rule the target had before stays the target's.
+  const next = ctx.nextInstalledManifest;
+  if (next) {
+    const kept = (next.claude_deny_rules || []).filter((rule) => CLAUDE_DENY_RULES.includes(rule));
+    const record = [...new Set([...kept, ...missing])];
+    next.claude_deny_rules = record;
   }
   if (!hasMarker(GUARD_MARKER)) {
     pre.push(JSON.parse(JSON.stringify(GUARD_ENTRY)));
