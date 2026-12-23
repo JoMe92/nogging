@@ -7,6 +7,9 @@ set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
 orchestrator_max_bytes=9000
+# Every SKILL.md under templates/skills/, templates/antigravity/skills/ and .agents/skills/
+# (lean-instruction-set TASK-LIS-004, design Decision 6).
+skill_max_lines=60
 
 # Budget rows (lean-instruction-set design Decision 6): file, at most this many lines, at most
 # this many bytes. Each task adds the rows of the files it shrinks.
@@ -108,6 +111,22 @@ check_claude_notes() {
   done
 }
 
+# check_skills <dir>: every SKILL.md under the three skill roots stays within skill_max_lines and
+# opens with front matter whose name is its directory and which has a description (TASK-LIS-004).
+check_skills() {
+  local dir=$1 skill rel name n
+  for skill in "$dir"/templates/skills/*/SKILL.md "$dir"/templates/antigravity/skills/*/SKILL.md \
+               "$dir"/.agents/skills/*/SKILL.md; do
+    [[ -f $skill ]] || continue
+    rel=${skill#"$dir"/}; name=$(basename "$(dirname "$skill")"); n=$(wc -l <"$skill")
+    ((n <= skill_max_lines)) || echo "$rel: $n lines, the limit is $skill_max_lines lines"
+    awk -v want="$name" 'NR == 1 { ok = ($0 == "---"); next } ok && /^---[[:space:]]*$/ { closed = 1; exit }
+         ok && $0 == "name: " want { named = 1 } ok && /^description: [^[:space:]]/ { described = 1 }
+         END { exit !(ok && closed && named && described) }' "$skill" \
+      || echo "$rel: no front matter with name: $name and a description"
+  done
+}
+
 # check_root <dir>: print one line per violation, naming the file and its size.
 # check_citations <dir>: every section a doc or instruction file cites as `AGENTS.md` § "<name>" or
 # `AGENTS.md` *<name>* is a heading of AGENTS.md, and, for a page shipped under docs/nogging/,
@@ -169,6 +188,7 @@ check_root() {
     ((n <= max_lines)) || echo "$rel: $n lines, the limit is $max_lines lines"
     ((b <= max_bytes)) || echo "$rel: $b bytes, the limit is $max_bytes bytes"
   done
+  check_skills "$dir"
   check_wording "$dir"
   check_citations "$dir"
   check_rules "$dir"
@@ -283,6 +303,25 @@ expect_flag "$d" 'docs/x.md: cites AGENTS.md section "Planning only", which AGEN
 [[ -z $(check_citations "$d" | grep 'Tool notes') ]] || fail "A cited AGENTS.md section that exists passes"
 [[ -z $(check_citations "$root") ]] || { check_citations "$root" >&2; fail "Every cited AGENTS.md section exists"; }
 printf 'ok   - Every cited AGENTS.md section exists\n'
+
+# --- the skill rows (TASK-LIS-004) ----------------------------------------------------------
+for skill_root in templates/skills templates/antigravity/skills .agents/skills; do
+  d=$(fixture "skill-${skill_root//\//-}"); mkdir -p "$d/$skill_root/s"
+  { printf -- '---\nname: s\ndescription: A skill.\n---\n'; for _ in $(seq 56); do printf 'line\n'; done; } >"$d/$skill_root/s/SKILL.md"
+  expect_clean "$d" "A 60-line skill under $skill_root passes"
+  printf 'line\n' >>"$d/$skill_root/s/SKILL.md"
+  expect_flag "$d" "$skill_root/s/SKILL.md: 61 lines, the limit is 60 lines" "An oversize skill under $skill_root fails the check"
+done
+printf 'ok   - An oversize skill fails the check\n'
+d=$(fixture skillfront); mkdir -p "$d/templates/skills/s" "$d/.agents/skills/t" "$d/templates/antigravity/skills/u"
+printf -- '---\nname: other\ndescription: A skill.\n---\n' >"$d/templates/skills/s/SKILL.md"
+printf -- '---\nname: t\n---\nbody\n' >"$d/.agents/skills/t/SKILL.md"
+printf -- '# no front matter\nname: u\ndescription: x\n' >"$d/templates/antigravity/skills/u/SKILL.md"
+expect_flag "$d" "templates/skills/s/SKILL.md: no front matter with name: s and a description" "A skill named after another directory fails"
+expect_flag "$d" ".agents/skills/t/SKILL.md: no front matter with name: t and a description" "A skill without a description fails"
+expect_flag "$d" "templates/antigravity/skills/u/SKILL.md: no front matter with name: u and a description" "A skill without front matter fails"
+[[ -z $(check_skills "$root") ]] || { check_skills "$root" >&2; fail "Every remaining SKILL.md is within 60 lines and keeps its name and description"; }
+printf 'ok   - Every remaining SKILL.md keeps its name and description front matter\n'
 
 expect_clean "$root" "The repository is within budget"
 printf 'ok   - The repository is within budget\n'
