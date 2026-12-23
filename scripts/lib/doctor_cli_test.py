@@ -111,8 +111,21 @@ class RetiredServiceTest(unittest.TestCase):
         self.assertTrue(unit.exists())
 
     def test_another_checkouts_unit_with_the_same_slug_is_not_reported(self):
-        (self.units / "nogg-dashboard-repo.service").write_text("[Service]\nWorkingDirectory=/elsewhere/repo\n")
+        other = self.tmp / "elsewhere/repo"
+        other.mkdir(parents=True)
+        (self.units / "nogg-dashboard-repo.service").write_text(f"[Service]\nWorkingDirectory={other}\n")
         self.assertEqual(self.diagnose(), ([], []))
+
+    def test_a_unit_naming_a_directory_that_is_gone_warns_of_a_moved_checkout(self):
+        gone = self.tmp / "old-place/repo"
+        unit = self.units / "nogg-console-repo.service"
+        unit.write_text(f"[Service]\nWorkingDirectory={gone}\n")
+        warnings, _notes = self.diagnose()
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("may have been moved", warnings[0])
+        self.assertIn(str(gone), warnings[0])
+        self.assertIn("systemctl --user disable --now nogg-console-repo.service", warnings[0])
+        self.assertTrue(unit.exists())
 
     def test_secrets_warn_and_kept_files_are_a_note(self):
         state = self.root / ".nogging/state/dashboard"

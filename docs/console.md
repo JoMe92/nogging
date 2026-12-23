@@ -2047,8 +2047,8 @@ file never keeps the Console open; the command still fails when it cannot record
 rotation then creates no new link.
 
 The installer no longer renders a copy of this unit into the checkout: 4.0 retires the Console,
-and `update` stops and deletes an installed unit (see
-[Upgrading from 3.x](installation.md#upgrading-from-3x-the-console-is-retired)).
+and `update` stops and deletes an installed unit (see "Upgrading from 3.x: the Console is retired"
+in Nogging's installation guide, `docs/installation.md` in the Nogging repository).
 
 ## Actions
 

@@ -739,17 +739,20 @@ def retired_state_kind(service, rel):
     return "deleted" if any(re.fullmatch(p, rel) for p in RETIRED_STATE_DELETED[service]) else "kept"
 
 
-def unit_names_checkout(text, root):
-    """Whether a unit file's WorkingDirectory= (`%%` unescaped) names the checkout `root`."""
+def unit_workdir(text):
+    """A unit file's WorkingDirectory= with `%%` unescaped, or None."""
     found = None
     for line in text.splitlines():
         match = re.match(r"\s*WorkingDirectory\s*=\s*(.*?)\s*$", line)
         if match:
             found = match.group(1)
-    if not found:
-        return False
-    workdir = found.removeprefix("-").replace("%%", "%")
-    if not os.path.isabs(workdir):
+    return found.removeprefix("-").replace("%%", "%") if found else None
+
+
+def unit_names_checkout(text, root):
+    """Whether a unit file's WorkingDirectory= names the checkout `root`."""
+    workdir = unit_workdir(text)
+    if not workdir or not os.path.isabs(workdir):
         return False
     return (os.path.normpath(workdir) == os.path.normpath(str(root))
             or os.path.realpath(workdir) == os.path.realpath(str(root)))
@@ -777,9 +780,14 @@ def retired_service_diagnostics(root, slug, env=None):
                 text = unit.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 text = ""
+            workdir = unit_workdir(text)
             if unit_names_checkout(text, root):
                 warnings.append(f"retired {label} unit {name} is still installed; `update` stops, "
                                 "disables and deletes it")
+            elif workdir and os.path.isabs(workdir) and not os.path.exists(workdir):
+                warnings.append(f"retired {label} unit {name} names {workdir}, which no longer exists: "
+                                "the checkout may have been moved; check it, then run "
+                                f"`systemctl --user disable --now {name}`, delete {unit} and run `update`")
         rel = f".nogging/state/{key}"
         state = Path(root, rel)
         if state.is_symlink() or (state.is_dir() and os.path.realpath(state)
