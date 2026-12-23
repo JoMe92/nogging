@@ -6,6 +6,7 @@ const path = require('path');
 const manifest = require('./manifest');
 const fsops = require('./fsops');
 const manifestStore = require('./manifest-store');
+const baselines = require('./baselines');
 const nextsteps = require('./nextsteps');
 
 const PKG_ROOT = path.resolve(__dirname, '..', '..');
@@ -111,49 +112,120 @@ function copyVerbatim(ctx) {
   }
 }
 
-// Remove the shipped files a release has retired. An unmodified one (it matches the
-// digest recorded when it was installed) is deleted and leaves the manifest; a
-// modified one is kept and reported once. `ctx.retiredGone` records the paths that
-// are gone afterwards, which is what lets the settings merge drop a hook entry.
+// Remove the shipped files a release has retired (manifest.retired). A file goes only when
+// Nogging recorded it as installed and it is unmodified: its bytes match the digest in the
+// installed manifest or, for an install without a manifest, a release baseline. A modified
+// one is kept and reported once; a same-named file Nogging never recorded is left alone. A
+// link, anything not a regular file, an unreadable file and a path under a linked directory
+// are kept and reported without being read, so nothing outside the repository is followed.
+// A directory goes only when the retirement left it empty. `ctx.retiredGone` records the
+// paths that are gone afterwards, which is what lets the settings merge drop a hook entry.
 function retireFiles(ctx) {
   prepareInstalledManifest(ctx);
   ctx.log.setClass('tools');
   ctx.retiredGone = new Set();
-  function removeEmptyTree(abs) {
-    let entries;
-    try { entries = fs.readdirSync(abs, { withFileTypes: true }); } catch (_) { return; }
-    for (const entry of entries) if (entry.isDirectory()) removeEmptyTree(path.join(abs, entry.name));
-    try { if (fs.readdirSync(abs).length === 0) fs.rmdirSync(abs); } catch (_) {}
-  }
-  for (const { path: rel } of manifest.retired) {
-    const abs = path.join(ctx.targetRoot, rel);
-    const directory = fs.existsSync(abs) && fs.lstatSync(abs).isDirectory();
-    const prefix = `${rel.replace(/\/$/, '')}/`;
-    const candidates = directory
-      ? Object.keys(ctx.installedManifest.files).filter(file => file.startsWith(prefix))
-      : [rel];
-    for (const file of candidates) {
-      const fileAbs = path.join(ctx.targetRoot, file);
-      if (!fs.existsSync(fileAbs)) {
-        delete ctx.nextInstalledManifest.files[file];
-        ctx.retiredGone.add(file);
-        continue;
-      }
-      const curDigest = manifestStore.hashFile(fileAbs);
-      const recorded = manifestStore.getRecordedDigest(ctx.installedManifest, file);
-      if (recorded && curDigest === recorded) {
-        if (!ctx.dryRun) fs.unlinkSync(fileAbs);
-        delete ctx.nextInstalledManifest.files[file];
-        ctx.retiredGone.add(file);
-        ctx.log.add('remove', file, 'retired');
-        continue;
-      }
-      ctx.log.add('keep', file, 'retired, modified');
-      (ctx.review ||= []).push({ kind: 'retired', path: file });
+  const keep = (file, why, reason) => {
+    ctx.log.add('keep', file, why);
+    (ctx.review ||= []).push({ kind: 'retired', path: file, reason });
+  };
+  for (const entry of manifest.retired) {
+    const rel = entry.path.replace(/\/$/, '');
+    const prefix = `${rel}/`;
+    const recorded = retiredCandidates(ctx, rel, prefix);
+    const deleted = [];
+    // A retired file that is already gone counts as gone even unrecorded, so its hook entry goes.
+    if (!recorded.length && inspectRetired(ctx.targetRoot, rel).kind === 'missing') {
+      delete ctx.nextInstalledManifest.files[rel];
+      ctx.retiredGone.add(rel);
     }
-    if (directory && !ctx.dryRun) removeEmptyTree(abs);
+    for (const [file, digest] of recorded) {
+      const state = inspectRetired(ctx.targetRoot, file);
+      if (state.kind === 'missing') {
+        delete ctx.nextInstalledManifest.files[file];
+        ctx.retiredGone.add(file);
+        continue;
+      }
+      if (state.kind === 'link') { keep(file, 'retired, a link', 'link'); continue; }
+      if (state.kind !== 'file') { keep(file, 'retired, not a regular file', 'unreadable'); continue; }
+      if (state.digest == null) { keep(file, 'retired, unreadable', 'unreadable'); continue; }
+      if (state.digest !== String(digest).toLowerCase()) { keep(file, 'retired, modified', 'modified'); continue; }
+      if (!ctx.dryRun) {
+        try { fs.unlinkSync(state.abs); } catch (_) { keep(file, 'retired, could not be removed', 'unreadable'); continue; }
+      }
+      delete ctx.nextInstalledManifest.files[file];
+      ctx.retiredGone.add(file);
+      ctx.log.add('remove', file, 'retired');
+      deleted.push(file);
+    }
+    // The emptied directories, from each deleted file's own up to the retired directory (or the
+    // entry's `prune` directory for a retired file); a directory that still holds anything stays.
+    const top = recorded.some(([file]) => file.startsWith(prefix)) ? rel : entry.prune;
+    if (!ctx.dryRun && top) removeEmptiedParents(ctx.targetRoot, deleted, top);
   }
   if (ctx.slug) retireRenderedUnits(ctx);
+}
+
+// The recorded files of one retired entry, as [file, digest] pairs: the entry itself or the files
+// under it. With an installed manifest, its entries decide; without one (a legacy install), a file
+// on disk counts as recorded when its bytes match a release baseline for that path.
+function retiredCandidates(ctx, rel, prefix) {
+  const inScope = (file) => file === rel || file.startsWith(prefix);
+  if (ctx.installedManifest) {
+    return Object.entries(ctx.installedManifest.files).filter(([file]) => inScope(file));
+  }
+  const files = new Set();
+  for (const table of Object.values(baselines.BASELINES)) {
+    for (const file of Object.keys(table)) if (inScope(file)) files.add(file);
+  }
+  const out = [];
+  for (const file of [...files].sort()) {
+    const state = inspectRetired(ctx.targetRoot, file);
+    if (state.kind !== 'file' || state.digest == null) continue;
+    const match = baselines.findMatchingBaseline(file, state.digest);
+    if (match) out.push([file, match.hash.toLowerCase()]);
+  }
+  return out;
+}
+
+// What stands at a retired path, without following a link: 'missing', 'link' (the path or a
+// directory on the way to it is a link), 'other' (not a regular file) or 'file' with its digest
+// (null when it cannot be read).
+function inspectRetired(targetRoot, file) {
+  const parts = file.split('/');
+  let abs = targetRoot;
+  for (let i = 0; i < parts.length; i += 1) {
+    abs = path.join(abs, parts[i]);
+    let stat;
+    try { stat = fs.lstatSync(abs); } catch (err) {
+      const gone = err && (err.code === 'ENOENT' || err.code === 'ENOTDIR');
+      return gone ? { kind: 'missing', abs } : { kind: 'other', abs };
+    }
+    if (stat.isSymbolicLink()) return { kind: 'link', abs };
+    if (i < parts.length - 1 && !stat.isDirectory()) return { kind: 'missing', abs };
+    if (i === parts.length - 1 && !stat.isFile()) return { kind: 'other', abs };
+  }
+  let digest = null;
+  try { digest = manifestStore.sha256(fs.readFileSync(abs)); } catch (_) { digest = null; }
+  return { kind: 'file', abs, digest };
+}
+
+// Remove each directory between a deleted file and `top` (inclusive) while it is empty. Only
+// directories a deleted file sat in are considered; inspectRetired already refused links.
+function removeEmptiedParents(targetRoot, deleted, top) {
+  const dirs = new Set();
+  for (const file of deleted) {
+    for (let dir = path.posix.dirname(file); dir === top || dir.startsWith(`${top}/`); dir = path.posix.dirname(dir)) {
+      dirs.add(dir);
+    }
+  }
+  const ordered = [...dirs].sort((a, b) => b.split('/').length - a.split('/').length);
+  for (const dir of ordered) {
+    const abs = path.join(targetRoot, dir);
+    try {
+      if (!fs.lstatSync(abs).isDirectory()) continue;
+      if (fs.readdirSync(abs).length === 0) fs.rmdirSync(abs);
+    } catch (_) { /* kept */ }
+  }
 }
 
 // The retired-file rule for rendered units (manifest.retiredUnits): one whose text, with this

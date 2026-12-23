@@ -479,11 +479,131 @@ try {
       assert.ok(!fs.existsSync(path.join(dir, paths[0])));
       assert.strictEqual(fs.readFileSync(path.join(dir, paths[1]), 'utf8'), 'consumer edit\n');
       assert.strictEqual(fs.readFileSync(path.join(dir, `${tree}/local.js`), 'utf8'), 'consumer file\n');
-      assert.deepStrictEqual(ctx.review, [{ kind: 'retired', path: paths[1] }]);
+      assert.deepStrictEqual(ctx.review, [{ kind: 'retired', path: paths[1], reason: 'modified' }]);
       assert.deepStrictEqual(Object.keys(ctx.nextInstalledManifest.files), [paths[1]]);
     } finally {
       manifest.retired = old;
     }
+  });
+
+  // --- TASK-LIS-004: update retires the skills Nogging no longer ships ----------------------
+  // `update` (cli.js cmdUpdate order: copyVerbatim, retireFiles, ... recordVersion) of a fixture
+  // install whose manifest records the retired skills.
+  const PROPOSE = '.agents/skills/openspec-propose/SKILL.md';
+  const EXPLORE = '.agents/skills/openspec-explore/SKILL.md';
+  const BEADS = '.agents/skills/beads/SKILL.md';
+  const BEADS_YAML = '.agents/skills/beads/agents/openai.yaml';
+  const HANDOFF = '.claude/skills/planner-handoff/SKILL.md';
+  function skillRepo(files, recorded = files) {
+    const dir = path.join(work, `skills-${++count}`);
+    fs.mkdirSync(path.join(dir, '.git'), { recursive: true });
+    fs.mkdirSync(path.join(dir, '.nogging'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.nogging/config.json'), '{"name":"consumer"}\n');
+    for (const [rel, text] of Object.entries(files)) {
+      fs.mkdirSync(path.join(dir, path.dirname(rel)), { recursive: true });
+      fs.writeFileSync(path.join(dir, rel), text);
+    }
+    const digests = {};
+    for (const [rel, text] of Object.entries(recorded)) digests[rel] = store.sha256(text);
+    store.writeManifest(dir, { manifest_version: 1, nogging_version: '3.0.0', files: digests });
+    return dir;
+  }
+  function updateSkills(dir, opts = {}) {
+    const ctx = install.makeContext({ targetRoot: dir, ...opts });
+    install.copyVerbatim(ctx);
+    install.retireFiles(ctx);
+    install.recordVersion(ctx);
+    return ctx;
+  }
+  const exists = (dir, rel) => { try { fs.lstatSync(path.join(dir, rel)); return true; } catch (_) { return false; } };
+  const reviewed = (ctx) => (ctx.review || []).filter(r => r.kind === 'retired').map(r => r.path);
+  const removed = (ctx) => ctx.log.entries.filter(e => e.action === 'remove').map(e => e.path);
+
+  check('An unmodified retired skill is removed', () => {
+    const dir = skillRepo({ [PROPOSE]: 'propose\n', [BEADS]: 'beads\n', [BEADS_YAML]: 'yaml\n', [HANDOFF]: 'handoff\n' });
+    const ctx = updateSkills(dir);
+    for (const rel of [PROPOSE, BEADS, BEADS_YAML, HANDOFF]) assert.ok(!exists(dir, rel), rel);
+    for (const d of ['.agents/skills/openspec-propose', '.agents/skills/beads', '.claude/skills/planner-handoff']) {
+      assert.ok(!exists(dir, d), `${d} is left empty and goes`);
+    }
+    assert.ok(fs.statSync(path.join(dir, '.agents/skills')).isDirectory(), 'the skill root stays');
+    const files = store.readManifest(dir).files;
+    for (const rel of [PROPOSE, BEADS, BEADS_YAML, HANDOFF]) assert.ok(!(rel in files), `${rel} leaves the manifest`);
+    assert.deepStrictEqual(reviewed(ctx), []);
+  });
+
+  check('An edited retired skill is kept', () => {
+    const dir = skillRepo({ [BEADS]: 'my beads notes\n', [BEADS_YAML]: 'yaml\n' }, { [BEADS]: 'beads\n', [BEADS_YAML]: 'yaml\n' });
+    const ctx = updateSkills(dir);
+    assert.strictEqual(fs.readFileSync(path.join(dir, BEADS), 'utf8'), 'my beads notes\n');
+    assert.ok(!exists(dir, BEADS_YAML), 'the unmodified sibling goes');
+    assert.ok(!exists(dir, '.agents/skills/beads/agents'), 'its emptied directory goes');
+    assert.deepStrictEqual(reviewed(ctx), [BEADS]);
+    assert.deepStrictEqual(ctx.review.find(r => r.path === BEADS).reason, 'modified');
+    assert.match(require(path.join(root, 'bin/lib/report')).render(ctx), /beads\/SKILL\.md — retired upstream; kept because it is locally modified/);
+    assert.ok(BEADS in store.readManifest(dir).files, 'the kept copy keeps its baseline');
+  });
+
+  check('A file Nogging did not install is left alone', () => {
+    const dir = skillRepo({ [EXPLORE]: 'from openspec init\n', [PROPOSE]: 'propose\n' }, { [PROPOSE]: 'propose\n' });
+    const ctx = updateSkills(dir);
+    assert.strictEqual(fs.readFileSync(path.join(dir, EXPLORE), 'utf8'), 'from openspec init\n');
+    assert.ok(!removed(ctx).includes(EXPLORE) && !reviewed(ctx).includes(EXPLORE));
+    assert.ok(!ctx.log.entries.some(e => e.path === EXPLORE), 'it is not named at all');
+    assert.ok(!exists(dir, PROPOSE));
+  });
+
+  check('A retired skill that is a link is kept and its target is never read or touched', () => {
+    const outside = path.join(work, `outside-${++count}`);
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, 'SKILL.md'), 'propose\n');
+    const dir = skillRepo({}, { [PROPOSE]: 'propose\n', [HANDOFF]: 'handoff\n' });
+    fs.mkdirSync(path.join(dir, path.dirname(PROPOSE)), { recursive: true });
+    fs.symlinkSync(path.join(outside, 'SKILL.md'), path.join(dir, PROPOSE));
+    // A linked skill directory: the file under it is outside the repository.
+    fs.mkdirSync(path.join(dir, '.claude/skills'), { recursive: true });
+    fs.writeFileSync(path.join(outside, 'handoff.md'), 'handoff\n');
+    fs.mkdirSync(path.join(outside, 'handoff'));
+    fs.writeFileSync(path.join(outside, 'handoff/SKILL.md'), 'handoff\n');
+    fs.symlinkSync(path.join(outside, 'handoff'), path.join(dir, '.claude/skills/planner-handoff'));
+    const ctx = updateSkills(dir);
+    assert.ok(fs.lstatSync(path.join(dir, PROPOSE)).isSymbolicLink(), 'the link stays');
+    assert.strictEqual(fs.readFileSync(path.join(outside, 'SKILL.md'), 'utf8'), 'propose\n');
+    assert.strictEqual(fs.readFileSync(path.join(outside, 'handoff/SKILL.md'), 'utf8'), 'handoff\n');
+    assert.ok(fs.lstatSync(path.join(dir, '.claude/skills/planner-handoff')).isSymbolicLink());
+    assert.deepStrictEqual(reviewed(ctx).sort(), [HANDOFF, PROPOSE].sort());
+    assert.ok(ctx.review.every(r => r.kind !== 'retired' || r.reason === 'link'));
+  });
+
+  check('A retired skill path that is a directory or unreadable is kept and reported', () => {
+    const dir = skillRepo({ [BEADS]: 'beads\n' }, { [BEADS]: 'beads\n', [PROPOSE]: 'propose\n' });
+    fs.mkdirSync(path.join(dir, PROPOSE), { recursive: true });
+    fs.chmodSync(path.join(dir, BEADS), 0o000);
+    const unreadable = (() => { try { fs.readFileSync(path.join(dir, BEADS)); return false; } catch (_) { return true; } })();
+    const ctx = updateSkills(dir);
+    assert.ok(fs.statSync(path.join(dir, PROPOSE)).isDirectory(), 'a directory at a file path stays');
+    assert.ok(exists(dir, BEADS), 'the unreadable file stays');
+    fs.chmodSync(path.join(dir, BEADS), 0o644);
+    // Run as root the mode does not stop the read, and the unmodified file would go; elsewhere it stays.
+    assert.deepStrictEqual(reviewed(ctx).sort(), (unreadable ? [BEADS, PROPOSE] : [PROPOSE]).sort());
+  });
+
+  check('A dry run names the retired skills it would remove and changes nothing', () => {
+    const dir = skillRepo({ [PROPOSE]: 'propose\n', [HANDOFF]: 'handoff\n' });
+    const ctx = install.makeContext({ targetRoot: dir, dryRun: true });
+    const before = snapshot(dir);
+    install.retireFiles(ctx);
+    assert.deepStrictEqual(removed(ctx).sort(), [HANDOFF, PROPOSE].sort());
+    assert.deepStrictEqual(snapshot(dir), before);
+  });
+
+  check('A second update after the retirement changes nothing', () => {
+    const dir = skillRepo({ [PROPOSE]: 'propose\n', [BEADS]: 'edited\n' }, { [PROPOSE]: 'propose\n', [BEADS]: 'beads\n' });
+    updateSkills(dir);
+    const after = snapshot(dir);
+    const ctx = updateSkills(dir);
+    assert.deepStrictEqual(snapshot(dir), after);
+    assert.deepStrictEqual(removed(ctx), []);
   });
 
   check('Update and remove put an unfinished service retirement and the Tailscale step first', () => {

@@ -169,7 +169,7 @@ the session and role rules in one paragraph, the list of skills and a short note
 install the Nogging skills under `.claude/skills/<name>/SKILL.md` and
 `.agents/skills/<name>/SKILL.md`, the same file under both roots and tracked in the manifest like
 every copied file: `nogging-lead-workflow`, `nogging-planning`, `nogging-sessions`,
-`nogging-specialists`, `nogging-recovery`, `source-review` and `planner-handoff`. They carry the
+`nogging-specialists`, `nogging-recovery` and `source-review`. They carry the
 detail that is not in the block, and an agent reads one when its situation arises; a runtime that
 does not load skills by itself reads the file by its path.
 
@@ -339,6 +339,14 @@ with CRLF line breaks keeps them.
   line) is replaced. A local edit inside the markers is replaced as before: edits belong outside
   the markers.
 - The Nogging skills are now installed under `.claude/skills/` and `.agents/skills/` in every mode.
+- `update` removes the unmodified OpenSpec workflow skills (`.agents/skills/openspec-*` and
+  `.agents/skills/.openspec-target`), the Beads skill (`.agents/skills/beads/`) and
+  `planner-handoff` (under both skill roots), and a skill directory once it is left empty. A copy
+  counts as unmodified when it matches the digest in `.nogging/installed-manifest.json`, or, in an
+  install without that manifest, a release baseline. An edited copy is kept and named under *Needs
+  your review*, and so is one that is a link or cannot be read; `update` never follows a link. A
+  same-named file Nogging did not record (one that `openspec init` or `bd setup codex` wrote) is
+  left alone. Run `openspec init` or `bd setup codex` to get the upstream skills back.
 - `doctor` no longer warns about a block that does not match the mode.
 - Rules that changed: `nogg test bead` runs in CI. A Lead pushes its own branch and opens a pull
   request, and never merges it itself. A one-Bead session stops on a blocking discovery. There is
