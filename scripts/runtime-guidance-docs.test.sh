@@ -93,7 +93,7 @@ for rel in (".nogging/launch-prompts/orchestrator.md", ".claude/commands/orchest
 # The verified task-done tick (repair-lead-completion §1): every Lead instruction
 # set names the one generated checkbox as the only OpenSpec change it commits,
 # and Pi guidance commits it without another runtime or writer.
-for rel in ("AGENTS.md", "templates/agents-block.md", "templates/agents-block-lean.md"):
+for rel in ("AGENTS.md", "templates/agents-block.md"):
     require(rel, "only rule 3's `task-done` ticks a box", "it ticks and stages the checkbox",
             "the one `openspec/` change your last commit carries", "on a refusal follow its reason")
 require("templates/skills/nogging-lead-workflow/SKILL.md", "stages exactly that checkbox",
@@ -127,12 +127,13 @@ for rel in (".nogging/launch-prompts/orchestrator.md", ".claude/commands/orchest
         if model in value:
             bad.append(f"{rel}: prescribes the fixed Codex model {model!r}")
 
-# Pi discovers the shipped skills (pi-harness-parity TASK-PIH-002): the lean block and the Pi
-# page state the discovery rule, and no longer say that Pi loads none.
-require("templates/agents-block-lean.md", "so does Pi in a trusted project", "`/skill:<name>`")
+# Pi discovers the shipped skills (pi-harness-parity TASK-PIH-002): the one agents block (the lean
+# block's successor, lean-instruction-set TASK-LIS-002) and the Pi page state the discovery rule,
+# and no longer say that Pi loads none.
+require("templates/agents-block.md", "so does Pi in a trusted project", "`/skill:<name>`")
 require("docs/using-with-pi.md", "Pi discovers the skills the installer ships under `.agents/skills/`",
         "`/skill:<name>`")
-for rel in ("templates/agents-block-lean.md", "templates/agents-block.md", "docs/using-with-pi.md"):
+for rel in ("templates/agents-block.md", "docs/using-with-pi.md"):
     value = text(rel).casefold()
     for old in ("skills auto-discovery is not verified for pi", "such as pi, reads the file",
                 "pi loads no skills"):
@@ -141,7 +142,7 @@ for rel in ("templates/agents-block-lean.md", "templates/agents-block.md", "docs
 
 # The validated Beads writes (agent-work-context TASK-AWC-002): the instruction files name the
 # wrappers as the preferred form, the Pi tools, and keep the raw `bd` forms valid, a blocking one too.
-for rel in ("AGENTS.md", "templates/agents-block.md", "templates/agents-block-lean.md"):
+for rel in ("AGENTS.md", "templates/agents-block.md"):
     require(rel, "./scripts/nogg bead discovery <id>", "./scripts/nogg bead progress <id>",
             "`bead_discovery`", "`bead_progress`", "stays valid", "--blocking",
             "bd update <id> [--status blocked] --add-label discovery --append-notes",

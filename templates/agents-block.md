@@ -200,4 +200,14 @@ never claim, re-status, close, commit or write OpenSpec. Return structured
 results and discoveries to the Main Worker. See `docs/nogging/using-with-antigravity.md`
 for exact resume, lifecycle and pending acceptance/quota limitations.
 
+### Skills
+
+Each skill is installed twice with the same content, in every `ceremony.mode`:
+under `.claude/skills/` (Claude Code loads it by itself) and under `.agents/skills/`
+(Codex loads it from there, and so does Pi in a trusted project, which a
+supervised launch is; `/skill:<name>` loads one on demand). An agent that does not
+load skills by itself reads `.agents/skills/<name>/SKILL.md` when it needs one:
+`nogging-lead-workflow`, `nogging-planning`, `nogging-sessions`,
+`nogging-specialists`, `nogging-recovery`, `source-review`, `planner-handoff`.
+
 Update Nogging itself with `npx github:JoMe92/nogging update`.

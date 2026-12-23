@@ -89,7 +89,7 @@ PY
 }
 
 # The installer's .agents/skills is the union of these sources (bin/lib/manifest.js:
-# verbatimDirs and the lean-ceremony skills).
+# verbatimDirs and the Nogging skills of every mode).
 if out=$(check_skills "$root/.agents/skills" "$root/templates/antigravity/skills" "$root/templates/skills"); then
   ok "every shipped SKILL.md carries the frontmatter Pi accepts"
 else

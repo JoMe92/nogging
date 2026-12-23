@@ -33,7 +33,7 @@ retired_patterns=(
 # wording_files <dir>: the instruction files and shipped docs the check reads (those that exist).
 wording_files() {
   local dir=$1 f
-  for f in AGENTS.md templates/agents-block.md templates/agents-block-lean.md \
+  for f in AGENTS.md templates/agents-block.md \
            docs/operating-model.md docs/first-change.md docs/running-work-in-sessions.md \
            docs/using-with-claude-code.md docs/using-with-codex.md docs/guide-diagrams.md docs/test-control.md; do
     [[ -f $dir/$f ]] && printf '%s\n' "$f"
@@ -71,7 +71,7 @@ pinned() {
 # check_rules <dir>: the positive half of Decision 1, the lines that must be present.
 check_rules() {
   local d=$1 f
-  for f in AGENTS.md templates/agents-block.md templates/agents-block-lean.md; do
+  for f in AGENTS.md templates/agents-block.md; do
     pinned "$d" "$f" "Where Beads' own guidance" "the precedence line"
     pinned "$d" "$f" "launched for one Bead" "the one-Bead rule"
     pinned "$d" "$f" "without a fixed Bead" "the whole-change rule"

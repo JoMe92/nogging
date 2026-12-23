@@ -52,7 +52,7 @@ grep -Fq 'allow merges into this session too' "$guide" || fail "the restricted r
 prompt="$root/.nogging/launch-prompts/no-autonomous-claim.md"
 grep -Fq 'committed, not pushed' "$prompt" && grep -Fq 'never pushes' "$prompt" \
   || fail "the restricted prompt states the hand-off"
-for file in AGENTS.md templates/agents-block.md templates/agents-block-lean.md; do
+for file in AGENTS.md templates/agents-block.md; do
   grep -Fq 'committed, not pushed' "$root/$file" || fail "$file states the restricted ending"
 done
 grep -Fq 'do not deny `gh` or `git push`' "$guide" || fail "the security guide says which restricted runtimes do not deny gh and push"
