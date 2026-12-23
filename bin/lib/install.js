@@ -78,7 +78,9 @@ function readRecordedVersion(ctx) {
 
 function prepareInstalledManifest(ctx) {
   if (ctx.nextInstalledManifest) return;
-  ctx.installedManifest = manifestStore.readManifest(ctx.targetRoot);
+  // A manifest reached through a link that leaves the repository is not read.
+  ctx.installedManifest = fsops.allowed(manifestStore.MANIFEST_REL_PATH, ctx)
+    ? manifestStore.readManifest(ctx.targetRoot) : null;
   ctx.recordedVersion = readRecordedVersion(ctx);
   ctx.nextInstalledManifest = {
     manifest_version: manifestStore.CURRENT_MANIFEST_VERSION,
@@ -315,15 +317,17 @@ function writeScaffold(ctx, { updating = false } = {}) {
 function migrateLegacyStateRoot(ctx) {
   const legacyAbs = path.join(ctx.targetRoot, '.specforge');
   const currentAbs = path.join(ctx.targetRoot, '.nogging');
-  if (fs.existsSync(currentAbs) || !fs.existsSync(legacyAbs)) return;
+  if (fs.existsSync(currentAbs) || !fs.existsSync(legacyAbs)) return false;
   ctx.log.setClass('scaffold');
   // A `.specforge` that leads outside the repository is not moved into the state root.
   const fix = 'Move it into the repository, or replace the link, then run `nogg update`.';
-  if (!fsops.allowed('.specforge', ctx, { fix })) return;
-  fs.renameSync(legacyAbs, currentAbs);
-  const configAbs = path.join(currentAbs, 'config.json');
+  if (!fsops.allowed('.specforge', ctx, { fix })) return false;
+  // A dry run changes nothing: it names the same refusals and reports the move it would make.
+  const root = ctx.dryRun ? '.specforge' : '.nogging';
+  if (!ctx.dryRun) fs.renameSync(legacyAbs, currentAbs);
+  const configAbs = path.join(ctx.dryRun ? legacyAbs : currentAbs, 'config.json');
   // The config may itself be a link (or sit below one) that leaves the repository: not rewritten.
-  if (fs.existsSync(configAbs) && fsops.allowed('.nogging/config.json', ctx, { fix })) {
+  if (fs.existsSync(configAbs) && fsops.allowed(`${root}/config.json`, ctx, { fix }) && !ctx.dryRun) {
     try {
       const data = JSON.parse(fs.readFileSync(configAbs, 'utf8'));
       if ('specforge_version' in data && !('nogging_version' in data)) {
@@ -337,6 +341,7 @@ function migrateLegacyStateRoot(ctx) {
     }
   }
   ctx.log.add('migrate', '.nogging', 'from legacy .specforge/ (v1.x state root)');
+  return true;
 }
 
 // Record accepted managed-file baselines and bump the configured package version.

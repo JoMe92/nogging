@@ -30,17 +30,21 @@ failure of the Claude guard blocks the write. `scripts/install-hooks` refuses a
 symlinked `.beads` or `.beads/hooks` directory and an unrecognized or
 symlinked hook file, replaces a planted symlink at its temporary path, and removes that temporary file when a write fails.
 
-`init`, `update` and `remove` never read or write through a link that leaves the repository. Every
-path they touch is resolved one component at a time against the real root of the repository
+`init`, `update` and `remove` never read or write through a link that leaves the repository. The
+files named below are resolved one component at a time against the real root of the repository
 (`bin/lib/fsops.js`), and a path that resolves outside it, a dangling link, a link loop, a path that
 cannot be resolved, a path that is absolute or has a `..` part, and a link to a link that leaves are
 all refused: nothing is read, created, rewritten, copied, backed up or removed there, no manifest entry
 is recorded, and the run warns with the path and finishes with its usual exit status. This covers the
 shared file helpers and the `.nogging-new` and `.orig` files beside a managed file, the install
-manifest, the rendered systemd units and their retirement, the files `remove` rewrites
+manifest (read as well as written), the rendered systemd units and their retirement, the files `remove` rewrites
 (`.claude/settings.json`, `.codex/hooks.json`, `.agents/hooks.json`, `t3.json`) or deletes below a
 linked directory, and the config the `.specforge` to `.nogging` migration rewrites. A link that stays
-inside the repository is followed as before, and removing a link removes only the link. The check and
+inside the repository is followed as before, and removing a link removes only the link. A dry run
+changes nothing, the legacy migration included, and reports the move it would make. The check does
+not cover the retired-file inspection in `bin/lib/retire.js` (it already uses `lstat` and keeps a
+link), the `AGENTS.md` and `CLAUDE.md` merges (they have their own reader that refuses a link), or the
+subprocesses `init` starts (`bd init`, `scripts/install-hooks`): those have their own rules. The check and
 the write are two steps: another process of the same user that swaps a path for a link between them
 is a **residual race** this check does not close, as for the installer's other checks.
 

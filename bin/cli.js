@@ -117,8 +117,8 @@ function cmdUpdate(args) {
   const previousVersion = install.readRecordedVersion(ctx);
   process.stdout.write(`${reporter.header(ctx, 'update', { previousVersion })}\n\n`);
   runPreflight(ctx);
-  install.migrateLegacyStateRoot(ctx);
-  if (!fs.existsSync(path.join(ctx.targetRoot, '.nogging/config.json'))) {
+  const migrating = install.migrateLegacyStateRoot(ctx);
+  if (!migrating && !fs.existsSync(path.join(ctx.targetRoot, '.nogging/config.json'))) {
     // A legacy `.specforge` the migration refused to move is the likely reason: say so.
     const why = ctx.warnings.length ? `\n${ctx.warnings.join('\n')}` : '';
     throw Object.assign(new Error(`no .nogging/config.json — run \`init\` first${why}`), { userFacing: true });

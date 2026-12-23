@@ -213,7 +213,7 @@ function removeT3(ctx) {
 
 function removeInstallation(ctx) {
   // The manifest goes before the settings are cleaned: read what it recorded first.
-  const recorded = readManifest(ctx.targetRoot);
+  const recorded = fsops.allowed(MANIFEST_REL_PATH, ctx, { fix: FIX }) ? readManifest(ctx.targetRoot) : null;
   ctx.recordedClaudeDenies = recorded && recorded.claude_deny_rules ? recorded.claude_deny_rules : null;
   ctx.log.setClass('tools');
   for (const rel of manifest.verbatim) removeManagedFile(ctx, rel);

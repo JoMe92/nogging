@@ -278,4 +278,50 @@ res=$(cd "$root" && node -e '
   process.stdout.write(JSON.stringify(r) + " " + ctx.warnings.length);' "$repo")
 check "absolute and .. paths and an existing linked directory are refused, a real directory is not" test "$res" = "[false,false,false,false,true] 4"
 
+# --- review of PR #1425: the manifest read, the dry-run migration, the dry-run remove ---------
+# REVIEW-BEGIN
+snapshot() { (cd "$repo" && find . -not -path './.git/*' \( -type f -o -type l \) -printf '%p %y %l\n' -exec sha256sum {} + 2>/dev/null | LC_ALL=C sort); }
+
+# "An install manifest reached through a link that leaves the repository is not read"
+new_repo
+run init "${flags[@]}"
+mv "$repo/.nogging/installed-manifest.json" "$outside/target"; ln -s "$outside/target" "$repo/.nogging/installed-manifest.json"
+before=$(sha "$outside/target")
+run remove "${flags[@]}"
+check "remove, linked manifest: the Claude deny rules it records are not taken out" grep -Fq userdata "$repo/.claude/settings.json"
+check "remove, linked manifest: the outside manifest is byte-identical" test "$(sha "$outside/target")" = "$before"
+check "remove, linked manifest: the run warns with the path" warned .nogging/installed-manifest.json
+run update "${flags[@]}"
+check "update, linked manifest: exits 0 and the outside manifest is byte-identical" test "$status" -eq 0 -a "$(sha "$outside/target")" = "$before"
+
+# "A dry run changes nothing and reports the migration it would make"
+for cmd in init update; do
+  new_repo
+  mkdir "$repo/.specforge"; printf '{"specforge_version":"1.0.0"}\n' >"$repo/.specforge/config.json"
+  before=$(snapshot)
+  run "$cmd" --dry-run "${flags[@]}"
+  check "$cmd --dry-run, legacy .specforge: exits 0" test "$status" -eq 0
+  check "$cmd --dry-run, legacy .specforge: the tree is unchanged" test "$(snapshot)" = "$before"
+  check "$cmd --dry-run, legacy .specforge: the report says it would migrate" grep -Fq 'would migrate' <<<"$out"
+done
+
+# "remove --dry-run over an outside link"
+new_repo
+run init "${flags[@]}"
+cp "$repo/t3.json" "$outside/target"; rm "$repo/t3.json"; ln -s "$outside/target" "$repo/t3.json"
+before=$(sha "$outside/target")
+run remove --dry-run "${flags[@]}"
+check "remove --dry-run, outside link: exits 0" test "$status" -eq 0
+check "remove --dry-run, outside link: the outside file is byte-identical" test "$(sha "$outside/target")" = "$before"
+check "remove --dry-run, outside link: the run warns with the path" warned t3.json
+
+# "The 'run init first' error carries the refusal"
+new_repo
+mkdir -p "$outside/legacy"; printf '{"specforge_version":"1.0.0"}\n' >"$outside/legacy/config.json"; ln -s "$outside/legacy" "$repo/.specforge"
+run update "${flags[@]}"
+check "update, refused migration: fails" test "$status" -ne 0
+check "update, refused migration: the error says run init first" grep -Fq 'run `init` first' <<<"$out"
+check "update, refused migration: the error carries the refusal for .specforge" warned .specforge
+# REVIEW-END
+
 exit "$fail"
