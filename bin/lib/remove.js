@@ -4,7 +4,9 @@ const fs = require('fs');
 const path = require('path');
 
 const manifest = require('./manifest');
-const { GUARD_MARKER, CODEX_HOOKS, namesBriefHook, withoutMarkerBlock, CLAUDE_FILES } = require('./merge');
+const {
+  GUARD_MARKER, CODEX_HOOKS, namesBriefHook, CLAUDE_FILES, eolOf, markerBlocks, spliceBlocks, readOwnText, leftAlone, UNPAIRED,
+} = require('./merge');
 const { skillFiles } = require('./ceremony');
 const { MANIFEST_REL_PATH } = require('./manifest-store');
 
@@ -41,17 +43,28 @@ function removeManagedFile(ctx, rel) {
   for (const suffix of ARTIFACT_SUFFIXES) removeFile(ctx, rel + suffix);
 }
 
-// Take the Nogging block out of a file; a file left with nothing else is deleted.
-function removeMarkerBlock(ctx, rel) {
-  const full = path.join(ctx.targetRoot, rel);
-  if (!fs.existsSync(full)) return;
-  const next = withoutMarkerBlock(fs.readFileSync(full, 'utf8'));
-  if (next == null) return;
-  if (next.trim() === '') {
+// Take the Nogging blocks out of a file. Only the blank lines where a block stood shrink; with
+// `deleteEmptied` a file left with nothing else is deleted. A file a rewrite could harm (a link,
+// not UTF-8, unreadable) or whose markers do not pair up is left unchanged and named.
+function removeMarkerBlock(ctx, rel, { deleteEmptied = false } = {}) {
+  const file = readOwnText(ctx, rel);
+  if (file == null) return;
+  if (file.skip) {
+    leftAlone(ctx, rel, file.skip, 'Take the Nogging block out of it yourself.', file.quiet);
+    return;
+  }
+  const blocks = markerBlocks(file.text);
+  if (blocks == null) {
+    leftAlone(ctx, rel, UNPAIRED, 'Take the Nogging block out of it yourself.');
+    return;
+  }
+  if (!blocks.length) return;
+  const next = spliceBlocks(file.text, blocks, eolOf(file.text));
+  if (deleteEmptied && next.trim() === '') {
     removeFile(ctx, rel);
     return;
   }
-  if (!ctx.dryRun) fs.writeFileSync(full, next);
+  if (!ctx.dryRun) fs.writeFileSync(path.join(ctx.targetRoot, rel), next);
   ctx.log.add('remove', `${rel} managed block`, ctx.dryRun ? 'dry-run' : undefined);
 }
 
@@ -203,7 +216,7 @@ function removeInstallation(ctx) {
   const nightlyWorktree = `${ctx.targetRoot}-nightly`;
   if (fs.existsSync(nightlyWorktree)) ctx.nightlyWorktree = nightlyWorktree;
   ctx.log.setClass('merge');
-  for (const { rel } of CLAUDE_FILES) removeMarkerBlock(ctx, rel);
+  for (const { rel } of CLAUDE_FILES) removeMarkerBlock(ctx, rel, { deleteEmptied: true });
   removeMarkerBlock(ctx, 'AGENTS.md');
   removeClaudeGuard(ctx);
   removeT3(ctx);
@@ -212,4 +225,4 @@ function removeInstallation(ctx) {
   ctx.notes.push('Target-owned OpenSpec, Beads, .nogging configuration/state, and unrelated settings were preserved.');
 }
 
-module.exports = { removeInstallation, removeT3 };
+module.exports = { removeInstallation, removeT3, removeMarkerBlock };

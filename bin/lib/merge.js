@@ -273,14 +273,95 @@ function mergeMarkerBlock(ctx, rel, body) {
   fsops.writeFile(rel, next, ctx);
 }
 
-// The text with the Nogging block taken out, or null when it holds none.
-function withoutMarkerBlock(cur) {
-  const bIdx = cur.indexOf(manifest.markerBegin);
-  const eIdx = bIdx < 0 ? -1 : cur.indexOf(manifest.markerEnd, bIdx);
-  if (eIdx < 0) return null;
-  const after = cur.slice(eIdx + manifest.markerEnd.length).replace(/^\n/, '');
-  return (cur.slice(0, bIdx) + after).replace(/\n{3,}/g, '\n\n');
+// A file's line break: CRLF when it holds one, LF otherwise.
+function eolOf(text) {
+  return text.includes('\r\n') ? '\r\n' : '\n';
 }
+
+// The Nogging blocks of a text as [start, end) ranges, each with the line break after its end
+// marker; null when the markers do not pair up in order (a stray, nested or reversed marker).
+function markerBlocks(text) {
+  const marks = [];
+  for (const [kind, mark] of [['begin', manifest.markerBegin], ['end', manifest.markerEnd]]) {
+    for (let i = text.indexOf(mark); i !== -1; i = text.indexOf(mark, i + mark.length)) {
+      marks.push({ at: i, kind, len: mark.length });
+    }
+  }
+  marks.sort((a, b) => a.at - b.at);
+  const blocks = [];
+  for (let k = 0; k < marks.length; k += 2) {
+    const [b, e] = [marks[k], marks[k + 1]];
+    if (b.kind !== 'begin' || !e || e.kind !== 'end') return null;
+    let stop = e.at + e.len;
+    const br = /^\r?\n/.exec(text.slice(stop));
+    if (br) stop += br[0].length;
+    blocks.push([b.at, stop]);
+  }
+  return blocks;
+}
+
+// Join the text around a removed block. Only the blank lines that meet there shrink, to one
+// between two parts and to none at the end of the file; the rest keeps the user's own spacing.
+function joinAround(before, after, eol, atEnd) {
+  const trail = /(?:\r?\n)*$/.exec(before)[0];
+  if (atEnd && after === '') return trail ? before.slice(0, before.length - trail.length) + eol : before;
+  const lead = /^(?:\r?\n)*/.exec(after)[0];
+  if (before === '') return after.slice(lead.length);
+  const breaks = (trail + lead).split('\n').length - 1;
+  return before.slice(0, before.length - trail.length) + eol.repeat(Math.min(breaks, 2)) + after.slice(lead.length);
+}
+
+// The text with the given blocks taken out; with `first`, the first block is replaced by it.
+function spliceBlocks(text, blocks, eol, first = null) {
+  let out = text.slice(0, blocks[0][0]);
+  if (first != null) out += first;
+  blocks.forEach(([, stop], i) => {
+    const next = i + 1 < blocks.length ? blocks[i + 1][0] : text.length;
+    const part = text.slice(stop, next);
+    const atEnd = i + 1 === blocks.length;
+    if (first != null && i === 0) out += part;
+    else if (part !== '' || atEnd) out = joinAround(out, part, eol, atEnd);
+  });
+  return out;
+}
+
+// Read a file Nogging may rewrite: null when absent, { skip } when it must be left alone (a
+// symbolic link, a file reached through a link out of the repository, not a regular file,
+// unreadable, or not UTF-8 text, which a rewrite would corrupt), else { text }.
+function readOwnText(ctx, rel) {
+  const abs = path.join(ctx.targetRoot, rel);
+  let stat;
+  try {
+    stat = fs.lstatSync(abs);
+  } catch (err) {
+    return err.code === 'ENOENT' || err.code === 'ENOTDIR' ? null : { skip: `cannot be read (${err.code})` };
+  }
+  if (stat.isSymbolicLink()) {
+    // A link to the repository's own AGENTS.md already makes Claude Code read it.
+    let toAgents = false;
+    try { toAgents = fs.realpathSync(abs) === fs.realpathSync(path.join(ctx.targetRoot, 'AGENTS.md')); } catch (_) { /* dangling */ }
+    return toAgents ? { skip: 'links to AGENTS.md', quiet: true } : { skip: 'is a symbolic link' };
+  }
+  if (!stat.isFile()) return { skip: 'is not a regular file' };
+  let buf;
+  try {
+    const repo = fs.realpathSync(ctx.targetRoot);
+    if (!fs.realpathSync(abs).startsWith(repo + path.sep)) return { skip: 'lies outside the repository' };
+    buf = fs.readFileSync(abs);
+  } catch (err) {
+    return { skip: `cannot be read (${err.code})` };
+  }
+  const text = buf.toString('utf8');
+  if (!Buffer.from(text, 'utf8').equals(buf)) return { skip: 'is not UTF-8 text' };
+  return { text };
+}
+
+// The warning for a file `readOwnText` or the markers made Nogging leave alone.
+function leftAlone(ctx, rel, why, fix, quiet = false) {
+  if (!quiet) ctx.warnings.push(`${rel} ${why}; Nogging left it unchanged. ${fix}`);
+  ctx.log.add('keep', rel, why);
+}
+const UNPAIRED = 'has Nogging markers that do not pair up';
 
 // Claude Code reads AGENTS.md by itself, but only while no CLAUDE.md hides it (design
 // Decisions 11 and 12). The check of Decision 11 showed that Claude Code ignores the
@@ -292,20 +373,37 @@ const CLAUDE_FILES = [
   { rel: '.claude/CLAUDE.md', importLine: '@../AGENTS.md' },
 ];
 
-// An earlier release's Nogging block is replaced by the import; a file that held nothing
-// else is deleted, and the report names it.
+// An earlier release's Nogging block is replaced by the import, in place of the first block
+// (any further block goes); a file that held nothing else is deleted, and the report names it.
 function mergeClaudeInstructions(ctx) {
   for (const { rel, importLine } of CLAUDE_FILES) {
-    const cur = fsops.readTarget(rel, ctx);
-    if (cur == null) continue;
-    const rest = withoutMarkerBlock(cur);
-    if (rest != null && rest.trim() === '') {
+    const file = readOwnText(ctx, rel);
+    if (file == null) continue;
+    const fix = `Add an \`${importLine}\` line to it yourself so that Claude Code reads AGENTS.md.`;
+    if (file.skip) {
+      leftAlone(ctx, rel, file.skip, file.skip === 'is a symbolic link'
+        ? 'Unless it points to AGENTS.md, add an `@AGENTS.md` line to the file it points to; `nogg doctor` checks.'
+        : fix, file.quiet);
+      continue;
+    }
+    const { text } = file;
+    const blocks = markerBlocks(text);
+    if (blocks == null) {
+      leftAlone(ctx, rel, UNPAIRED, 'Fix or delete the markers, then run `update` again.');
+      continue;
+    }
+    if (blocks.length && spliceBlocks(text, blocks, eolOf(text)).trim() === '') {
       if (!ctx.dryRun) fs.rmSync(path.join(ctx.targetRoot, rel), { force: true });
       ctx.log.add('remove', rel, 'held only the Nogging block; Claude Code reads AGENTS.md itself');
       ctx.notes.push(`Removed ${rel}: it held only the Nogging block, and Claude Code reads AGENTS.md itself.`);
       continue;
     }
-    mergeMarkerBlock(ctx, rel, importLine);
+    const eol = eolOf(text);
+    const block = `${manifest.markerBegin}${eol}${importLine}${eol}${manifest.markerEnd}${eol}`;
+    const next = blocks.length
+      ? spliceBlocks(text, blocks, eol, block)
+      : text + (text === '' || /\n$/.test(text) ? '' : eol) + (text === '' ? '' : eol) + block;
+    fsops.writeFile(rel, next, ctx);
   }
 }
 
@@ -314,8 +412,9 @@ function mergeClaudeInstructions(ctx) {
 function dropBdClaudeMd(ctx, hadBefore) {
   const rel = 'CLAUDE.md';
   if (hadBefore) return;
-  const cur = fsops.readTarget(rel, ctx);
-  if (cur == null) return;
+  const file = readOwnText(ctx, rel);
+  if (file == null || file.skip) return;
+  const cur = file.text;
   const rest = cur.replace(/<!-- BEGIN BEADS INTEGRATION[^]*?<!-- END BEADS INTEGRATION -->/g, '');
   if (rest === cur || rest.trim() !== '') return;
   if (!ctx.dryRun) fs.rmSync(path.join(ctx.targetRoot, rel), { force: true });
@@ -382,7 +481,12 @@ module.exports = {
   mergeCodex,
   mergeGitignore,
   mergeMarkerBlock,
-  withoutMarkerBlock,
+  eolOf,
+  markerBlocks,
+  spliceBlocks,
+  readOwnText,
+  leftAlone,
+  UNPAIRED,
   CLAUDE_FILES,
   mergeClaudeInstructions,
   dropBdClaudeMd,
