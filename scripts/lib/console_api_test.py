@@ -348,7 +348,7 @@ class ConsoleApiTests(unittest.TestCase):
 
     def test_version_reports_only_a_valid_notifications_contact(self):
         contact = lambda value: api.version_data("/repo", "/repo/s", "3.6.0", notifications_contact=value)["notifications_contact"]
-        shared = json.loads((Path(__file__).resolve().parents[2] / "console" / "test" / "helpers" / "push-contacts.json").read_text())
+        shared = json.loads((Path(__file__).resolve().parents[1] / "fixtures" / "push-contacts.json").read_text())
         self.assertIn("mailto:ops@example.org", shared["accepted"])
         self.assertIn("https://" + "\\evil", shared["refused"])
         for value in shared["accepted"]:

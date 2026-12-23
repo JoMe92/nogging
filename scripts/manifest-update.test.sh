@@ -361,6 +361,36 @@ try {
     }
   });
 
+  check('A 3.x install updated to this tree loses an unmodified Console file and keeps and reports a changed one', () => {
+    const dir = path.join(work, `retired-console-${++count}`);
+    fs.mkdirSync(path.join(dir, '.git'), { recursive: true });
+    fs.mkdirSync(path.join(dir, '.nogging'), { recursive: true });
+    const old = {
+      'console/server/server.js': 'old server\n', 'console/server/routes/session-control.js': 'old route\n',
+      'console/web/app.js': 'old app\n', 'console/web/fonts/Poppins-400.woff2': 'old font\n',
+      'console/bin/nogg-console.js': 'old bin\n', 'console/package.json': '{}\n',
+    };
+    const recorded = {};
+    for (const [rel, text] of Object.entries(old)) {
+      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+      fs.writeFileSync(path.join(dir, rel), text);
+      recorded[rel] = store.sha256(text);
+    }
+    fs.writeFileSync(path.join(dir, 'console/web/app.js'), 'operator edit\n');
+    fs.writeFileSync(path.join(dir, 'console/web/notes.txt'), 'not installed by Nogging\n');
+    store.writeManifest(dir, { manifest_version: 1, nogging_version: '3.69.0', files: recorded });
+    const ctx = updateRetired(dir);
+    for (const rel of Object.keys(old).filter(rel => rel !== 'console/web/app.js')) {
+      assert.ok(!fs.existsSync(path.join(dir, rel)), `${rel} is gone`);
+      assert.strictEqual(ctx.log.entries.find(e => e.path === rel).action, 'remove');
+    }
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'console/web/app.js'), 'utf8'), 'operator edit\n');
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'console/web/notes.txt'), 'utf8'), 'not installed by Nogging\n');
+    assert.deepStrictEqual(ctx.review.filter(r => r.kind === 'retired'), [{ kind: 'retired', path: 'console/web/app.js' }]);
+    assert.strictEqual(ctx.log.entries.find(e => e.path === 'console/web/app.js').action, 'keep');
+    assert.deepStrictEqual(Object.keys(store.readManifest(dir).files), ['console/web/app.js']);
+  });
+
   check('Update and remove put an unfinished service retirement and the Tailscale step first', () => {
     const nextsteps = require(path.join(root, 'bin/lib/nextsteps'));
     const retirement = { lines: [], failures: ['systemctl --user disable --now nogg-console-consumer.service'],

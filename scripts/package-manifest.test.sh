@@ -156,12 +156,11 @@ for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony comm
     throw new Error(`${module} (${what} and their help) must ship with init and update`);
   }
 }
-// The Console ships as one directory; its reader client, the reader lifecycle and the frame decoder must all
-// be in the pack (architecture-improvements-31, -36), the event-line parser (-37), the Mehr view (console-chat-first-stage-1) the question card (console-chat-first-stage-2) and the pending-send rules (-41) and the chat choice rules (-44) and the pinned cards (-45).
-for (const module of ['console/web/chat-session-stop.js', 'console/server/actions/session-start.js', 'console/server/actions/session-stop.js', 'console/server/routes/session-control.js', 'console/server/nogg-client.js', 'console/server/reader-frames.js', 'console/server/nogg-reader.js', 'console/server/nogg-envelope.js', 'console/server/event-lines.js', 'console/server/capped-run.js', 'console/server/action-body.js', 'console/server/body-doc.js', 'console/server/path-id.js', 'console/server/nogg-planner.js', 'console/web/views/more.js', 'console/web/views/delivery.js', 'console/web/views/order-tabs.js', 'console/web/question-card.js', 'console/web/chat-prefill.js', 'console/web/review-card.js', 'console/web/pending-target.js', 'console/web/quick-capture.js', 'console/web/work-stage.js', 'console/web/agent-sheet.js', 'console/web/chat-desk-panel.js', 'console/web/chat-pending.js', 'console/web/chat-pace.js', 'console/web/chat-choices.js', 'console/web/chat-pinned.js', 'console/web/chat-landing.js', 'console/web/chat-routes.js', 'console/web/chat-text-rules.js', 'console/web/session-name.js', 'console/web/bead-id.js', 'console/server/chat-images.js', 'console/web/chat-image-prepare.js', 'console/web/chat-image-view.js', 'console/web/orchestrator-model.js']) {
-  if (!manifest.verbatimDirs.some(item => item.from === 'console') || !packed.has(module)) {
-    throw new Error(`${module} (the Console reader client, its lifecycle and its framing) must ship with init and update`);
-  }
+// t3-remove-console (TASK-T3R-006): no Console file ships, and `update` retires the 3.x tree.
+if (manifest.verbatimDirs.some(item => item.from === 'console' || item.to === 'console') ||
+    [...packed].some(file => file === 'console' || file.startsWith('console/')) ||
+    !manifest.retired.some(item => item.path === 'console')) {
+  throw new Error('the Console tree must not ship, and update must retire an installed one');
 }
 if (!manifest.verbatim.includes('scripts/lib/dashboard_retired.py')) {
   throw new Error('scripts/lib/dashboard_retired.py must ship with init and update');
@@ -290,41 +289,5 @@ snap = chat.chat_data([record], "sf-lead-1", home=home, codex_home=home / ".code
                       redact=lambda v: v, scrub_secrets=lambda v: v)
 assert snap["messages"][-1]["text"] == "reply" and snap["older"] is not None, snap.get("older")
 PY
-
-# TASK-AJK-001: the installed Console client reads `chat` through a reader, from packed files alone,
-# with the frames split across chunks and two answers in one chunk.
-node -e 'for (const f of JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))[0].files) console.log(f.path)' "$pack_json" |
-  grep '^console/' | while read -r file; do
-    mkdir -p "$installed/$(dirname "$file")"; cp "$file" "$installed/$file"
-  done
-cat >"$installed/reader.cjs" <<'JS'
-let input = '';
-const queue = [];
-process.stdin.on('data', (chunk) => {
-  input += chunk;
-  let nl;
-  while ((nl = input.indexOf('\n')) >= 0) {
-    const req = JSON.parse(input.slice(0, nl));
-    input = input.slice(nl + 1);
-    const body = Buffer.from(JSON.stringify({ api_version: 1, data: { argv: req.argv } }));
-    queue.push(Buffer.concat([Buffer.from(JSON.stringify({ id: req.id, status: 0, error: null, length: body.length }) + '\n'), body]));
-    if (queue.length === 2) {
-      const all = Buffer.concat(queue.splice(0));
-      process.stdout.write(all.subarray(0, 7));
-      setTimeout(() => process.stdout.write(all.subarray(7)), 20);
-    }
-  }
-});
-JS
-(cd "$installed" && node --input-type=module - "$installed" <<'JS') || fail 'the installed Console client cannot read chat through the reader'
-const root = process.argv[2];
-const { createNoggClient } = await import(`${root}/console/server/nogg-client.js`);
-const nogg = createNoggClient({ root, nogg: `${root}/missing-nogg`, reader: [process.execPath, `${root}/reader.cjs`] });
-const [chat, unread] = await Promise.all([nogg.call('chat', ['sf-lead-1']), nogg.call('chat-unread')]);
-if (chat.argv.join(' ') !== 'api chat sf-lead-1' || unread.argv.join(' ') !== 'api chat-unread') {
-  throw new Error(JSON.stringify({ chat, unread }));
-}
-nogg.close();
-JS
 
 printf 'clean package manifest: ok\n'
