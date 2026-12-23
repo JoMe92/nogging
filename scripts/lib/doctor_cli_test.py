@@ -134,7 +134,17 @@ class RetiredServiceTest(unittest.TestCase):
         warnings, notes = self.diagnose()
         self.assertEqual(warnings, [])
         self.assertEqual(len(notes), 1)
-        self.assertIn("is a link", notes[0])
+        self.assertIn("is or lies behind a link", notes[0])
+
+    def test_state_behind_a_linked_parent_is_not_followed(self):
+        other = self.tmp / "other"
+        (other / "console").mkdir(parents=True)
+        (other / "console/secret").write_text("s")
+        shutil.rmtree(self.root / ".nogging/state")
+        (self.root / ".nogging/state").symlink_to(other)
+        warnings, notes = self.diagnose()
+        self.assertEqual(warnings, [])
+        self.assertTrue(any("lies behind a link" in note for note in notes))
 
 
 if __name__ == "__main__":

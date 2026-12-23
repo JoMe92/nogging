@@ -433,32 +433,55 @@ credential, not a Nogging secret: nothing reads or deletes it any more.
 #### A host whose checkout is the Nogging source
 
 A checkout of the Nogging repository itself, such as the delivery host, is not installed by
-`update`, so its Console is retired by hand. Run this in the canonical checkout, from a login
-terminal, before or after the 4.0 code reaches it (the running Console stops working once it
-does):
+`update`, so its Console is retired by hand. Run these steps one at a time in the canonical
+checkout, from a login terminal, before or after the 4.0 code reaches it (the running Console stops
+working once it does). Each step runs only when the one before it succeeded.
 
-```bash
-slug=$(basename "$PWD" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]\{1,\}/-/g; s/^-//; s/-$//')
-units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-# Each unit must name this checkout; leave one that names another.
-grep -H '^WorkingDirectory=' "$units/nogg-console-$slug.service" "$units/nogg-dashboard-$slug.service"
-# Only if Tailscale Serve was enabled for the Console (servePort in
-# .nogging/state/console/service.json, 8443 by default):
-tailscale serve --https=8443 --set-path=/ off
-systemctl --user disable --now "nogg-console-$slug.service"
-systemctl --user disable --now "nogg-dashboard-$slug.service"   # only if it is installed
-rm -f "$units/nogg-console-$slug.service" "$units/nogg-dashboard-$slug.service"
-systemctl --user daemon-reload
-# Once both units are stopped: the secrets and service records, nothing else.
-( cd .nogging/state/console && rm -rf secret login-codes grants notifications/vapid.json \
-    service.json served-build.json pi-search.sock )
-( cd .nogging/state/dashboard 2>/dev/null && rm -f secret consent.json control.sock )
-rm -f "systemd/nogg-console-$slug.service"
-./scripts/nogg doctor   # no retired Console or dashboard WARN remains
-```
+1. Name the units and check that each one that exists names this checkout. Leave any unit whose
+   `WorkingDirectory=` names another checkout alone, and stop here for it.
 
-If `disable --now` fails, stop there: keep the unit file and the secrets until the unit is
-stopped.
+   ```bash
+   slug=$(basename "$PWD" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]\{1,\}/-/g; s/^-//; s/-$//')
+   units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+   grep -H '^WorkingDirectory=' "$units/nogg-console-$slug.service" "$units/nogg-dashboard-$slug.service"
+   ```
+
+2. Only if the Console's service record names a Tailscale Serve mapping, end it. This prints the
+   exact command, with the port the record holds; run what it prints:
+
+   ```bash
+   python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print("tailscale serve --https=%s --set-path=/ off" % r.get("servePort", 8443) if r.get("serveHost") else "no Tailscale Serve mapping recorded")' .nogging/state/console/service.json
+   ```
+
+3. Stop and disable each unit that exists and names this checkout, and delete its file only once it
+   stopped. If `disable --now` fails, stop: keep the unit file and the secrets until it is stopped.
+
+   ```bash
+   for name in "nogg-console-$slug.service" "nogg-dashboard-$slug.service"; do
+     [ -e "$units/$name" ] || continue
+     systemctl --user disable --now "$name" && rm -f "$units/$name" || { echo "stopped at $name" >&2; break; }
+   done
+   systemctl --user daemon-reload
+   ```
+
+4. Once neither unit runs, delete the secrets and service records, and nothing else:
+
+   ```bash
+   if ! systemctl --user is-active -q "nogg-console-$slug.service" "nogg-dashboard-$slug.service"; then
+     ( cd .nogging/state/console 2>/dev/null && rm -rf secret .secret.*.tmp login-codes grants \
+         notifications/vapid.json service.json .service.json.*.tmp served-build.json \
+         .served-build.json.*.tmp pi-search.sock planner/devices planner/pairing planner/owners/*/push )
+     ( cd .nogging/state/dashboard 2>/dev/null && rm -f secret consent.json control.sock )
+     rm -f "systemd/nogg-console-$slug.service"
+   fi
+   ```
+
+5. Check: `./scripts/nogg doctor` shows no retired Console or dashboard WARN. Its NOTE names the
+   files kept as yours (the audit log, chat images, planning conversations); delete them when you
+   no longer need them.
+
+The Tailscale command is printed only by the run that deletes the service record: note it before
+step 4 (or from the `update` output on a consumer host), since nothing names it afterwards.
 
 ### Repairing session helpers
 

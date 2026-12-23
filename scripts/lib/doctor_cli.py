@@ -727,7 +727,8 @@ RETIRED_SERVICES = (("console", "Console"), ("dashboard", "dashboard"))
 RETIRED_STATE_DELETED = {
     "console": (r"secret", r"\.secret\.[^/]*\.tmp", r"login-codes/.*", r"grants/.*",
                 r"notifications/vapid\.json", r"service\.json", r"\.service\.json\.[^/]*\.tmp",
-                r"served-build\.json", r"\.served-build\.json\.[^/]*\.tmp", r"pi-search\.sock"),
+                r"served-build\.json", r"\.served-build\.json\.[^/]*\.tmp", r"pi-search\.sock",
+                r"planner/devices/.*", r"planner/pairing/.*", r"planner/owners/[^/]+/push/.*"),
     "dashboard": (r"secret", r"consent\.json", r"control\.sock"),
 }
 
@@ -781,8 +782,9 @@ def retired_service_diagnostics(root, slug, env=None):
                                 "disables and deletes it")
         rel = f".nogging/state/{key}"
         state = Path(root, rel)
-        if state.is_symlink():
-            notes.append(f"retired {label} state {rel} is a link; `update` does not follow it")
+        if state.is_symlink() or (state.is_dir() and os.path.realpath(state)
+                                  != os.path.join(os.path.realpath(root), rel)):
+            notes.append(f"retired {label} state {rel} is or lies behind a link; `update` does not follow it")
             continue
         if not state.is_dir():
             continue
