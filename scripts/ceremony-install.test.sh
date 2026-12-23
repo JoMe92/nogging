@@ -37,12 +37,50 @@ for name, raw in skills.items():
         bad.append(f"{name}/SKILL.md lacks the name and description front matter")
 if not skills:
     bad.append("templates/skills holds no skill")
+# The hard-rule phrases that stay in the one block (lean-instruction-set TASK-LIS-002, replacing
+# "The hard rules survive the diet"): the write boundary, the claimed-Bead scope, the commit and
+# test rules, test integrity, the task-done close, discoveries, the breadcrumb, the end signal and
+# the refusal rule, the Git rule, review and sign-off, credentials, the roles and the skills.
+block = " ".join((root / "templates/agents-block.md").read_text().split())
+phrases = [
+    "must not edit `openspec/`", "`.nogging/locks/planning.lock`",
+    "a held lock never makes it writable for an execution role",
+    "Work only on a Bead that has been claimed by the Main Worker",
+    "Conventional Commit containing the Bead ID (e.g. `[SPEC-abc]`)",
+    "holds the tests for the code it changes",
+    "`./scripts/nogg test changed`", "`./scripts/nogg test commit`", "`./scripts/nogg test bead` runs in CI",
+    "`./scripts/nogg test full` is for a release", "`Test-Integrity: <reason>`",
+    "`./scripts/nogg run-quiet -- <command>`", "never poll it",
+    "`bd close <id>`", "`./scripts/nogg task-done <id>`", "Leave an evidence note",
+    "`discovery` label plus a required human-readable note", "launched for one Bead", "without a fixed Bead",
+    "`progress: <next step>`", "`in_progress`",
+    "`./scripts/nogg session signal done \"PR #<n> open\"`", "`./scripts/nogg session signal blocked",
+    "names an allowed alternative means use that alternative once", "committed, not pushed",
+    "never force-pushes", "never merges its own pull request",
+    "only the Product Owner signs an acceptance report", "Never echo a credential",
+    "Working without a Nogging session", "`nogg bead return`",
+    "`./scripts/nogg recover` before selecting work with `bd ready`", "`owned by session <name>`",
+    "`Co-authored-by: <specialist persona name> <specialist persona email>`",
+    "commits before `materialize`", "orchestrate-only by default", "`bd dolt pull`", "`bd dolt push`",
+    "Where Beads' own guidance", "`bd remember`",
+    "`scripts/hooks/pre-tool-use-openspec-guard`", "The assigned `claude/*` branch is never a PR source",
+    "`.codex/rules/nogging.rules`", "`.pi/extensions/nogging-guard.ts`", "`scripts/hooks/agy-guard`",
+    "`npx github:JoMe92/nogging update`",
+]
+for phrase in phrases:
+    if phrase not in block:
+        bad.append(f"the one block lost a hard-rule phrase: '{phrase}'")
+named = set(re.findall(r"`([a-z][a-z-]*)`", block))
+for name in skills:
+    if name not in named:
+        bad.append(f"the one block does not name the skill {name}")
+
 for line in bad:
     print("FAIL -", line)
 sys.exit(1 if bad else 0)
 PY2
 then
-  echo "ok   - one block without the lean marker, and every skill has its front matter"
+  echo "ok   - one block without the lean marker, the hard-rule phrases that stay, every skill named"
 else
   fail=1
 fi
@@ -107,12 +145,12 @@ skills_installed() { # <repo>: every source skill, byte-equal, under both roots
     cmp -s "$root/templates/skills/$name/SKILL.md" "$1/.agents/skills/$name/SKILL.md" || return 1
   done
 }
-named_skills_exist() { # <repo>: every skill path the installed block names is a file
-  local rel
-  for rel in $(grep -o '\.\(claude\|agents\)/skills/[a-z][a-z-]*/SKILL\.md' "$1/AGENTS.md" | sort -u); do
-    [ -f "$1/$rel" ] || return 1
+named_skills_exist() { # <repo>: every skill the installed block's Skills paragraph names is a file
+  local name names
+  names=$(sed -n '/^### Skills$/,/^### /p' "$1/AGENTS.md" | grep -o '`[a-z][a-z-]*`' | tr -d '`' | grep -- '-') || return 1
+  for name in $names; do
+    [ -f "$1/.agents/skills/$name/SKILL.md" ] && [ -f "$1/.claude/skills/$name/SKILL.md" ] || return 1
   done
-  grep -q 'skills/nogging-' "$1/AGENTS.md"
 }
 block_lines() { sed -n '/<!-- nogging:begin -->/,/<!-- nogging:end -->/p' "$1/AGENTS.md" | wc -l; }
 one_block() { block_is "$1" AGENTS.md templates/agents-block.md && skills_installed "$1"; }
@@ -139,6 +177,8 @@ check "adaptive init: the same block and the skills" one_block "$repo"
 check "adaptive init: the block is the default install's, byte for byte" \
   cmp -s <(sed -n '/<!-- nogging:begin -->/,/<!-- nogging:end -->/p' "$plain/AGENTS.md") \
          <(sed -n '/<!-- nogging:begin -->/,/<!-- nogging:end -->/p' "$repo/AGENTS.md")
+check "adaptive init: the block has at most 80 lines between the markers" test "$(block_lines "$repo")" -le 82
+check "adaptive init: every skill the block names is installed" named_skills_exist "$repo"
 check "adaptive init: no CLAUDE.md" test ! -e "$repo/CLAUDE.md"
 check "adaptive init: the repository's own instructions are kept" grep -Fxq 'Own instructions.' "$repo/AGENTS.md"
 

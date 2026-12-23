@@ -10,6 +10,12 @@ agents_max_lines=220
 agents_max_bytes=13000
 orchestrator_max_bytes=9000
 
+# Budget rows (lean-instruction-set design Decision 6): file, at most this many lines, at most
+# this many bytes. Each task adds the rows of the files it shrinks.
+budget_rows=(
+  "templates/agents-block.md 80 7000"
+)
+
 # Retired wording (lean-instruction-set TASK-LIS-001, design Decisions 1 and 6): the seven
 # contradictions of Decision 1 stay out of every instruction file and shipped doc it names.
 # Each pattern is an ERE run over the file with its line breaks joined, so a wrapped sentence
@@ -127,6 +133,15 @@ check_root() {
   else
     echo ".nogging/launch-prompts/orchestrator.md: missing"
   fi
+  local row rel max_lines max_bytes
+  for row in "${budget_rows[@]}"; do
+    read -r rel max_lines max_bytes <<<"$row"
+    f=$dir/$rel
+    [[ -f $f ]] || { echo "$rel: missing"; continue; }
+    n=$(wc -l <"$f"); b=$(wc -c <"$f")
+    ((n <= max_lines)) || echo "$rel: $n lines, the limit is $max_lines lines"
+    ((b <= max_bytes)) || echo "$rel: $b bytes, the limit is $max_bytes bytes"
+  done
   check_wording "$dir"
   check_rules "$dir"
   # Every path rule starts with frontmatter that holds a paths: list.
@@ -151,6 +166,8 @@ fixture() {
   printf '# Agents\n\n## Tool notes\n\n### Claude Code\n\n%s\n\n## Rules\n\nrules\n\nWhere Beads'\'' own guidance (`bd prime`) differs, these rules apply. A session launched for one Bead stops; one without a fixed Bead moves on. A Lead never merges its own pull request.\n' "$claude_notes" >"$d/AGENTS.md"
   printf 'prompt\n' >"$d/.nogging/launch-prompts/orchestrator.md"
   printf -- '---\npaths:\n  - "x/**"\n---\n\nbody\n' >"$d/.claude/rules/x.md"
+  mkdir -p "$d/templates"
+  printf '## Nogging\n\nWhere Beads'\'' own guidance (`bd prime`) differs, these rules apply. A session launched for one Bead stops; one without a fixed Bead moves on. A Lead never merges its own pull request.\n\n### Tool notes\n\n- **Claude Code.** %s\n' "${claude_notes#- }" >"$d/templates/agents-block.md"
   printf '%s' "$d"
 }
 
@@ -190,6 +207,10 @@ expect_flag "$d" "AGENTS.md: 13" "An oversize file fails the check, naming AGENT
 grep -q 'bytes, budget is 13000' <<<"$(check_root "$d")" || fail "the oversize message names the budget"
 d=$(fixture longprompt); head -c 9000 /dev/zero | tr '\0' 'a' >"$d/.nogging/launch-prompts/orchestrator.md"
 expect_flag "$d" ".nogging/launch-prompts/orchestrator.md: 9000 bytes" "The orchestrator prompt budget is enforced"
+d=$(fixture longblock); for _ in $(seq $((81 - $(wc -l <"$work/good/templates/agents-block.md")))); do printf 'line\n' >>"$d/templates/agents-block.md"; done
+expect_flag "$d" "templates/agents-block.md: 81 lines, the limit is 80 lines" "An 81-line agents block fails the check"
+d=$(fixture fatblock); head -c 7001 /dev/zero | tr '\0' 'a' >"$d/templates/agents-block.md"
+expect_flag "$d" "bytes, the limit is 7000 bytes" "An agents block over 7000 bytes fails the check"
 printf 'ok   - An oversize file fails the check\n'
 
 # --- the wording check (TASK-LIS-001) -----------------------------------------------------
