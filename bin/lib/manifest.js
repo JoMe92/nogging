@@ -353,17 +353,18 @@ module.exports = {
     { path: 'scripts/lib/dashboard_sources.py' },
   ],
 
-  // Marker block maintained inside CLAUDE.md and AGENTS.md.
+  // Marker block maintained inside AGENTS.md, and the import-only block in a CLAUDE.md
+  // the target keeps (lib/merge.js mergeClaudeInstructions).
   markerBegin: '<!-- nogging:begin -->',
   markerEnd: '<!-- nogging:end -->',
 
-  // The block pair per `ceremony.mode` (full under `always-full`, lean otherwise)
+  // The AGENTS.md block per `ceremony.mode` (full under `always-full`, lean otherwise)
   // and the skills of the lean install: one source, copied under every skill
   // root only while the mode is lean (see lib/ceremony.js).
   ceremony: {
     blocks: {
-      full: { 'CLAUDE.md': 'templates/claude-block.md', 'AGENTS.md': 'templates/agents-block.md' },
-      lean: { 'CLAUDE.md': 'templates/claude-block-lean.md', 'AGENTS.md': 'templates/agents-block-lean.md' },
+      full: { 'AGENTS.md': 'templates/agents-block.md' },
+      lean: { 'AGENTS.md': 'templates/agents-block-lean.md' },
     },
     skillsFrom: 'templates/skills',
     skillRoots: ['.claude/skills', '.agents/skills'],

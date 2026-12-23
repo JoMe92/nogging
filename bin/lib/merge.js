@@ -273,6 +273,56 @@ function mergeMarkerBlock(ctx, rel, body) {
   fsops.writeFile(rel, next, ctx);
 }
 
+// The text with the Nogging block taken out, or null when it holds none.
+function withoutMarkerBlock(cur) {
+  const bIdx = cur.indexOf(manifest.markerBegin);
+  const eIdx = bIdx < 0 ? -1 : cur.indexOf(manifest.markerEnd, bIdx);
+  if (eIdx < 0) return null;
+  const after = cur.slice(eIdx + manifest.markerEnd.length).replace(/^\n/, '');
+  return (cur.slice(0, bIdx) + after).replace(/\n{3,}/g, '\n\n');
+}
+
+// Claude Code reads AGENTS.md by itself, but only while no CLAUDE.md hides it (design
+// Decisions 11 and 12). The check of Decision 11 showed that Claude Code ignores the
+// "Project instructions" setting in the project `.claude/settings.json`, so a CLAUDE.md the
+// target keeps gets a Nogging block holding only an import of AGENTS.md, relative to that
+// file. Nogging never creates a CLAUDE.md and never writes `CLAUDE.local.md`.
+const CLAUDE_FILES = [
+  { rel: 'CLAUDE.md', importLine: '@AGENTS.md' },
+  { rel: '.claude/CLAUDE.md', importLine: '@../AGENTS.md' },
+];
+
+// An earlier release's Nogging block is replaced by the import; a file that held nothing
+// else is deleted, and the report names it.
+function mergeClaudeInstructions(ctx) {
+  for (const { rel, importLine } of CLAUDE_FILES) {
+    const cur = fsops.readTarget(rel, ctx);
+    if (cur == null) continue;
+    const rest = withoutMarkerBlock(cur);
+    if (rest != null && rest.trim() === '') {
+      if (!ctx.dryRun) fs.rmSync(path.join(ctx.targetRoot, rel), { force: true });
+      ctx.log.add('remove', rel, 'held only the Nogging block; Claude Code reads AGENTS.md itself');
+      ctx.notes.push(`Removed ${rel}: it held only the Nogging block, and Claude Code reads AGENTS.md itself.`);
+      continue;
+    }
+    mergeMarkerBlock(ctx, rel, importLine);
+  }
+}
+
+// `bd init` writes a CLAUDE.md with its managed Beads block (Decision 13). When the target had
+// none before and the file holds nothing else, it goes again, so that AGENTS.md stays visible.
+function dropBdClaudeMd(ctx, hadBefore) {
+  const rel = 'CLAUDE.md';
+  if (hadBefore) return;
+  const cur = fsops.readTarget(rel, ctx);
+  if (cur == null) return;
+  const rest = cur.replace(/<!-- BEGIN BEADS INTEGRATION[^]*?<!-- END BEADS INTEGRATION -->/g, '');
+  if (rest === cur || rest.trim() !== '') return;
+  if (!ctx.dryRun) fs.rmSync(path.join(ctx.targetRoot, rel), { force: true });
+  ctx.log.add('remove', rel, 'written by bd init; it would hide AGENTS.md from Claude Code');
+  ctx.notes.push(`Removed the ${rel} that bd init wrote: it held only bd's Beads block and would hide AGENTS.md from Claude Code.`);
+}
+
 function readTemplate(ctx, rel) {
   return fs.readFileSync(path.join(ctx.pkgRoot, rel), 'utf8');
 }
@@ -314,7 +364,7 @@ function applyMerges(ctx) {
   mergeGitignore(ctx);
   // The scaffold is written before the merges, so the target's mode is readable.
   const blocks = ceremony.blockTemplates(ctx);
-  mergeMarkerBlock(ctx, 'CLAUDE.md', readTemplate(ctx, blocks['CLAUDE.md']));
+  mergeClaudeInstructions(ctx);
   mergeMarkerBlock(ctx, 'AGENTS.md', readTemplate(ctx, blocks['AGENTS.md']));
   ceremony.syncSkills(ctx);
 }
@@ -332,5 +382,9 @@ module.exports = {
   mergeCodex,
   mergeGitignore,
   mergeMarkerBlock,
+  withoutMarkerBlock,
+  CLAUDE_FILES,
+  mergeClaudeInstructions,
+  dropBdClaudeMd,
   applyMerges,
 };

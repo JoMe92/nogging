@@ -364,6 +364,7 @@ function initBeads(ctx) {
     return;
   }
   const { spawnSync } = require('child_process');
+  const hadClaudeMd = fs.existsSync(path.join(ctx.targetRoot, 'CLAUDE.md'));
   const r = spawnSync('bd', ['init', '--init-if-missing', '--non-interactive'], {
     cwd: ctx.targetRoot,
     encoding: 'utf8',
@@ -378,6 +379,7 @@ function initBeads(ctx) {
     return;
   }
   ctx.log.add('run', 'bd init');
+  require('./merge').dropBdClaudeMd(ctx, hadClaudeMd);
 }
 
 module.exports = {

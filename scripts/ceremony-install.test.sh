@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The lean install (adaptive-ceremony TASK-CER-006): the lean agents block, the
-# pointer-only Claude block and the on-demand skills, chosen by the target's
-# `ceremony.mode`. Under the default `always-full` an install is unchanged.
+# The lean install (adaptive-ceremony TASK-CER-006): the lean agents block and the
+# on-demand skills, chosen by the target's `ceremony.mode`; no mode writes a CLAUDE.md
+# (lean-instruction-set TASK-LIS-006). Under the default `always-full` an install is unchanged.
 # Offline: no network, no bd/Dolt (stubbed for doctor), no tmux server, no systemd.
 set -euo pipefail
 
@@ -24,7 +24,6 @@ root = Path(sys.argv[1])
 norm = lambda text: " ".join(text.split())
 full = norm((root / "templates/agents-block.md").read_text())
 lean_raw = (root / "templates/agents-block-lean.md").read_text()
-claude_raw = (root / "templates/claude-block-lean.md").read_text()
 lean = norm(lean_raw)
 skills_dir = root / "templates/skills"
 skills = {path.parent.name: path.read_text() for path in sorted(skills_dir.glob("*/SKILL.md"))}
@@ -33,11 +32,8 @@ bad = []
 
 if len(lean_raw.splitlines()) >= 150:
     bad.append(f"the lean agents block has {len(lean_raw.splitlines())} lines, not under 150")
-if len(claude_raw.splitlines()) > 12 or "`AGENTS.md`" not in claude_raw or "Claude-only" in claude_raw:
-    bad.append("the lean Claude block is not a pointer to AGENTS.md only")
-for name, raw in (("agents", lean_raw), ("Claude", claude_raw)):
-    if "<!-- nogging:instructions lean -->" not in raw:
-        bad.append(f"the lean {name} block lacks the line doctor recognises it by")
+if "<!-- nogging:instructions lean -->" not in lean_raw:
+    bad.append("the lean agents block lacks the line doctor recognises it by")
 
 # Every skill path the block names exists in the one source, under both roots'
 # names, and every source skill is named; a skill's name is its directory.
@@ -206,7 +202,7 @@ plain="$work/plain/repo"; new_repo "$plain"
 run "$plain" init "${flags[@]}"
 check "default init: exits 0" test "$status" -eq 0
 check "default init: the agents block equals today's template" block_is "$plain" AGENTS.md templates/agents-block.md
-check "default init: the Claude block equals today's template" block_is "$plain" CLAUDE.md templates/claude-block.md
+check "default init: no CLAUDE.md" test ! -e "$plain/CLAUDE.md"
 check "default init: no new skill" skills_absent "$plain"
 default_tree=$(tree "$plain")
 
@@ -234,7 +230,7 @@ run "$repo" init "${flags[@]}"
 check "lean init: exits 0" test "$status" -eq 0
 check "lean init: the agents block is the lean template" block_is "$repo" AGENTS.md templates/agents-block-lean.md
 check "lean init: the agents block has fewer than 150 lines" test "$(block_lines "$repo")" -lt 150
-check "lean init: the Claude block is the pointer" block_is "$repo" CLAUDE.md templates/claude-block-lean.md
+check "lean init: no CLAUDE.md" test ! -e "$repo/CLAUDE.md"
 check "lean init: the skills are installed under both roots" skills_installed "$repo"
 check "lean init: every skill the block names exists" named_skills_exist "$repo"
 check "lean init: the repository's own instructions are kept" grep -Fxq 'Own instructions.' "$repo/AGENTS.md"
@@ -257,7 +253,7 @@ check "mode switched back, no update yet: doctor warns" \
 run "$repo" update "${flags[@]}"
 check "update after switching back: exits 0" test "$status" -eq 0
 check "update after switching back: today's agents block" block_is "$repo" AGENTS.md templates/agents-block.md
-check "update after switching back: today's Claude block" block_is "$repo" CLAUDE.md templates/claude-block.md
+check "update after switching back: no CLAUDE.md" test ! -e "$repo/CLAUDE.md"
 check "update after switching back: the skills are gone" skills_absent "$repo"
 doctor "$repo"
 check "after switching back: doctor reports no block mismatch" bash -c '! grep -Eq "$1" <<<"$2"' _ "$mismatch" "$out"

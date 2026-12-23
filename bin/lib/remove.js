@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 
 const manifest = require('./manifest');
-const { GUARD_MARKER, CODEX_HOOKS, namesBriefHook } = require('./merge');
+const { GUARD_MARKER, CODEX_HOOKS, namesBriefHook, withoutMarkerBlock, CLAUDE_FILES } = require('./merge');
 const { skillFiles } = require('./ceremony');
 const { MANIFEST_REL_PATH } = require('./manifest-store');
 
@@ -41,15 +41,16 @@ function removeManagedFile(ctx, rel) {
   for (const suffix of ARTIFACT_SUFFIXES) removeFile(ctx, rel + suffix);
 }
 
+// Take the Nogging block out of a file; a file left with nothing else is deleted.
 function removeMarkerBlock(ctx, rel) {
   const full = path.join(ctx.targetRoot, rel);
   if (!fs.existsSync(full)) return;
-  const cur = fs.readFileSync(full, 'utf8');
-  const begin = cur.indexOf(manifest.markerBegin);
-  const end = cur.indexOf(manifest.markerEnd, begin);
-  if (begin < 0 || end < 0) return;
-  const after = end + manifest.markerEnd.length;
-  const next = (cur.slice(0, begin) + cur.slice(after).replace(/^\n/, '')).replace(/\n{3,}/g, '\n\n');
+  const next = withoutMarkerBlock(fs.readFileSync(full, 'utf8'));
+  if (next == null) return;
+  if (next.trim() === '') {
+    removeFile(ctx, rel);
+    return;
+  }
   if (!ctx.dryRun) fs.writeFileSync(full, next);
   ctx.log.add('remove', `${rel} managed block`, ctx.dryRun ? 'dry-run' : undefined);
 }
@@ -202,7 +203,7 @@ function removeInstallation(ctx) {
   const nightlyWorktree = `${ctx.targetRoot}-nightly`;
   if (fs.existsSync(nightlyWorktree)) ctx.nightlyWorktree = nightlyWorktree;
   ctx.log.setClass('merge');
-  removeMarkerBlock(ctx, 'CLAUDE.md');
+  for (const { rel } of CLAUDE_FILES) removeMarkerBlock(ctx, rel);
   removeMarkerBlock(ctx, 'AGENTS.md');
   removeClaudeGuard(ctx);
   removeT3(ctx);
