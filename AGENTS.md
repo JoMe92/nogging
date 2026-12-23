@@ -1,194 +1,80 @@
 # Nogging agent instructions
 
-Read `README.md`, `docs/operating-model.md`, and the active Bead before work.
-This file is the single canonical instruction file for every agent tool.
-Anything tool-specific is confined to the **Tool notes** section at the end;
-the rest applies to every runtime.
-Where Beads' own guidance (`bd prime`, its managed blocks) differs, these
-rules apply. Project facts that other sessions need go to `bd remember`; the
+One instruction file for every agent tool; per-tool notes close it. See [README](README.md),
+[operating model](docs/operating-model.md), [architecture](docs/architecture.md),
+[capabilities](docs/agent-capabilities.md). Where Beads' own guidance (`bd prime`, its managed
+blocks) differs, these rules apply. Project facts that other sessions need go to `bd remember`; the
 runtime's own memory is not banned.
 
 ## Hard rules
 
-1. Execution agents (Main Worker and specialists) must not edit `openspec/`;
-   only rule 3's `task-done` ticks a box.
+1. Execution agents (Main Worker and specialists) must not edit `openspec/`; only rule 3's
+   `task-done` ticks a box. `openspec/` is writable only in a planning session holding the canonical
+   `.nogging/locks/planning.lock` (`plan-begin` … `plan-end`).
 2. Work only on a Bead that has been claimed by the Main Worker.
-3. Commit a Bead in several coherent steps, not as one commit at the end. Each
-   commit stays within the configured commit range (`task_sizing.commit_lines`
-   in `.nogging/config.json`; `./scripts/nogg task-sizing` prints it), is a
-   Conventional Commit containing the Bead ID (e.g. `[SPEC-abc]`), and holds
-   the tests for the code it changes. Test in stages, following the
-   [test policy](docs/testing-policy.md): locally a Lead runs only
-   `./scripts/nogg test changed` while working and `./scripts/nogg test commit`
-   before each commit; `./scripts/nogg test bead` is left to CI unless a
-   reason is noted. `./scripts/nogg test full` is only for a release, the
-   nightly run or an explicit recorded reason. Weakening a test — deleting
-   it, adding a skip, dropping assertions — takes a `Test-Integrity:
-   <reason>` commit trailer and a discovery note on the Bead. Run a long command (a suite, a build) as one
-   blocking call with a timeout that covers it —
-   `./scripts/nogg run-quiet -- <command>` prints one line on success and
-   only the tail on failure — never poll a running command. Close the Bead (`bd close <id>`) and
-   run `./scripts/nogg task-done <id>`: it ticks and stages the checkbox, the one
-   `openspec/` change your last commit carries; on a refusal follow its reason.
-   Standalone and follow-ups have none. Invalid mappings and oversized fast
-   work fail. Add a note listing every commit SHA and evidence.
-4. Record every material discovery on the active Bead with the native Beads
-   `discovery` label plus a required human-readable note. Never encode the
-   discovery as serialized data (no JSON, no key/value block). An execution
-   agent can never change `openspec/` itself, so the discovery waits for the
-   next planning session, which lists it with `bd list --label discovery`.
-   Prefer the wrapper, which checks the prose and the Bead (Pi:
-   `bead_discovery`); raw `bd update <id> [--status blocked] --add-label
-   discovery --append-notes` stays valid.
-
-   - **Non-blocking** — the claimed task still finishes as specified. Record the
-     discovery and keep working the task normally:
-     `./scripts/nogg bead discovery <id> "<what was found, the evidence, the follow-up>"`.
-   - **Blocking** — the task cannot be finished sensibly as specified. Add
-     `--blocking`, which also marks the Bead blocked. A session launched for one Bead (`--bead`) then signals `blocked`
-     and stops; only a session without a fixed Bead (a whole-change run after `session kickoff --change`, or a run outside a
-     session) moves to the next independent ready Bead in its scope.
-
-5. Leave an intent breadcrumb. Before an expensive or hard-to-reverse step, and
-   before ending a turn with a Bead still `in_progress`, append a one-line
-   `progress: <next step>` to the Bead note: `./scripts/nogg bead progress <id>
-   "<what is done, what is next>"` (Pi: `bead_progress`; raw `bd update <id>
-   --append-notes "progress: …"` stays valid).
-
-   The agent's working memory does not survive an interruption; on resume — in
-   any tool — this note is the primary "where was I" signal, and it costs
-   nothing.
-
+3. Each commit is a Conventional Commit containing the Bead ID (e.g. `[SPEC-abc]`) and holds the
+   tests for the code it changes. Locally run `./scripts/nogg test changed` while working and
+   `./scripts/nogg test commit` before each commit; `./scripts/nogg test bead` runs in CI, or
+   locally only with a reason in the Bead note; `./scripts/nogg test full` is for a release, the
+   nightly run or a recorded reason ([test policy](docs/testing-policy.md)). Weakening a test takes
+   a `Test-Integrity: <reason>` trailer and a discovery note. Run a long command as one blocking
+   call (`./scripts/nogg run-quiet -- <command>`), never poll it. Close with `bd close <id>`, then
+   `./scripts/nogg task-done <id>`: it ticks and stages the checkbox, the one `openspec/` change
+   your last commit carries; on a refusal follow its reason. Leave an evidence note: the checks that
+   ran and anything open.
+4. Record every material discovery on the active Bead with the native Beads `discovery` label plus a
+   required human-readable note, never as serialized data:
+   `./scripts/nogg bead discovery <id> [--blocking] "<prose>"` (Pi: `bead_discovery`; raw
+   `bd update <id> [--status blocked] --add-label discovery --append-notes` stays valid).
+   `--blocking` marks the Bead blocked. A session launched for one Bead then signals `blocked` and
+   stops; only a session without a fixed Bead moves to the next independent ready Bead in its scope.
+5. Leave an intent breadcrumb before an expensive or hard-to-reverse step and before ending a turn
+   with a Bead `in_progress`: `./scripts/nogg bead progress <id> "<text>"` (Pi: `bead_progress`; raw
+   `bd update <id> --append-notes "progress: …"` stays valid).
 6. End every supervised run with a signal: a pushed pull request and
    `./scripts/nogg session signal done "PR #<n> open"`, or
-   `./scripts/nogg session signal blocked "<why>"`. A Bead note alone is not a
-   signal, because nobody reads it. A refusal that names an allowed
-   alternative means use that alternative once; a refusal that names none means
-   signal blocked at once. Never route around a refusal by switching runtime or
-   retrying the same command. A
-   `restricted` session cannot push: it commits its work and ends with
-   `./scripts/nogg session signal done "branch <name> committed, not pushed"`,
-   and never tries to push or open a pull request.
-   A Lead commits on its own branch and, where its profile allows, pushes it and opens a pull
+   `./scripts/nogg session signal blocked "<why>"`. A refusal that names an allowed alternative
+   means use that alternative once; one that names none means signal blocked at once; never switch
+   runtime or retry the same command. A `restricted` session commits only and ends with
+   `./scripts/nogg session signal done "branch <name> committed, not pushed"`.
+7. A Lead commits on its own branch and, where its profile allows, pushes it and opens a pull
    request into `develop`. It never commits to a protected branch, never force-pushes, never merges
-   into `develop` and never merges its own pull request.
+   into `develop` and never merges its own pull request. Merging is a reviewed human step; only the
+   Product Owner signs an acceptance report.
+8. Never echo a credential or pass one on a command line.
 
-## Feature freeze (this repository)
+**Feature freeze (this repository).** Until the `impact-benchmark` baseline report is committed and
+the Product Owner lifts this rule, dispatch, loops, session wake and Antigravity support get bug
+fixes only; a task that would add a feature to them is a blocking discovery.
 
-Product Owner decision of 2026-11-16 (roadmap Phase 0): until the baseline report of the
-`impact-benchmark` change is committed and the Product Owner lifts this rule, **dispatch, loops,
-session wake and the Antigravity support get no new features — bug fixes only.** A planner does not
-plan a feature for them, and a Lead that finds a task would add one records a blocking discovery
-instead. This rule covers developing Nogging itself; the shipped `templates/agents-block.md` does
-not carry it.
+## Sessions and roles
 
-## The write boundary
-
-OpenSpec owns approved product intent, Beads owns executable work, Git owns the implementation.
-`openspec/` is **read-only** for every execution agent and is writable only during a planning
-session that holds the canonical `.nogging/locks/planning.lock` in the main checkout
-(`./scripts/nogg plan-begin` … `plan-end`). The lock toggles a `.nogging/locks/openspec.readonly`
-sentinel; the write guard consults it. Each tool enforces this in its own way (*Tool notes*).
-
-## Resuming a run
-
-On session start — fresh, resumed, or after a tool switch — **before selecting work with `bd
-ready`**: let the `SessionStart` hook prime Beads (or run `bd prime`), run `./scripts/nogg recover`,
-and resolve every item it reports with the playbook in `docs/failure-recovery.md` § "Resuming an
-interrupted run". A `LIMBO` / `resumable` Bead has **committed work**, complete or only its first
-steps: compare its commits (`git log --oneline --grep '\[<id>\]'`) with the task slice, finish what
-is missing, verify it as in hard rule 3, add the evidence note with every commit SHA, and `bd close`
-it. **Never re-implement committed work.** A Bead `recover` marks `owned by session <name>` is not
-yours to adopt, even when it looks unfinished: leave its worktree, branch, commits and notes alone.
-Only then select work with `bd ready`.
-
-A session launched with `--bead` works only that Bead, starting from its kickoff, not from being
-launched. It skips `bd ready` and reports whatever `recover` says about any other Bead to the
-operator instead of resolving it. Only `session kickoff --change` widens that scope to the change,
-and the Lead then holds the change's open Beads until it signals `done`; a custom kickoff message
-does neither.
-
-## Specialist delegation
-
-Isolated implementation or review work may be delegated to a specialist, but **claiming a Bead,
-closing it, writing the evidence note, and committing stay with the Main Worker**, and no delegated
-context may write `openspec/`. A specialist works exactly one already-claimed Bead, returns a
-structured result, and never claims, closes, re-statuses, or commits. The Main Worker records a
-specialist's plan-relevant finding as a discovery, and adds a `Co-authored-by: <specialist persona
-name> <specialist persona email>` trailer (roster: the `personas` key of `.nogging/config.json`) to
-a commit that incorporates its delegated work. Dispatch is per tool (*Tool notes*).
+**Product Owner → Orchestration Agent → {Planning, Lead} → Specialists.** On every session start run
+`./scripts/nogg recover` before selecting work with `bd ready` and resolve what it reports by
+[failure recovery](docs/failure-recovery.md); never re-implement committed work, and leave a Bead
+marked `owned by session <name>` alone. A specialist may take isolated work, but claiming a Bead,
+closing it, writing the evidence note, and committing stay with the Main Worker; a commit with its
+work carries `Co-authored-by: <specialist persona name> <specialist persona email>` (`personas` in
+`.nogging/config.json`). The Planning Agent works in its own worktree, runs `plan-begin` itself,
+commits as the `planning` writer before `materialize`, and runs `plan-end` before
+`worktree cleanup`. The Orchestration Agent (Claude Code or Codex) is orchestrate-only by default.
+With `"multi_machine": true` a `trusted` or orchestrator session runs `bd dolt pull` at start and
+`bd dolt push` after a Bead write.
 
 ## Working without a Nogging session
 
-End with a final message in `nogg bead return` format (Commits, Tests, Open points, PR)
-and a pushed pull request or named committed branch instead of `session signal`. Keep
-Bead evidence notes and `progress:` breadcrumbs. Only the planning lock's owner writes
-`openspec/`; execution agents never write it, including with shell commands.
-
-## Supervised sessions
-
-For session records, routing and supervision see `docs/operating-model.md`.
-
-Claim only work explicitly authorized for the session; obey its authority level and command floor.
-Never echo credentials or pass them on a command line.
-
-## The Orchestration Agent
-
-The **Orchestration Agent** (**Product Owner → Orchestration Agent → {Planning, Lead} →
-Specialists**) runs always-on as the one supervised `nogg-orchestrator-<slug>` session on **Claude Code** or
-**Codex**, as the operator selects with `orchestrator start --agent`. It is **orchestrate-only by
-default**: it drives Planning and Lead sessions through `scripts/nogg`, `bd` and read-only `git`,
-writes **no** `openspec/` file and **no** code. Claude's command floor and
-`openspec/` boundary are lifted (the one documented exception, keyed to `--role orchestrator`;
-`FULL-ACCESS`); Codex keeps its execpolicy floor (`HOST-ACCESS`). Discipline: `.nogging/launch-prompts/orchestrator.md`. It acts directly only on an explicit
-`/orchestrate takeover {plan|code} <description>`, for that one task, and never completes
-an acceptance report's `Signed-off-by:` line. Detail: `docs/operating-model.md` *Orchestration*.
-
-## Multi-machine mode
-
-With `"multi_machine": true` in `.nogging/config.json` (default `false`), a `trusted` or
-orchestrator session runs `bd dolt pull` once at start, before reading any Beads state, and `bd dolt
-push` before it ends if it made a Bead write. `restricted` sessions are unaffected; their writes
-reach the remote with the next `trusted`/orchestrator push. `./scripts/nogg doctor` prints a NOTE
-when local Dolt is ahead; for diverged machines see `docs/failure-recovery.md`.
-
-
-## Commands
-
-The operator entry points `/plan`, `/discovery-review` and `/sync-now` (*Commands* table in
-`docs/operating-model.md`) are thin wrappers over `scripts/nogg`; a tool without a command mechanism
-runs `scripts/nogg discoveries` (+ `--ack`), `scripts/nogg sync --now` and the planning sequence
-below by hand. *Tool notes* says where each tool reads the command files.
-
-## Planning only
-
-The Planning Agent works only in a dedicated worktree (`./scripts/nogg worktree plan <planning-id>
-<description>` from updated `origin/develop`; a supervised planner gets it at launch) and runs
-`plan-begin` itself, which takes the canonical planning lock. Nobody acquires the lock on its
-behalf, and a second planner reports the named owner and stops. It authors OpenSpec, validates
-(`./scripts/nogg validate <change>`, `openspec validate <change> --strict --no-interactive`), commits as the `planning` writer **before** `materialize`, wires Beads
-dependencies explicitly, fast-forward integrates into `develop`, runs `plan-end` from the planning
-worktree and, last, `worktree cleanup <record>` from the surviving canonical checkout. If cleanup
-refuses, it reports the hand-off and stops. A held planning lock never makes `openspec/` writable
-for an execution role. Full rule: `docs/operating-model.md` *Planning only*.
+End with a final message in `nogg bead return` format and a pushed pull request or named committed
+branch, not `session signal`. Keep evidence notes and `progress:` breadcrumbs. Only the planning
+lock's owner writes `openspec/`; execution agents never write it, including with shell commands.
 
 ## Tool notes
 
-Everything above is tool-neutral; read only the subsection for your runtime.
-
 ### Claude Code
 
-- A `PreToolUse` hook (`scripts/hooks/pre-tool-use-openspec-guard`) guards `openspec/`; specialists are `.claude/agents/*.md`, run through the Task tool; commands are `.claude/commands/`, path rules `.claude/rules/`.
-- Long commands, the lowest version that reads this file (2.1.277) and what was verified: [Claude Code guide](docs/using-with-claude-code.md).
-- Cloud sessions: The assigned `claude/*` branch is never a PR source; push the branch `nogg worktree implement` / `worktree plan` allocated and open the pull request from it.
+- A `PreToolUse` hook (`scripts/hooks/pre-tool-use-openspec-guard`) guards `openspec/`; specialists are `.claude/agents/*.md` through the Task tool; commands are `.claude/commands/`, path rules `.claude/rules/`.
+- Detail and the 2.1.277 minimum: [Claude Code guide](docs/using-with-claude-code.md).
+- Cloud sessions: the assigned `claude/*` branch is never a PR source; push the branch `nogg worktree implement` / `worktree plan` allocated and open the pull request from it.
 
 ### Codex, Pi and Antigravity
 
-Pi delegates in process (the `specialist` tool); in Codex and Antigravity a specialist is a separate
-session (`scripts/nogg session launch --agent {codex|agy|pi} --role specialist:<type> --bead <id>`,
-Pi's with roster text). Write boundary (Pi: the guard extension), floor, entry points (Pi:
-`.pi/prompts/`) and long commands: see each guide's *Agent notes*,
-[Codex](docs/using-with-codex.md), [Pi](docs/using-with-pi.md),
-[Antigravity](docs/using-with-antigravity.md). Pi reaches Claude's restricted level, priming,
-delivery, resume and tiers, without OS isolation, by decision
-([capabilities](docs/agent-capabilities.md)).
+Pi delegates in process (the `specialist` tool); in Codex and Antigravity a specialist is a separate session (`scripts/nogg session launch --agent {codex|agy|pi} --role specialist:<type> --bead <id>`), under every specialist boundary rule. Codex's floor is `.codex/rules/nogging.rules`, Pi's guard `.pi/extensions/nogging-guard.ts` (its `restricted` level has no network or filesystem sandbox), Antigravity's `scripts/hooks/agy-guard`. Detail: [Codex](docs/using-with-codex.md), [Pi](docs/using-with-pi.md), [Antigravity](docs/using-with-antigravity.md).

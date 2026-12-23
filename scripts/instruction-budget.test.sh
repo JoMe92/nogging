@@ -6,13 +6,12 @@
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
-agents_max_lines=220
-agents_max_bytes=13000
 orchestrator_max_bytes=9000
 
 # Budget rows (lean-instruction-set design Decision 6): file, at most this many lines, at most
 # this many bytes. Each task adds the rows of the files it shrinks.
 budget_rows=(
+  "AGENTS.md 80 7000"
   "templates/agents-block.md 80 7000"
 )
 
@@ -117,14 +116,6 @@ check_root() {
     [[ ! -e $dir/$f ]] || echo "$f: present, and it would hide AGENTS.md from Claude Code; move its text to AGENTS.md"
   done
   check_claude_notes "$dir"
-  f=$dir/AGENTS.md
-  if [[ -f $f ]]; then
-    n=$(wc -l <"$f"); b=$(wc -c <"$f")
-    ((n < agents_max_lines)) || echo "AGENTS.md: $n lines, budget is under $agents_max_lines"
-    ((b <= agents_max_bytes)) || echo "AGENTS.md: $b bytes, budget is $agents_max_bytes"
-  else
-    echo "AGENTS.md: missing"
-  fi
   f=$dir/.nogging/launch-prompts/orchestrator.md
   if [[ -f $f ]]; then
     b=$(wc -c <"$f")
@@ -202,9 +193,11 @@ printf -- '---\ndescription: x\n---\n' >"$d/.claude/rules/y.md"
 expect_flag "$d" ".claude/rules/y.md: no frontmatter with a paths: list" "A path rule without paths is refused"
 printf 'ok   - A path rule is scoped\n'
 
-d=$(fixture oversize); head -c 13100 /dev/zero | tr '\0' 'a' >>"$d/AGENTS.md"
-expect_flag "$d" "AGENTS.md: 13" "An oversize file fails the check, naming AGENTS.md and its size"
-grep -q 'bytes, budget is 13000' <<<"$(check_root "$d")" || fail "the oversize message names the budget"
+d=$(fixture oversize); for _ in $(seq $((81 - $(wc -l <"$work/good/AGENTS.md")))); do printf 'line\n' >>"$d/AGENTS.md"; done
+expect_flag "$d" "AGENTS.md: 81 lines, the limit is 80 lines" "An 81-line AGENTS.md fails the check, naming its size and the limit"
+d=$(fixture fatagents); head -c 7100 /dev/zero | tr '\0' 'a' >>"$d/AGENTS.md"
+expect_flag "$d" "AGENTS.md: 7" "An AGENTS.md over 7000 bytes fails the check"
+grep -q 'bytes, the limit is 7000 bytes' <<<"$(check_root "$d")" || fail "the oversize message names the limit"
 d=$(fixture longprompt); head -c 9000 /dev/zero | tr '\0' 'a' >"$d/.nogging/launch-prompts/orchestrator.md"
 expect_flag "$d" ".nogging/launch-prompts/orchestrator.md: 9000 bytes" "The orchestrator prompt budget is enforced"
 d=$(fixture longblock); for _ in $(seq $((81 - $(wc -l <"$work/good/templates/agents-block.md")))); do printf 'line\n' >>"$d/templates/agents-block.md"; done
