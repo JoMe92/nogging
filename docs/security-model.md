@@ -750,7 +750,7 @@ past them. A process running as the operator's user outside every fence can read
 of the checkout and then deletes the secrets and service records; it keeps and lists every other
 file, which may be yours. `./scripts/nogg doctor` warns of a leftover unit or secret and names
 `update`. The steps, and the commands for retiring a Console by hand, are in
-[Upgrading from 3.x](installation.md#upgrading-from-3x-the-console-is-retired).
+[Upgrading from 3.x](https://github.com/JoMe92/nogging/blob/develop/docs/installation.md#upgrading-from-3x-the-console-is-retired).
 
 ## Beads data and privacy
 
