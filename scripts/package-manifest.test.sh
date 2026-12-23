@@ -242,6 +242,11 @@ for prompt in ready-work progress-report issue-triage security-review; do
   grep -qi 'never merge' "$file" || fail "$prompt permits merging"
   grep -qi 'never write `openspec/`' "$file" || fail "$prompt permits OpenSpec writes"
 done
+# TASK-TCO-003: the T3 orchestrator role is installed beside the schedules, within 60 lines.
+role="$consumer/.nogging/templates/t3/roles/orchestrator.md"
+test -f "$role" || fail 'missing the T3 orchestrator role'
+test "$(wc -l <"$role")" -le 60 || fail 'the installed T3 orchestrator role is over 60 lines'
+cmp "$snapshot/templates/t3/roles/orchestrator.md" "$role" || fail 'the installed T3 orchestrator role differs from the package'
 test -x "$consumer/scripts/check-openspec-writes" || fail 'history check is not installed executable'
 cmp "$snapshot/templates/ci/nogging-openspec.yml" "$consumer/.nogging/templates/ci/nogging-openspec.yml" || fail 'CI template was not installed'
 test "$(find "$consumer/.github" -type f | wc -l)" -eq 1 || fail 'init wrote a workflow'

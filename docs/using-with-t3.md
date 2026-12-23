@@ -89,5 +89,142 @@ the authorized flow. They do not enable Nogging's loops.
 After integration, use `./scripts/nogg worktree cleanup <record>` as described
 in [Worktree workflow](worktree-workflow.md). For a T3 worktree Nogging retires
 the record but does not remove T3's directory; T3 manages it with the thread.
-In 3.x Nogging's session supervision, session signals, session wake and its
-orchestrator remain session-based; a T3 thread does not become a Nogging session.
+A T3 thread does not become a Nogging session: the session supervision, session signals,
+session wake and loops of 3.x stay session-based and are not used by the chat flow below.
+
+## Orchestrating in T3
+
+The Product Owner works mostly in one orchestrator chat. It opens Planner and Lead chats, the Product
+Owner can step into any of them, and T3 manages the chats; Nogging adds no session manager, watcher
+or timer for them. The roles are the ones of [the operating model](operating-model.md): the
+orchestrator plans and integrates nothing itself, a planner owns `openspec/` under the planning lock,
+a Lead works one claimed Bead, review comes before merge, and only the Product Owner signs an
+acceptance report. In this section `nogg` is `./scripts/nogg`, run from the main checkout.
+
+What T3 0.1.17 does here was read from its tool schemas. Two points are **not proven live yet**:
+whether a question in an `async` child wakes its parent, and whether the deny rules below hold inside
+every T3 chat. A live acceptance run of chat orchestration on the delivery host checks both; until its
+report is committed, treat neither as fact.
+
+### Open the orchestrator chat
+
+The Product Owner opens it by hand, once, in T3: in the project folder, titled `Orchestrator`, in
+**Full access** with the default interaction mode (T3 then runs the worktree setup script for the
+children), on Claude Opus 5.6 with high effort, with the first message `Follow
+.nogging/templates/t3/roles/orchestrator.md`. From a shell this is `t3 thread start . --title
+Orchestrator -` with that message on standard input. The role file is at most 60 lines and points to
+`AGENTS.md`, the planning skill and this page instead of copying them. Nogging adds no command that
+starts it. A second orchestrator chat is not stopped by anything: keep to one.
+
+### Open a planner or a Lead chat
+
+The orchestrator first checks `develop` out in the main checkout and brings it current (`git fetch`
+and a fast-forward), because a child's worktree starts from the parent's commit. It runs `nogg
+recover` and opens one planner at a time, and none while a planning lock is held. It then calls
+`delegate_task` once per child with the printed text of the hand-off command, unchanged:
+
+| Field | Planner child | Lead child |
+| --- | --- | --- |
+| `task` | `nogg plan delegate <brief-bead> <planning-id> <description>` | `nogg bead delegate <id>` |
+| `title` | `Planner <planning-id>` | `Lead <bead-id>` |
+| `role` | `design` | `implementation` |
+| `isolation` | `worktree` | `worktree` |
+| `mode` | `async` | `async` |
+
+The planner's brief stays a Bead; `nogg plan delegate` prints its description and notes. The child
+adopts its worktree first (`worktree adopt --plan <planning-id> <description>` or `--bead <id>`) and
+runs `./scripts/nogg t3 setup` by hand when T3 skipped the setup script. It does the rest as the
+hand-off says; a Lead claims its Bead itself. The orchestrator ends its turn. A writing child is
+never `shared`, and the orchestrator never edits a child's worktree.
+
+### Models per tier
+
+Every task keeps its tier tag. The orchestrator chooses the `delegate_task` `target` from the table
+in its role file and copies the tier and the target into the Bead note; there is no `nogg route` or
+`routing=` line in a T3 chat. Children use the Claude provider.
+
+| Tier | Model | Effort |
+| --- | --- | --- |
+| `routine` | Claude Sonnet 5.6 | low |
+| `standard` | Claude Sonnet 5.6 | high |
+| `complex`, every planner, the orchestrator chat | Claude Opus 5.6 | high |
+
+A retry after a failure goes one tier up. The Product Owner changes a running chat's model in T3, or
+with `t3 thread configure`. A Codex chat is not used for a child until that live run shows that T3's
+Codex adapter loads `.codex/rules/nogging.rules`.
+
+### How a result returns
+
+T3 wakes the orchestrator chat when a child ends; it never polls. It reads the result once with
+`task_status` (or `t3_thread_read`), writes it to a file in its scratch space and records it from the
+main checkout, with `nogg bead return` for a Lead and `nogg plan return` for a planner:
+
+```sh
+./scripts/nogg bead return <id> --file <path>
+./scripts/nogg plan return <brief-bead> --file <path>
+```
+
+A Lead returns `Commits:`, `Tests:`, `Open points:` and `PR:`. A planner returns exactly `Change:`,
+`Commits:`, `Beads:` and `Open questions:`, with no text before the first heading; its `Commits:` and
+`Beads:` lines hold SHAs and Bead IDs only. A refusal names the wrong part and writes nothing; the
+orchestrator sends that reason to the child once with `t3_thread_send`, which starts a new turn in the
+same thread and worktree. After a Lead's return the branch is reviewed and CI is green before the
+orchestrator integrates it; a pull request that needs the Product Owner's judgement is theirs to
+merge. Acceptance stays with the Product Owner: the orchestrator never fills `Signed-off-by:`.
+
+### A child that asks, fails or does not return
+
+- **It asks.** The child asks in its own chat. The orchestrator answers with `t3_thread_send` only
+  when the Product Owner's instructions settle the answer; otherwise it tells the Product Owner here
+  which child asks what, as plain numbered text, and they answer here or in the child. Whether an
+  `async` child's question wakes the parent is not proven yet.
+- **It fails or is interrupted.** The orchestrator reads the child's last messages, records a
+  `progress:` line with `nogg bead progress <id> "<text>"` and tells the Product Owner. It resumes the
+  same child with one `t3_thread_send`, so committed work in that worktree is kept; a second failure
+  goes to the Product Owner.
+- **It never returns.** Nothing times out. When the Product Owner asks for the status, the
+  orchestrator reads `task_status` once per open child. It uses `task_cancel` only on their word and
+  then records a `progress:` line; the worktree and its commits stay for `nogg recover`.
+
+A planner chat cannot run `nogg bead progress` from its planning worktree: it records its progress with
+`bd update <id> --append-notes "progress: <text>"`.
+
+### Enter a running child
+
+The Product Owner can open any child's chat in T3 and write into it; T3 delivers the message as the
+child's next turn, or as the answer to a pending question. The child treats it as the Product Owner's
+instruction for its task, records one `progress: owner: <what was asked>` line on its Bead and names
+the instruction under `Open points:` (a planner: `Open questions:`) in its return. The hard rules
+still hold: an owner message does not make a Lead write `openspec/` or a planner write code. The
+orchestrator does not steer a child the Product Owner is talking to; the newest instruction of the
+Product Owner wins, and on a conflict the orchestrator asks.
+
+### Guards in a T3 chat, and their limits
+
+The tracked `.claude/settings.json` (merged into a target's file by `init` and `update`) gives every
+Claude chat the same guards, with the limits stated:
+
+| Guard | How it holds | Limit |
+| --- | --- | --- |
+| `openspec/` writes | the `PreToolUse` hook, the pre-commit hook and `scripts/check-openspec-writes` in CI | a shell write is caught at commit and in CI, not at the write |
+| Command floor | tracked `Bash(...)` deny rules, the list `scripts/floor-parity.test.sh` checks | a prefix match: a script the agent writes is not seen |
+| Credentials | `Read`, `Edit` and `Write` denies for `~/.t3/userdata/**`, the Nogging bytecode key and `.nogging/state/console/**` | `cat` of a secret through Bash is not seen |
+| Branches and commits | commit-msg, pre-commit and pre-push hooks, CI, branch protection | unchanged |
+
+This is not a sandbox: a T3 chat has no `openspec/` mount fence and no network or filesystem sandbox,
+and a thread id is an environment claim. The hooks, CI and review are the backstop. Whether the deny
+rules apply inside a chat T3 starts is not proven live yet.
+
+### What no longer holds
+
+Compared with the `nogg-orchestrator-<slug>` session of 3.x, the orchestrator chat has:
+
+- no singleton lock: T3 does not stop a second orchestrator chat, so the role says one;
+- no systemd keep-alive and no `claude --continue` resume by Nogging: T3 keeps the chat and its
+  history, and `t3 up` and `t3 pair` replace Remote Control;
+- no `FULL-ACCESS` profile: the chat has T3's Full access plus the tracked denies, so the command
+  floor now holds for it too;
+- no session records, `session list`, usage attribution, dispatch digest, wake or keep-warm;
+- no `/orchestrate takeover`: a planning task is always a planner child, and a code task a Lead child
+  or the Product Owner in a chat of their own;
+- the rule to orchestrate only rests on the role text and the guards above, not on a profile.

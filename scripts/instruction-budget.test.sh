@@ -21,6 +21,7 @@ budget_rows=(
   ".nogging/launch-prompts/planning.md 47 - until TASK-T3R-010: 40 lines plus its 7 Console lines"
   ".nogging/launch-prompts/no-autonomous-claim.md 49 - until TASK-T3R-010: 40 lines plus its 9 Console lines"
   ".nogging/launch-prompts/loop.md 40 -"
+  "templates/t3/roles/orchestrator.md 60 -"
   ".nogging/launch-prompts/orchestrator.md 161 9908 until TASK-T3R-010: 100 lines and 6500 bytes plus its 61 lines and 3408 bytes of Console text"
 )
 
@@ -52,7 +53,7 @@ wording_files() {
            docs/using-with-claude-code.md docs/using-with-codex.md docs/guide-diagrams.md docs/test-control.md; do
     [[ -f $dir/$f ]] && printf '%s\n' "$f"
   done
-  for f in "$dir"/.nogging/launch-prompts/*.md "$dir"/templates/skills/*/SKILL.md \
+  for f in "$dir"/templates/t3/roles/*.md "$dir"/.nogging/launch-prompts/*.md "$dir"/templates/skills/*/SKILL.md \
            "$dir"/templates/antigravity/skills/*/SKILL.md "$dir"/.agents/skills/*/SKILL.md \
            "$dir"/.claude/agents/*.md "$dir"/.claude/commands/*.md "$dir"/.claude/rules/*.md \
            "$dir"/.codex/prompts/*.md "$dir"/.pi/prompts/*.md; do
@@ -213,7 +214,8 @@ fixture() {
   local p
   for p in orchestrator autonomous planning no-autonomous-claim loop; do printf 'prompt\n' >"$d/.nogging/launch-prompts/$p.md"; done
   printf -- '---\npaths:\n  - "x/**"\n---\n\nbody\n' >"$d/.claude/rules/x.md"
-  mkdir -p "$d/templates"
+  mkdir -p "$d/templates/t3/roles"
+  printf 'role\n' >"$d/templates/t3/roles/orchestrator.md"
   printf '## Nogging\n\nWhere Beads'\'' own guidance (`bd prime`) differs, these rules apply. A session launched for one Bead stops; one without a fixed Bead moves on. A Lead never merges its own pull request.\n\n### Tool notes\n\n- **Claude Code.** %s\n' "${claude_notes#- }" >"$d/templates/agents-block.md"
   printf '%s' "$d"
 }
@@ -266,6 +268,13 @@ for row in "autonomous 50" "planning 47" "no-autonomous-claim 49" "loop 40" "orc
   d=$(fixture "at-$name"); lines "$limit" >"$d/.nogging/launch-prompts/$name.md"
   expect_clean "$d" "A launch prompt at its row limit passes: $name"
 done
+# The T3 orchestrator role: 60 lines pass, the 61st fails naming the file, its size and the limit (TASK-TCO-003).
+d=$(fixture "over-t3-role"); lines 61 >"$d/templates/t3/roles/orchestrator.md"
+expect_flag "$d" "templates/t3/roles/orchestrator.md: 61 lines, the limit is 60 lines" "A 61-line T3 orchestrator role fails the check"
+d=$(fixture "at-t3-role"); lines 60 >"$d/templates/t3/roles/orchestrator.md"
+expect_clean "$d" "A 60-line T3 orchestrator role passes"
+d=$(fixture "no-t3-role"); rm "$d/templates/t3/roles/orchestrator.md"
+expect_flag "$d" "templates/t3/roles/orchestrator.md: missing" "A missing T3 orchestrator role is named"
 d=$(fixture interim); lines 51 >"$d/.nogging/launch-prompts/autonomous.md"
 grep -Fq "until TASK-T3R-010" <<<"$(check_root "$d")" || fail "An interim row is named until TASK-T3R-010"
 d=$(fixture longblock); for _ in $(seq $((81 - $(wc -l <"$work/good/templates/agents-block.md")))); do printf 'line\n' >>"$d/templates/agents-block.md"; done

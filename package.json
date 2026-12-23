@@ -30,6 +30,7 @@
     "templates/agents-block.md",
     "templates/skills",
     "templates/t3/schedules",
+    "templates/t3/roles",
     "templates/claude/orchestrator-permissions.example.json",
     "templates/lite/proposal.md",
     "templates/lite/openspec.yaml",
