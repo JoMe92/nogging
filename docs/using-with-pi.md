@@ -674,14 +674,14 @@ is tool-neutral; nothing about it is Pi-specific.
 
 ## Specialists
 
-A Pi Lead delegates **in process**, as a Claude Lead does with the Task tool.
+A Pi Lead asks the code reviewer **in process**, as a Claude Lead does with the Task tool.
 Every supervised Pi launch loads `.pi/extensions/nogging-specialists.ts` from
 its launch snapshot; it gives the session one `specialist` tool with two
 parameters: `type`, a roster entry, and `task`, which holds the Bead ID, the
-task slice and the spec excerpt. The roster is the six stock entries of
-`.claude/agents/<type>.md`, the files Claude uses: `architect`,
-`backend-engineer`, `code-reviewer`, `frontend-engineer`, `test-runner` and
-`ui-ux-designer`. Any other file there is never read. The frontmatter gives the
+task slice and the spec excerpt. The roster is the one stock entry,
+`.claude/agents/code-reviewer.md`, the file Claude uses. Any other file there is
+never read, so an edited copy of a removed definition that `update` kept is not
+offered: a call with its type starts no child and names `code-reviewer`. The frontmatter gives the
 description and the tools, the body the instructions. A supervised session reads
 them only from a read-only copy that the launch puts in its snapshot
 (`roster/`), hashed in the session record. It never reads the roster from the
@@ -733,11 +733,10 @@ structural layer described below.
 **Bounds.**
 
 - At most two children run at once in a session. At most one of them is a
-  writing specialist: `backend-engineer`, `frontend-engineer`, `test-runner`,
-  or any entry whose tools include `Edit` or `Write`. `architect`,
-  `code-reviewer` and `ui-ux-designer` may run beside it. A call
-  over either limit starts no child and names the limit, or the writer that
-  holds it.
+  writing specialist: an entry whose tools include `Edit` or `Write`. The stock
+  code reviewer is read-only, so only a `code-reviewer.md` edited to write is
+  one. A call over either limit starts no child and names the limit, or the
+  writer that holds it.
 - A read-only Lead (`--read-only`, or a restricted loop run) offers only the
   read-only entries, and its children get only `read`, `grep`, `find` and `ls`
   and stay read-only under their own guard.
@@ -860,8 +859,9 @@ scripts/nogg session launch --agent pi \
 
 The launch appends the boundary rules and the roster body from the snapshot's
 copy of the roster to the launch prompt. The result is written read-only into
-the launch snapshot, and its hash is recorded as `pi_specialist`. A type that is
-not one of the six is refused before any side effect.
+the launch snapshot, and its hash is recorded as `pi_specialist`. A type other
+than `code-reviewer`, a removed one included, is refused before any side effect,
+naming `code-reviewer`.
 `session capabilities --agent pi` reports in-process specialists as `yes`
 with the number of available entries, or `no` when the extension or every
 entry is missing.
@@ -910,9 +910,9 @@ The per-runtime notes that `AGENTS.md` points here for.
   variable or other runtime is needed. A restricted Pi Lead commits the same
   way and ends with the unpushed hand-off. If the hook refuses, follow
   [the recovery](failure-recovery.md#the-commit-hook-refuses-the-task-done-tick).
-- **Specialists.** Pi delegates in process: the `specialist` tool of
-  `.pi/extensions/nogging-specialists.ts` runs a `.claude/agents/<type>.md`
-  entry as a bounded child Pi process, and the guard keeps every Pi specialist
+- **Specialists.** Pi asks the code reviewer in process: the `specialist` tool of
+  `.pi/extensions/nogging-specialists.ts` runs `.claude/agents/code-reviewer.md`
+  as a bounded child Pi process, and the guard keeps every Pi specialist
   out of commits and Beads changes. A separate supervised session,
   `scripts/nogg session launch --agent pi --role specialist:<type>
   --bead <id>`, gets the same roster text in its launch prompt. See

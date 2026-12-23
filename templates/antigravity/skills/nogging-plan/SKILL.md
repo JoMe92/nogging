@@ -56,5 +56,5 @@ touch the lock file; that is the operator's call.
   delete or reassign it.
 - No execution work: no implementation, no `scripts/test` as acceptance, no
   closing of execution Beads.
-- Architecture: read `docs/architecture.md`, or start an advisory
-  `scripts/nogg session launch --agent agy --role specialist:architect --bead <id>`.
+- Architecture: read `docs/architecture.md` and ask the design questions
+  yourself (`planning-interview`).

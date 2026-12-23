@@ -59,6 +59,14 @@ and GitHub Releases for that history.
   baseline. An edited copy, a link and an unreadable file are kept and named; a link is never
   followed; a same-named file Nogging did not record stays. Run `openspec init` or `bd setup
   codex` to get the upstream skills back. (TASK-LIS-004)
+- Only the `code-reviewer` specialist ships. `update` removes the unmodified `architect`,
+  `ui-ux-designer`, `backend-engineer`, `frontend-engineer` and `test-runner` definitions from
+  `.claude/agents/`, decided by the installed manifest or a release baseline, and keeps and names
+  an edited one, which no Nogging tool offers any more; Claude Code itself still loads every file
+  in `.claude/agents/`, so delete a kept copy to be rid of it. A same-named file Nogging did not record
+  stays. Pi's `specialist` tool and `session launch --agent pi --role specialist:<type>` know only
+  `code-reviewer` and refuse any other type. The five personas leave the shipped config; persona
+  entries for them in an installed `.nogging/config.json` stay and do no harm. (TASK-LIS-008)
 - `doctor` no longer warns about a block that does not match the mode. (TASK-LIS-002)
 - Rules that changed: `nogg test bead` runs in CI. A Lead pushes its own branch and opens a pull
   request, and never self-merges. A one-Bead session stops on a blocking discovery. There is no

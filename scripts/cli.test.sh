@@ -427,7 +427,7 @@ check "custom core.hooksPath: nothing written there" test -z "$(ls -A "$chp/myho
 upd="$work/update"
 mkdir -p "$upd"; git -C "$upd" init -q
 ( cd "$upd" && node "$cli" init --no-beads --no-systemd >/dev/null )
-printf 'stale agent\n' > "$upd/.claude/agents/architect.md"
+printf 'stale agent\n' > "$upd/.claude/agents/code-reviewer.md"
 printf 'stale command\n' > "$upd/.claude/commands/plan.md"
 printf 'stale extension\n' > "$upd/.pi/nogging/extensions/glm-usage/index.ts"
 # Record the simulated old release baseline so update exercises clean refreshes.
@@ -436,7 +436,7 @@ const path = require('path');
 const target = process.argv[2];
 const store = require(path.join(process.argv[3], 'bin/lib/manifest-store'));
 const installed = store.readManifest(target);
-for (const rel of ['.claude/agents/architect.md', '.claude/commands/plan.md',
+for (const rel of ['.claude/agents/code-reviewer.md', '.claude/commands/plan.md',
                    '.pi/nogging/extensions/glm-usage/index.ts']) {
   installed.files[rel] = store.hashFile(path.join(target, rel));
 }
@@ -466,7 +466,7 @@ check "update leaves the loop definitions and prompts unchanged" [ "$loops_befor
 changes_after=$(cd "$upd" && git -C "$upd" hash-object openspec/changes/my-change/tasks.md 2>/dev/null || md5sum "$upd/openspec/changes/my-change/tasks.md")
 check "update leaves openspec/changes untouched" [ "$changes_before" = "$changes_after" ]
 check "update leaves openspec/project.md untouched" grep -q "Custom purpose." "$upd/openspec/project.md"
-check "update refreshes a stale Claude agent" cmp -s "$root/.claude/agents/architect.md" "$upd/.claude/agents/architect.md"
+check "update refreshes a stale Claude agent" cmp -s "$root/.claude/agents/code-reviewer.md" "$upd/.claude/agents/code-reviewer.md"
 check "update refreshes a stale Claude command" cmp -s "$root/.claude/commands/plan.md" "$upd/.claude/commands/plan.md"
 check "update refreshes a stale Pi extension" cmp -s "$root/.pi/nogging/extensions/glm-usage/index.ts" "$upd/.pi/nogging/extensions/glm-usage/index.ts"
 check "update keeps an enabled pi_extensions list" \

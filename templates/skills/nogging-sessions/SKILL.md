@@ -46,8 +46,8 @@ local Dolt is ahead; recovery is in `docs/nogging/failure-recovery.md`.
 ## Runtime notes
 
 - **Claude Code.** The `PreToolUse` hook `scripts/hooks/pre-tool-use-openspec-guard`
-  also blocks `openspec/` writes; `task-done` is unaffected. Specialists are
-  `.claude/agents/*.md` through the Task tool. Give `Bash` a `timeout` that covers
+  also blocks `openspec/` writes; `task-done` is unaffected. The code reviewer is
+  `.claude/agents/code-reviewer.md` through the Task tool. Give `Bash` a `timeout` that covers
   a long run (up to 10 minutes) or `run_in_background` and wait for its notice.
 - **Claude Code cloud.** Push the branch `nogg worktree implement` / `worktree plan`
   allocated, never the assigned `claude/*` branch.
@@ -55,5 +55,5 @@ local Dolt is ahead; recovery is in `docs/nogging/failure-recovery.md`.
   specialist is `scripts/nogg session launch --agent codex --role specialist:<type>
   --bead <id>`. A long command: a `yield_time_ms` that covers it, then one wait.
 - **Pi.** `.pi/extensions/nogging-guard.ts` guards writes and the floor, and
-  `restricted` is floor-only, no sandbox. Pi delegates in process (`specialist`).
+  `restricted` is floor-only, no sandbox. Pi asks the code reviewer in process (`specialist`).
   Run a long command in one waiting call. Other runtimes: `docs/nogging/using-with-*.md`.

@@ -387,7 +387,7 @@ retried in a loop. See [Session wake](session-wake.md).
 ### Session supervision vs. Task-tool specialists
 
 The Lead Agent's own session runs supervised (`sf-lead-<bead>-<nonce>`). When
-it delegates to a specialist through the Task tool, that call runs **in
+it asks the code reviewer through the Task tool, that call runs **in
 process** inside the Lead Agent's session — no separate backend session or record,
 visible in the Lead session's log, under the Lead session's profile. A
 specialist is given **its own** supervised session

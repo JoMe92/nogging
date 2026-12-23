@@ -174,6 +174,33 @@ try {
     }
   });
 
+  // --- TASK-LIS-008: a legacy install loses the unmodified specialists a release baseline vouches for --
+  check('A legacy install loses its unmodified specialists', () => {
+    const runner = '.claude/agents/test-runner.md';
+    const designer = '.claude/agents/ui-ux-designer.md';
+    assert.ok(baselines.BASELINES['2.1.0'][runner], 'the 2.1.0 baseline records the test runner');
+    // The 2.1.0 bytes left this repository with the definition, so the row stands in for them.
+    const saved = baselines.BASELINES['2.1.0'][runner];
+    baselines.BASELINES['2.1.0'][runner] = store.sha256('test runner as 2.1.0 shipped it\n');
+    try {
+      const t = legacyRepo('2.1.0');
+      fs.writeFileSync(path.join(t, runner), 'test runner as 2.1.0 shipped it\n');
+      fs.writeFileSync(path.join(t, designer), 'a designer of the owner\n');
+      const ctx = install.makeContext({ targetRoot: t });
+      install.copyVerbatim(ctx);
+      install.retireFiles(ctx);
+      install.recordVersion(ctx);
+      assert.ok(!fs.existsSync(path.join(t, runner)), 'the baseline copy goes');
+      assert.strictEqual(entry(ctx, runner).action, 'remove');
+      assert.strictEqual(fs.readFileSync(path.join(t, designer), 'utf8'), 'a designer of the owner\n',
+        'a same-named file that matches no baseline is left in place');
+      assert.strictEqual(entry(ctx, designer), undefined, 'and not named');
+      assert.ok(fs.existsSync(path.join(t, '.claude/agents/code-reviewer.md')), 'the code reviewer stays');
+    } finally {
+      baselines.BASELINES['2.1.0'][runner] = saved;
+    }
+  });
+
   // --- CLI: --force, usage and report --------------------------------------
   const cli = path.join(root, 'bin/cli.js');
   function nogg(cwd, ...args) {

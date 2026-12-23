@@ -2,7 +2,7 @@
 
 This page is for anyone running the Nogging loop from **Claude Code**, the
 default agent: it covers what the installer places under `.claude/`, the slash
-commands, the six specialists and how a Lead Agent delegates to them, the
+commands, the code reviewer and how a Lead Agent asks it for a review, the
 authority levels and effort selection, and the Claude-only Orchestration Agent
 with Remote Control. `AGENTS.md` is the canonical instruction file for every
 agent runtime, and the mechanical bridge (`scripts/nogg`) is the same whichever
@@ -37,7 +37,7 @@ In addition to the usual target-repo prerequisites (`bd`/Beads, `python3`,
 | Path | Behaviour |
 | --- | --- |
 | `.claude/commands/{plan,discovery-review,sync-now,orchestrate}.md` | The four **slash commands**, copied verbatim and tracked in the manifest. A locally modified file is preserved as `<file>.nogging-new` on `update`. |
-| `.claude/agents/*.md` | The six **specialists**, copied the same way. |
+| `.claude/agents/code-reviewer.md` | The one **specialist**, the code reviewer, copied the same way. `update` removes an unmodified copy of the five definitions Nogging no longer ships. |
 | `.claude/settings.json` | **Merged, never replaced.** Nogging adds one `PreToolUse` hook, exactly once, and leaves every other setting and hook of yours untouched. |
 | `templates/claude/orchestrator-permissions.example.json` | A permissions fragment for *interactive* Orchestration Agent sessions. It is never applied automatically; see [Authority levels](#authority-levels-and-effort). |
 
@@ -109,28 +109,22 @@ The persona and step text of the first three are the same on every runtime;
 only the invocation surface differs. Each command is a thin wrapper over
 `scripts/nogg`.
 
-## Specialists and delegation
+## The code reviewer
 
-The Lead Agent implements a claimed Bead directly by default. It delegates to a
-specialist only for genuinely isolated work, because delegating loses the
-context the Lead already holds. Claude Code runs a specialist **in process
-through the Task tool**, using the files in `.claude/agents/`:
+The Lead Agent implements a claimed Bead itself: the implementation, UI, design
+and test work. It may ask the one specialist, the code reviewer, for a review.
+Claude Code runs it **in process through the Task tool**, using
+`.claude/agents/code-reviewer.md`:
 
 | Specialist | Role |
 | --- | --- |
-| `architect` | Advisory: answers one design question and recommends one option. |
-| `ui-ux-designer` | Advisory: turns a UI Bead into an interaction, layout and state specification. |
-| `backend-engineer` | Implements the server, data or CLI side of one Bead. |
-| `frontend-engineer` | Implements the client or UI side of one Bead, using any designer output. |
-| `code-reviewer` | Advisory: reviews the diff for one Bead and ranks findings by severity. |
-| `test-runner` | Runs the relevant tests, adds missing coverage for that Bead, edits tests only. |
+| `code-reviewer` | Advisory: reviews the diff for one Bead and ranks findings by severity, with Read, Grep, Glob and Bash only. |
 
-All six use `model: inherit`, so a specialist runs on the model of the session
-that called it.
+It uses `model: inherit`, so it runs on the model of the session that called it.
 
 The Lead passes the Bead ID, the task slice and the relevant spec excerpt in the
-Task-tool prompt. A specialist returns a structured result and nothing else: it
-never claims, closes or re-statuses a Bead, never commits, and never writes
+Task-tool prompt. The reviewer returns its findings and nothing else: it never
+claims, closes or re-statuses a Bead, never commits, and never writes
 `openspec/`. When it returns, the **Lead**:
 
 1. validates the work in stages ([Test control](test-control.md)):
@@ -141,15 +135,12 @@ never claims, closes or re-statuses a Bead, never commits, and never writes
    or `run_in_background` with a wait for its completion notification, never
    a polling loop;
 2. commits with a Conventional subject that carries the Bead ID token and the
-   tests for the code it changes, adding
-   a `Co-authored-by: <persona name> <persona email>` trailer for each
-   specialist whose delegated work went into that commit;
+   tests for the code it changes; a review edits nothing, so it adds no
+   `Co-authored-by` trailer;
 3. writes the evidence note on the Bead: the checks that ran and anything open;
 4. closes the Bead.
 
-The persona names and addresses come from the `personas` key in
-`.nogging/config.json`, so the trailer for the backend engineer uses the
-`backend-engineer` entry. A plan-relevant finding from a specialist is recorded
+A plan-relevant finding from the reviewer is recorded
 by the Lead as a discovery on the Bead; if it blocks the task, the Lead marks
 the Bead blocked. See the [operating model](operating-model.md) for the
 delegation model across roles.

@@ -161,6 +161,20 @@ if (manifest.verbatimDirs.some(item => item.from === 'console' || item.to === 'c
     !manifest.retired.some(item => item.path === 'console')) {
   throw new Error('the Console tree must not ship, and update must retire an installed one');
 }
+// lean-instruction-set (TASK-LIS-008): only the code reviewer is defined, in the repository and the
+// packed package, and `update` retires an installed copy of the five removed definitions.
+const REMOVED_SPECIALISTS = ['architect', 'backend-engineer', 'frontend-engineer', 'test-runner', 'ui-ux-designer'];
+const agentsPacked = [...packed].filter(file => file.startsWith('.claude/agents/')).sort();
+const agentsRepo = fs.readdirSync('.claude/agents').sort();
+if (JSON.stringify(agentsPacked) !== JSON.stringify(['.claude/agents/code-reviewer.md']) ||
+    JSON.stringify(agentsRepo) !== JSON.stringify(['code-reviewer.md'])) {
+  throw new Error(`Only the code reviewer is defined: packed ${agentsPacked.join(', ')}; repository ${agentsRepo.join(', ')}`);
+}
+for (const type of REMOVED_SPECIALISTS) {
+  if (!manifest.retired.some(item => item.path === `.claude/agents/${type}.md`)) {
+    throw new Error(`update must retire an installed .claude/agents/${type}.md`);
+  }
+}
 if (!manifest.verbatim.includes('scripts/lib/dashboard_retired.py')) {
   throw new Error('scripts/lib/dashboard_retired.py must ship with init and update');
 }

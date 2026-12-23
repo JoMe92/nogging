@@ -220,7 +220,5 @@ These are the planning-session rules from `AGENTS.md` and
   creates/reconciles Beads only. It does not implement tasks, edit
   implementation files, run `scripts/test` as acceptance, or close execution
   Beads — that is the Main Worker's role in a separate session.
-- **`architect` specialist for architecture questions.** You may consult the
-  `architect` specialist (via the Task tool) for architecture and design
-  trade-off questions during the design dialogue. Specialists advise; they do
-  no execution work and touch no Bead here.
+- **Architecture questions.** Ask them yourself in the design dialogue: read
+  `docs/architecture.md` and work the trade-offs with `planning-interview`.
