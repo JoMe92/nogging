@@ -26,7 +26,7 @@ it reports to the operator instead of resolving. Only
 - **`LIMBO` or `resumable` Bead.** It has committed work, complete or only its
   first steps. Compare its commits (`git log --oneline --grep '\[<id>\]'`)
   with the task slice and finish what is missing. Once complete, run
-  `./scripts/nogg test bead`, add the evidence note with every commit SHA and
+  `./scripts/nogg test commit`, add the evidence note with every commit SHA and
   `bd close <id>`. **Never re-implement committed work**: that produces
   duplicate commits.
 - **A Bead or worktree `owned by session <name>`.** It is not yours to adopt,

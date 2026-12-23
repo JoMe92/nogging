@@ -6,6 +6,9 @@ Read the active Bead before work. This is the lean block, installed because
 hard rules and the roles. Everything else lives in the skills listed at the
 end, read when the situation calls for one. The block is tool-neutral;
 `docs/nogging/operating-model.md` has the whole model.
+Where Beads' own guidance (`bd prime`, its managed blocks) differs, these
+rules apply. Project facts that other sessions need go to `bd remember`; the
+runtime's own memory is not banned.
 
 ### Hard rules
 
@@ -18,10 +21,10 @@ end, read when the situation calls for one. The block is tool-neutral;
    Conventional Commit containing the Bead ID (e.g. `[SPEC-abc]`), and holds
    the tests for the code it changes. Test in stages, following the
    test policy (`docs/nogging/testing-policy.md`): `./scripts/nogg test changed` while
-   working, `./scripts/nogg test commit` before each commit, and
-   `./scripts/nogg test bead` once per Bead, before closing it. The full
-   suite is CI's job: `./scripts/nogg test full` is only for a release, the
-   nightly run or an explicit recorded reason. Weakening a test — deleting
+   working and `./scripts/nogg test commit` before each commit.
+   `./scripts/nogg test bead` runs in CI, or locally only with a reason in the
+   Bead note. The full suite is CI's job: `./scripts/nogg test full` is only
+   for a release, the nightly run or an explicit recorded reason. Weakening a test — deleting
    it, adding a skip, dropping assertions — takes a `Test-Integrity:
    <reason>` commit trailer and a discovery note on the Bead. Run a long
    command (a suite, a build) as one blocking call with a timeout long enough
@@ -38,8 +41,10 @@ end, read when the situation calls for one. The block is tool-neutral;
    (`./scripts/nogg bead discovery <id> [--blocking] "<prose>"`, which checks
    the prose and the Bead; Pi: `bead_discovery`; raw `bd update <id>
    [--status blocked] --add-label discovery --append-notes "<prose>"` stays
-   valid). A blocking discovery also sets the Bead status to `blocked`; the
-   next planning session lists them with `bd list --label discovery`.
+   valid). A blocking discovery also sets the Bead status to `blocked`. A session launched for one Bead (`--bead`) then signals `blocked`
+   and stops; only a session without a fixed Bead (a whole-change run after `session kickoff --change`, or a run outside a
+   session) moves to the next independent ready Bead in its scope. The
+   next planning session lists discoveries with `bd list --label discovery`.
 5. Leave an intent breadcrumb. Before an expensive or hard-to-reverse step, and
    before ending a turn with a Bead still `in_progress`, append a one-line
    `progress: <next step>` to the Bead note
@@ -49,11 +54,16 @@ end, read when the situation calls for one. The block is tool-neutral;
 6. End every supervised run with a signal: a pushed pull request and
    `./scripts/nogg session signal done "PR #<n> open"`, or
    `./scripts/nogg session signal blocked "<why>"`. A Bead note alone is not a
-   signal, because nobody reads it. A refused step means signal blocked at
-   once: never route around a refusal by switching runtime or retrying. A
+   signal, because nobody reads it. A refusal that names an allowed
+   alternative means use that alternative once; a refusal that names none means
+   signal blocked at once. Never route around a refusal by switching runtime or
+   retrying the same command. A
    `restricted` session cannot push: it commits its work and ends with
    `./scripts/nogg session signal done "branch <name> committed, not pushed"`,
    and never tries to push or open a pull request.
+   A Lead commits on its own branch and, where its profile allows, pushes it and opens a pull
+   request into `develop`. It never commits to a protected branch, never force-pushes, never merges
+   into `develop` and never merges its own pull request.
 7. On every session start — fresh, resumed or after a tool switch — run
    `./scripts/nogg recover` before selecting work with `bd ready`, and resolve
    what it reports first. Never re-implement committed work, and leave a Bead

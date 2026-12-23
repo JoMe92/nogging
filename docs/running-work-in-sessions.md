@@ -478,7 +478,7 @@ you want to supervise a risky stretch.
 
 By default a session runs under the `restricted` profile. To let a session work
 a whole change unattended — commit each Bead in coherent steps, push its
-branch, merge to `develop` when green — launch it with broader authority:
+branch, open a pull request into `develop` — launch it with broader authority:
 
 ```bash
 ./scripts/nogg session launch --role lead --bead SPEC-xxx --full-access
@@ -1092,8 +1092,9 @@ processes run. This ensures that direct test runs:
 Fixtures explicitly configure any required session variables after sourcing `test-env.sh`.
 
 A session tests with the stages of [Test control](test-control.md) —
-`nogg test changed` while working, `nogg test commit` before a commit and
-`nogg test bead` once per Bead — and leaves the full suite to CI.
+`nogg test changed` while working and `nogg test commit` before a commit — and leaves
+`nogg test bead` and the full suite to CI (`nogg test bead` locally only with a reason in the
+Bead note).
 
 `scripts/test` runs the suite the same way. In a repository Nogging was
 installed into, it runs only that repository's own `scripts/**/*.test.sh`;

@@ -24,8 +24,9 @@ If you are running inside such a session:
   destructive shell. Do not work around it.
 - Never echo a credential or token value and never pass one on a command line.
 - A session launched with `--full-access` may commit, push its branch and
-  fast-forward-merge to `develop`, but only for the single named change it was
-  started for. Every hard rule still holds.
+  open a pull request into `develop`, but only for the single named change it
+  was started for. It never merges that pull request itself. Every hard rule
+  still holds.
 - A short command floor (`rm -rf`, `sudo`, `dd`, `mkfs`, `shutdown`, `reboot`,
   fork bomb) is denied under every profile and every agent, with the single
   exception of the Orchestration Agent.
@@ -37,7 +38,7 @@ If you are running inside such a session:
 A fourth persona above Planning and the Main Worker (**Product Owner →
 Orchestration Agent → {Planning, Lead} → Specialists**), run always-on as the
 single supervised `nogg-orchestrator-<slug>` session by a systemd user service and
-reachable from a phone via Remote Control. **Claude Code only** in this version.
+reachable from a phone via Remote Control. It runs on **Claude Code** or **Codex**, as the operator selects.
 It is **orchestrate-only by default** — reads state and drives Planning and Lead
 sessions through `scripts/nogg`, writing no `openspec/` file and no code
 itself. The command floor and the `openspec/` boundary are lifted for it (the

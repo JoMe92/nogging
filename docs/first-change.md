@@ -131,8 +131,8 @@ The Lead claims the Bead, allocates its own worktree from `origin/develop` (see
 the [worktree workflow](worktree-workflow.md)), implements the task there in
 several commits. It tests in stages, following the [testing policy](testing-policy.md):
 `./scripts/nogg test changed` while it works, `./scripts/nogg test commit` before each
-commit and `./scripts/nogg test bead` once before it hands off. It does not run the
-full suite; that is CI's job (see [Test control](test-control.md)).
+commit. `./scripts/nogg test bead` runs in CI, and locally only with a reason in the Bead note.
+It does not run the full suite; that is CI's job (see [Test control](test-control.md)).
 
 ## 5. Watch it work
 

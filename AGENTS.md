@@ -4,6 +4,9 @@ Read `README.md`, `docs/operating-model.md`, and the active Bead before work.
 This file is the single canonical instruction file for every agent tool.
 Anything tool-specific is confined to the **Tool notes** section at the end;
 the rest applies to every runtime.
+Where Beads' own guidance (`bd prime`, its managed blocks) differs, these
+rules apply. Project facts that other sessions need go to `bd remember`; the
+runtime's own memory is not banned.
 
 ## Hard rules
 
@@ -42,8 +45,9 @@ the rest applies to every runtime.
      discovery and keep working the task normally:
      `./scripts/nogg bead discovery <id> "<what was found, the evidence, the follow-up>"`.
    - **Blocking** — the task cannot be finished sensibly as specified. Add
-     `--blocking`, which also marks the Bead blocked, then switch to the next
-     independent ready Bead.
+     `--blocking`, which also marks the Bead blocked. A session launched for one Bead (`--bead`) then signals `blocked`
+     and stops; only a session without a fixed Bead (a whole-change run after `session kickoff --change`, or a run outside a
+     session) moves to the next independent ready Bead in its scope.
 
 5. Leave an intent breadcrumb. Before an expensive or hard-to-reverse step, and
    before ending a turn with a Bead still `in_progress`, append a one-line
@@ -65,6 +69,9 @@ the rest applies to every runtime.
    `restricted` session cannot push: it commits its work and ends with
    `./scripts/nogg session signal done "branch <name> committed, not pushed"`,
    and never tries to push or open a pull request.
+   A Lead commits on its own branch and, where its profile allows, pushes it and opens a pull
+   request into `develop`. It never commits to a protected branch, never force-pushes, never merges
+   into `develop` and never merges its own pull request.
 
 ## Feature freeze (this repository)
 

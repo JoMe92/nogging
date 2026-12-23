@@ -19,15 +19,15 @@ What this session may do:
   prompt cannot be suppressed by any permission rule, only by
   `bypassPermissions`, which this profile does not grant. Work one Bead at a
   time: claim, implement and commit in coherent steps, run `nogg test
-  bead`, note, close. On a whole-change run, immediately continue to the next ready
+  commit` before each commit, note, close. On a whole-change run, immediately continue to the next ready
   Bead in the same change after closing one — do not end your turn, wait for
   confirmation, or pause between Beads. Keep going without stopping until every Bead
   in your scope is closed or blocked, or the PR is open and you have signalled.
 - Test in stages, following `docs/testing-policy.md`: `./scripts/nogg test
-  changed` while working, `./scripts/nogg test commit` before each commit, and
-  `./scripts/nogg test bead` once per Bead, before closing it. The full suite
-  is CI's job: `nogg test full` is only for a release, the nightly run or an
-  explicit recorded reason. Weakening a test takes a `Test-Integrity:
+  changed` while working and `./scripts/nogg test commit` before each commit.
+  `./scripts/nogg test bead` runs in CI, or locally only with a reason in the
+  Bead note. The full suite is CI's job: `nogg test full` is only for a
+  release, the nightly run or an explicit recorded reason. Weakening a test takes a `Test-Integrity:
   <reason>` commit trailer and a discovery note on the Bead.
 - Run a long command (a suite, a build) as one blocking call with a timeout
   long enough for it to finish, e.g. `./scripts/nogg run-quiet -- <command>`,
@@ -80,8 +80,9 @@ Every hard rule still holds:
   worktree.
 - Record every material discovery on the active Bead with the native Beads
   `discovery` label plus a required human-readable note. If a discovery blocks
-  the task, mark the Bead blocked and, on a whole-change run, move to the next
-  independent Bead; with no other Bead in your scope, signal `blocked`.
+  the task, mark the Bead blocked. A session launched for one Bead signals
+  `blocked` and stops. A whole-change run moves to the next independent Bead and
+  signals `blocked` when none is left in its scope.
 - Before closing a Bead, add a Bead note listing every commit SHA and the
   evidence.
 - Never echo a credential or token value; never pass one on a command line.

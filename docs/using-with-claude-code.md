@@ -113,9 +113,9 @@ never claims, closes or re-statuses a Bead, never commits, and never writes
 `openspec/`. When it returns, the **Lead**:
 
 1. validates the work in stages ([Test control](test-control.md)):
-   `nogg test changed` while working, `nogg test commit` before each commit and
-   `nogg test bead` once per Bead before closing it. The full suite is CI's job
-   (`nogg test full` only for a release, the nightly run or a recorded reason). A
+   `nogg test changed` while working and `nogg test commit` before each commit.
+   `nogg test bead` runs in CI, or locally only with a reason in the Bead note. The full suite
+   is CI's job (`nogg test full` only for a release, the nightly run or a recorded reason). A
    long command is one blocking `Bash` call with a `timeout` that covers it,
    or `run_in_background` with a wait for its completion notification, never
    a polling loop;
