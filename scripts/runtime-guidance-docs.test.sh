@@ -152,9 +152,9 @@ for rel in ("AGENTS.md", "templates/agents-block.md"):
 require("docs/work-context.md", "The checks are advisory.", "stays allowed by design and bypasses every check above")
 write_wait = ("generous timeout", "inspect `bd show <id>` once", "never retry a claim",
               "bd dolt pull", "bd dolt push", "silence")
-for rel in (".nogging/launch-prompts/autonomous.md",
-            ".nogging/launch-prompts/no-autonomous-claim.md", ".claude/commands/orchestrate.md",
-            "docs/operating-model.md", "docs/using-with-codex.md", "docs/using-with-claude-code.md"):
+# The slow-tracker paragraph lives in the operating model, not in the launch prompts (lean-instruction-set
+# Decision 5, TASK-LIS-003).
+for rel in (".claude/commands/orchestrate.md", "docs/operating-model.md", "docs/using-with-codex.md", "docs/using-with-claude-code.md"):
     require(rel, *write_wait)
 require("docs/operating-model.md", "managed sync activity was observed", "cause stays unknown",
         "does not prove a Dolt push")
