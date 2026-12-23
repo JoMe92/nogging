@@ -6,13 +6,18 @@
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
-orchestrator_max_bytes=9000
-
 # Budget rows (lean-instruction-set design Decision 6): file, at most this many lines, at most
-# this many bytes. Each task adds the rows of the files it shrinks.
+# this many bytes ("-" is no byte limit), then an optional note. Each task adds the rows of the
+# files it shrinks. A file that still holds Console lines TASK-T3R-010 removes gets an interim row:
+# its final limit plus those lines, named "until TASK-T3R-010" (TASK-LIS-007 sets the final limit).
 budget_rows=(
   "AGENTS.md 80 7000"
   "templates/agents-block.md 80 7000"
+  ".nogging/launch-prompts/autonomous.md 50 - until TASK-T3R-010: 40 lines plus its 10 Console lines"
+  ".nogging/launch-prompts/planning.md 47 - until TASK-T3R-010: 40 lines plus its 7 Console lines"
+  ".nogging/launch-prompts/no-autonomous-claim.md 49 - until TASK-T3R-010: 40 lines plus its 9 Console lines"
+  ".nogging/launch-prompts/loop.md 40 -"
+  ".nogging/launch-prompts/orchestrator.md 161 9908 until TASK-T3R-010: 100 lines and 6500 bytes plus its 61 lines and 3408 bytes of Console text"
 )
 
 # Retired wording (lean-instruction-set TASK-LIS-001, design Decisions 1 and 6): the seven
@@ -152,22 +157,14 @@ check_root() {
     [[ ! -e $dir/$f ]] || echo "$f: present, and it would hide AGENTS.md from Claude Code; move its text to AGENTS.md"
   done
   check_claude_notes "$dir"
-  f=$dir/.nogging/launch-prompts/orchestrator.md
-  if [[ -f $f ]]; then
-    b=$(wc -c <"$f")
-    ((b < orchestrator_max_bytes)) \
-      || echo ".nogging/launch-prompts/orchestrator.md: $b bytes, budget is under $orchestrator_max_bytes"
-  else
-    echo ".nogging/launch-prompts/orchestrator.md: missing"
-  fi
-  local row rel max_lines max_bytes
+  local row rel max_lines max_bytes note
   for row in "${budget_rows[@]}"; do
-    read -r rel max_lines max_bytes <<<"$row"
+    read -r rel max_lines max_bytes note <<<"$row"
     f=$dir/$rel
     [[ -f $f ]] || { echo "$rel: missing"; continue; }
     n=$(wc -l <"$f"); b=$(wc -c <"$f")
-    ((n <= max_lines)) || echo "$rel: $n lines, the limit is $max_lines lines"
-    ((b <= max_bytes)) || echo "$rel: $b bytes, the limit is $max_bytes bytes"
+    ((n <= max_lines)) || echo "$rel: $n lines, the limit is $max_lines lines${note:+ ($note)}"
+    [[ $max_bytes == - ]] || ((b <= max_bytes)) || echo "$rel: $b bytes, the limit is $max_bytes bytes${note:+ ($note)}"
   done
   check_wording "$dir"
   check_citations "$dir"
@@ -192,12 +189,15 @@ claude_notes='- A `PreToolUse` hook (`scripts/hooks/pre-tool-use-openspec-guard`
 fixture() {
   local d=$work/$1; mkdir -p "$d/.nogging/launch-prompts" "$d/.claude/rules"
   printf '# Agents\n\n## Tool notes\n\n### Claude Code\n\n%s\n\n## Rules\n\nrules\n\nWhere Beads'\'' own guidance (`bd prime`) differs, these rules apply. A session launched for one Bead stops; one without a fixed Bead moves on. A Lead never merges its own pull request.\n' "$claude_notes" >"$d/AGENTS.md"
-  printf 'prompt\n' >"$d/.nogging/launch-prompts/orchestrator.md"
+  local p
+  for p in orchestrator autonomous planning no-autonomous-claim loop; do printf 'prompt\n' >"$d/.nogging/launch-prompts/$p.md"; done
   printf -- '---\npaths:\n  - "x/**"\n---\n\nbody\n' >"$d/.claude/rules/x.md"
   mkdir -p "$d/templates"
   printf '## Nogging\n\nWhere Beads'\'' own guidance (`bd prime`) differs, these rules apply. A session launched for one Bead stops; one without a fixed Bead moves on. A Lead never merges its own pull request.\n\n### Tool notes\n\n- **Claude Code.** %s\n' "${claude_notes#- }" >"$d/templates/agents-block.md"
   printf '%s' "$d"
 }
+
+lines() { seq "$1" | sed 's/.*/line/'; }
 
 good=$(fixture good)
 expect_clean "$good" "a small, well-formed fixture passes"
@@ -235,8 +235,18 @@ expect_flag "$d" "AGENTS.md: 81 lines, the limit is 80 lines" "An 81-line AGENTS
 d=$(fixture fatagents); head -c 7100 /dev/zero | tr '\0' 'a' >>"$d/AGENTS.md"
 expect_flag "$d" "AGENTS.md: 7" "An AGENTS.md over 7000 bytes fails the check"
 grep -q 'bytes, the limit is 7000 bytes' <<<"$(check_root "$d")" || fail "the oversize message names the limit"
-d=$(fixture longprompt); head -c 9000 /dev/zero | tr '\0' 'a' >"$d/.nogging/launch-prompts/orchestrator.md"
-expect_flag "$d" ".nogging/launch-prompts/orchestrator.md: 9000 bytes" "The orchestrator prompt budget is enforced"
+d=$(fixture longprompt); head -c 9909 /dev/zero | tr '\0' 'a' >"$d/.nogging/launch-prompts/orchestrator.md"
+expect_flag "$d" ".nogging/launch-prompts/orchestrator.md: 9909 bytes, the limit is 9908 bytes" "The orchestrator prompt byte budget is enforced"
+# One line over a launch-prompt row fails, naming the file and the limit of that row (TASK-LIS-003).
+for row in "autonomous 50" "planning 47" "no-autonomous-claim 49" "loop 40" "orchestrator 161"; do
+  read -r name limit <<<"$row"
+  d=$(fixture "over-$name"); lines $((limit + 1)) >"$d/.nogging/launch-prompts/$name.md"
+  expect_flag "$d" ".nogging/launch-prompts/$name.md: $((limit + 1)) lines, the limit is $limit lines" "A launch prompt one line over its row fails: $name"
+  d=$(fixture "at-$name"); lines "$limit" >"$d/.nogging/launch-prompts/$name.md"
+  expect_clean "$d" "A launch prompt at its row limit passes: $name"
+done
+d=$(fixture interim); lines 51 >"$d/.nogging/launch-prompts/autonomous.md"
+grep -Fq "until TASK-T3R-010" <<<"$(check_root "$d")" || fail "An interim row is named until TASK-T3R-010"
 d=$(fixture longblock); for _ in $(seq $((81 - $(wc -l <"$work/good/templates/agents-block.md")))); do printf 'line\n' >>"$d/templates/agents-block.md"; done
 expect_flag "$d" "templates/agents-block.md: 81 lines, the limit is 80 lines" "An 81-line agents block fails the check"
 d=$(fixture fatblock); head -c 7001 /dev/zero | tr '\0' 'a' >"$d/templates/agents-block.md"
