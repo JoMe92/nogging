@@ -381,7 +381,7 @@ integers. An absent key takes its default:
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
 | `bead_prod_lines` | `[min, max]` | `[400, 1000]` | Production lines (tests excluded) one task, and so one Bead, targets. The Planning Agent writes each task as a vertical slice in this range, splits one above the maximum, and tags it `[~N loc]`. A task outside the range states its reason in the tag, e.g. `[~80 loc: security fix]`. |
-| `commit_lines` | `[min, max]` | `[100, 600]` | Changed lines one commit targets. A Lead commits a Bead in several coherent steps in this range, each carrying the `[<bead-id>]` token, with tests in the same commit as the code they cover. |
+| `commit_lines` | `[min, max]` | `[100, 600]` | Optional. Changed lines one commit may target; `./scripts/nogg task-sizing` prints it. No instruction requires it and no hook enforces it: the commit hook checks the `[<bead-id>]` token, and review sees the diff. |
 | `bead_test_lines` | `[min, max]` | `[1, 1500]` | Test lines (added plus deleted, in test files) one Bead should carry. The minimum makes a Bead with production code and no test line visible; the maximum flags a Bead that over-tests. Advisory, like the other keys. See the [testing policy](testing-policy.md). |
 
 `./scripts/nogg task-sizing` prints the ranges in effect and whether each one is
@@ -573,15 +573,10 @@ any lite change while the mode is `always-full`. `./scripts/nogg lite <change>`
 writes one from the shipped template. See
 [Operating model](operating-model.md#lite-specs).
 
-#### The lean install
+#### Instructions do not depend on the mode
 
-The installer reads `ceremony.mode` when `init` or `update` runs:
-
-| Mode | `AGENTS.md` block | Nogging skills |
-| --- | --- | --- |
-| `always-full` | the full block, as before | none |
-| `adaptive`, `always-fast` | the lean agents block (under 150 lines) | five skills under `.claude/skills/` and `.agents/skills/` |
-
-Changing the mode changes nothing on disk until the next `update`; meanwhile
-`./scripts/nogg doctor` prints a WARN that the installed block does not match
-the mode. See [Installation](installation.md#the-lean-install-ceremonymode).
+`ceremony.mode` governs triage and lanes only. From 4.0 the installer writes the same Nogging
+block into `AGENTS.md` and installs the Nogging skills under `.claude/skills/` and
+`.agents/skills/` in every mode; an earlier lean block is replaced at the next `update`, and
+`doctor` no longer compares the installed block with the mode. See
+[Installation](installation.md#instructions-and-skills-in-every-ceremonymode).

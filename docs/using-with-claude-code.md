@@ -140,12 +140,11 @@ never claims, closes or re-statuses a Bead, never commits, and never writes
    long command is one blocking `Bash` call with a `timeout` that covers it,
    or `run_in_background` with a wait for its completion notification, never
    a polling loop;
-2. commits in coherent steps within the configured commit range
-   (`./scripts/nogg task-sizing` prints it), each with a Conventional subject
-   that carries the Bead ID token and the tests for the code it changes, adding
+2. commits with a Conventional subject that carries the Bead ID token and the
+   tests for the code it changes, adding
    a `Co-authored-by: <persona name> <persona email>` trailer for each
    specialist whose delegated work went into that commit;
-3. writes the evidence note on the Bead, listing every commit SHA;
+3. writes the evidence note on the Bead: the checks that ran and anything open;
 4. closes the Bead.
 
 The persona names and addresses come from the `personas` key in

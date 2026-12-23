@@ -494,7 +494,7 @@ branch, open a pull request into `develop` — launch it with broader authority:
   one named change end to end and open one pull request to `develop` (it never
   merges it), while keeping every hard rule: never edit `openspec/`, work only
   that change's Beads, record discoveries, and before closing a Bead run the
-  affected suite once (the full suite is CI's job) and note every commit SHA.
+  affected suite once (the full suite is CI's job) and leave an evidence note.
   It runs every long command as one blocking call and never polls it.
 
 You can also pass the two flags separately, or point either at a file of your
