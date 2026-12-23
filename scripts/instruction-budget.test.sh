@@ -9,6 +9,8 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 # Every SKILL.md under templates/skills/, templates/antigravity/skills/ and .agents/skills/
 # (lean-instruction-set TASK-LIS-004, design Decision 6).
 skill_max_lines=60
+# The templates/skills group as a whole stays at or under this many words (TASK-LIS-009).
+skills_group_max_words=3900
 
 # Budget rows (lean-instruction-set design Decision 6): file, at most this many lines, at most
 # this many bytes ("-" is no byte limit), then an optional note. Each task adds the rows of the
@@ -22,6 +24,9 @@ budget_rows=(
   ".nogging/launch-prompts/no-autonomous-claim.md 49 - until TASK-T3R-010: 40 lines plus its 9 Console lines"
   ".nogging/launch-prompts/loop.md 40 -"
   "templates/t3/roles/orchestrator.md 60 -"
+  "templates/skills/nogging-ui/SKILL.md 60 -"
+  "templates/skills/nogging-design-review/SKILL.md 60 -"
+  "templates/skills/nogging-debugging/SKILL.md 60 -"
   ".nogging/launch-prompts/orchestrator.md 161 9908 until TASK-T3R-010: 100 lines and 6500 bytes plus its 61 lines and 3408 bytes of Console text"
   ".claude/commands/orchestrate.md 137 - until TASK-T3R-010: 100 lines plus its 37 Console lines"
   ".codex/prompts/orchestrate.md 120 - until TASK-T3R-010: 100 lines plus its 20 Console lines"
@@ -188,6 +193,13 @@ check_limits() {
   check_reviewer "$dir"
 }
 
+# check_skill_words <dir>: the words of every templates/skills/*/SKILL.md together stay within the group row.
+check_skill_words() {
+  local dir=$1 words
+  words=$(cat "$dir"/templates/skills/*/SKILL.md 2>/dev/null | wc -w)
+  ((words <= skills_group_max_words)) || echo "templates/skills: $words words, the limit is $skills_group_max_words words"
+}
+
 # check_root <dir>: print one line per violation, naming the file and its size.
 # check_citations <dir>: every section a doc or instruction file cites as `AGENTS.md` § "<name>" or
 # `AGENTS.md` *<name>* is a heading of AGENTS.md, and, for a page shipped under docs/nogging/,
@@ -234,6 +246,7 @@ check_root() {
   check_claude_notes "$dir"
   check_limits "$dir"
   check_skills "$dir"
+  check_skill_words "$dir"
   check_wording "$dir"
   check_citations "$dir"
   check_rules "$dir"
@@ -263,6 +276,11 @@ fixture() {
   mkdir -p "$d/templates/t3/roles" "$d/.claude/agents" "$d/.claude/commands" "$d/.codex/prompts" "$d/.pi/prompts"
   printf 'command\n' >"$d/.claude/commands/orchestrate.md"; printf 'command\n' >"$d/.codex/prompts/orchestrate.md"
   printf 'role\n' >"$d/templates/t3/roles/orchestrator.md"
+  local s
+  for s in nogging-ui nogging-design-review nogging-debugging; do
+    mkdir -p "$d/templates/skills/$s"
+    printf -- '---\nname: %s\ndescription: A skill.\n---\nbody\n' "$s" >"$d/templates/skills/$s/SKILL.md"
+  done
   printf '## Nogging\n\nWhere Beads'\'' own guidance (`bd prime`) differs, these rules apply. A session launched for one Bead stops; one without a fixed Bead moves on. A Lead never merges its own pull request.\n\n### Tool notes\n\n- **Claude Code.** %s\n' "${claude_notes#- }" >"$d/templates/agents-block.md"
   printf '%s' "$d"
 }
@@ -415,6 +433,16 @@ expect_clean "$d" "A 60-line nogging-debugging passes"
 printf 'line\n' >>"$d/templates/skills/nogging-debugging/SKILL.md"
 expect_flag "$d" "templates/skills/nogging-debugging/SKILL.md: 61 lines, the limit is 60 lines" "A 61-line nogging-debugging fails the check"
 printf 'ok   - A 61-line nogging-debugging fails the check\n'
+# The three Lead skills have budget rows, and the templates/skills group stays within 3,900 words.
+for s in nogging-ui nogging-design-review nogging-debugging; do
+  d=$(fixture "row-$s"); rm "$d/templates/skills/$s/SKILL.md"
+  expect_flag "$d" "templates/skills/$s/SKILL.md: missing" "A missing $s skill is named by its budget row"
+done
+d=$(fixture wordy); mkdir -p "$d/templates/skills/w"
+{ printf -- '---\nname: w\ndescription: Words.\n---\n'; awk 'BEGIN { for (i = 0; i < 391; i++) print "word word word word word word word word word word" }'; } >"$d/templates/skills/w/SKILL.md"
+expect_flag "$d" " words, the limit is 3900 words" "A templates/skills group over 3,900 words fails the check"
+[[ -z $(check_skill_words "$root") ]] || { check_skill_words "$root" >&2; fail "The repository's skills stay within 3,900 words"; }
+printf 'ok   - The templates/skills group stays within 3,900 words\n'
 d=$(fixture skillfront); mkdir -p "$d/templates/skills/s" "$d/.agents/skills/t" "$d/templates/antigravity/skills/u"
 printf -- '---\nname: other\ndescription: A skill.\n---\n' >"$d/templates/skills/s/SKILL.md"
 printf -- '---\nname: t\n---\nbody\n' >"$d/.agents/skills/t/SKILL.md"
