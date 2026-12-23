@@ -5,7 +5,7 @@ const path = require('path');
 
 const manifest = require('./manifest');
 const fsops = require('./fsops');
-const ceremony = require('./ceremony');
+const skills = require('./skills');
 
 const GUARD_MARKER = 'pre-tool-use-openspec-guard';
 const GUARD_ENTRY = {
@@ -243,36 +243,6 @@ function mergeGitignore(ctx) {
   fsops.writeFile(rel, next, ctx);
 }
 
-// Insert or replace the Nogging block delimited by the manifest markers.
-// Content outside the markers is never touched.
-function mergeMarkerBlock(ctx, rel, body) {
-  const begin = manifest.markerBegin;
-  const end = manifest.markerEnd;
-  const block = `${begin}\n${body.trimEnd()}\n${end}\n`;
-  const cur = fsops.readTarget(rel, ctx);
-
-  if (cur == null) {
-    fsops.writeFile(rel, block, ctx);
-    return;
-  }
-
-  const bIdx = cur.indexOf(begin);
-  const eIdx = cur.indexOf(end);
-  if (bIdx !== -1 && eIdx !== -1 && eIdx > bIdx) {
-    const before = cur.slice(0, bIdx);
-    const after = cur.slice(eIdx + end.length).replace(/^\n/, '');
-    const next = before + block + after;
-    if (next === cur) ctx.log.add('unchanged', rel);
-    else fsops.writeFile(rel, next, ctx);
-    return;
-  }
-
-  let next = cur;
-  if (!next.endsWith('\n')) next += '\n';
-  next += '\n' + block;
-  fsops.writeFile(rel, next, ctx);
-}
-
 // A file's line break: CRLF when it holds one, LF otherwise.
 function eolOf(text) {
   return text.includes('\r\n') ? '\r\n' : '\n';
@@ -339,7 +309,9 @@ function readOwnText(ctx, rel) {
   if (stat.isSymbolicLink()) {
     // A link to the repository's own AGENTS.md already makes Claude Code read it.
     let toAgents = false;
-    try { toAgents = fs.realpathSync(abs) === fs.realpathSync(path.join(ctx.targetRoot, 'AGENTS.md')); } catch (_) { /* dangling */ }
+    if (rel !== 'AGENTS.md') {
+      try { toAgents = fs.realpathSync(abs) === fs.realpathSync(path.join(ctx.targetRoot, 'AGENTS.md')); } catch (_) { /* dangling */ }
+    }
     return toAgents ? { skip: 'links to AGENTS.md', quiet: true } : { skip: 'is a symbolic link' };
   }
   if (!stat.isFile()) return { skip: 'is not a regular file' };
@@ -407,6 +379,41 @@ function mergeClaudeInstructions(ctx) {
   }
 }
 
+// Insert or replace the Nogging block of AGENTS.md (lean-instruction-set TASK-LIS-002): the one
+// block from `templates/agents-block.md`, in every `ceremony.mode`, in place of an earlier full
+// or lean block; any further block goes. Text outside the markers is never touched. The file is
+// read with the guard of the CLAUDE.md merge: a link, a non-UTF-8 file, a directory or markers
+// that do not pair up are left alone with a warning, and the block keeps the file's line breaks.
+function mergeAgentsBlock(ctx, body) {
+  const rel = 'AGENTS.md';
+  const file = readOwnText(ctx, rel);
+  const blockFor = (eol) =>
+    `${manifest.markerBegin}${eol}${body.trimEnd().split('\n').join(eol)}${eol}${manifest.markerEnd}${eol}`;
+  if (file == null) {
+    fsops.writeFile(rel, blockFor('\n'), ctx);
+    return;
+  }
+  if (file.skip) {
+    leftAlone(ctx, rel, file.skip, file.skip === 'is a symbolic link'
+      ? 'Replace the link with a file, or copy the Nogging block into the file it points to yourself.'
+      : 'Fix the file, then run `update` again.');
+    return;
+  }
+  const { text } = file;
+  const blocks = markerBlocks(text);
+  if (blocks == null) {
+    leftAlone(ctx, rel, UNPAIRED, 'Fix or delete the markers, then run `update` again.');
+    return;
+  }
+  const eol = eolOf(text);
+  const block = blockFor(eol);
+  const next = blocks.length
+    ? spliceBlocks(text, blocks, eol, block)
+    : text + (text === '' || /\n$/.test(text) ? '' : eol) + (text === '' ? '' : eol) + block;
+  if (next === text) ctx.log.add('unchanged', rel);
+  else fsops.writeFile(rel, next, ctx);
+}
+
 // `bd init` writes a CLAUDE.md with its managed Beads block (Decision 13). When the target had
 // none before and the file holds nothing else, it goes again, so that AGENTS.md stays visible.
 function dropBdClaudeMd(ctx, hadBefore) {
@@ -461,11 +468,9 @@ function applyMerges(ctx) {
   mergeCodex(ctx);
   mergeAntigravity(ctx);
   mergeGitignore(ctx);
-  // The scaffold is written before the merges, so the target's mode is readable.
-  const blocks = ceremony.blockTemplates(ctx);
   mergeClaudeInstructions(ctx);
-  mergeMarkerBlock(ctx, 'AGENTS.md', readTemplate(ctx, blocks['AGENTS.md']));
-  ceremony.syncSkills(ctx);
+  mergeAgentsBlock(ctx, readTemplate(ctx, manifest.agentsBlock));
+  skills.installSkills(ctx);
 }
 
 module.exports = {
@@ -480,7 +485,7 @@ module.exports = {
   mergeClaudeSettings,
   mergeCodex,
   mergeGitignore,
-  mergeMarkerBlock,
+  mergeAgentsBlock,
   eolOf,
   markerBlocks,
   spliceBlocks,
