@@ -736,6 +736,10 @@ class SessionHookTests(unittest.TestCase):
             shutil.copy(Path(launch.__file__).parent / f"{name}.py", lib)
         self.assertFalse(self.hook("turn_start"))
         self.assertEqual(self.lines(), [])
+        # session_signals reads its pull request grammar from scripts/lib/pull_request.py.
+        shutil.copy(Path(launch.__file__).parent / "session_emit.py", lib)
+        self.assertFalse(self.hook("turn_start"))
+        self.assertEqual(self.lines(), [])
 
 
 class LazyImportTests(unittest.TestCase):

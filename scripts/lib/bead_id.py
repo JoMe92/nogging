@@ -1,8 +1,9 @@
 """The one Bead id rule of the CLI (architecture-improvement-verb-groups Decision 2).
 
-A Bead id is a letter or digit, then letters, digits, `.`, `_` or `-`, with no bound. The Console's
-bounded `console_ids.BEAD_ID` is a different rule and stays apart. Callers keep their own refusal
-texts and any extra refusal (the worktree path also refuses `..`).
+A Bead id is a letter or digit, then letters, digits, `.`, `_` or `-`, with no bound. The Bead
+token in a commit subject or a signal (`[<id>]`, scripts/lib/session_signals.py `BEAD_REF`) is a
+narrower rule for a different text and stays apart. Callers keep their own refusal texts and any
+extra refusal (the worktree path also refuses `..`).
 """
 import re
 

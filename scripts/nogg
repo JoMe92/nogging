@@ -685,10 +685,10 @@ def worktree_rebase(record_name=None, mode="start", allow_live_session=False):
 
 def require_task_mapping_at_ref(issue, repo, ref):
     """Refuse a mapped execution session unless its actual base contains that exact task line."""
-    import planner_integration as integration
+    task_mapping = _lib_import("task_mapping")
     try:
-        integration.require_task_mapping_at_ref(issue, repo, ref)
-    except integration.TaskMappingRefused as exc:
+        task_mapping.require_task_mapping_at_ref(issue, repo, ref)
+    except task_mapping.TaskMappingRefused as exc:
         raise RuntimeError(str(exc)) from None
 
 
@@ -2306,7 +2306,7 @@ def bead_context_facts(bead_id):
         report, signed = bead_checks_acceptance(change)
         checks = checks_module.summary_lines(bead_checks_view(
             bead_id, issue, runs, sessions, tokens=(None, "not read for the brief"),
-            decision=checks_module.Decision(change=change, report=report, signed=signed, ticket_read=False)))
+            decision=checks_module.Decision(change=change, report=report, signed=signed)))
     except Exception:   # a broken check view leaves the section's plain run lines; never a failed brief
         checks = None
     return module.Facts(bead_id, ROOT, issue=issue, bd_error=bd_error, change=change, task=task, checks=checks,

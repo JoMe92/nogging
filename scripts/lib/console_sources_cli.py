@@ -1,6 +1,5 @@
 """Console read sources, with checkout and tool lookups supplied by scripts/nogg."""
 import datetime as dt
-import hashlib
 import json
 import os
 import re
@@ -12,25 +11,16 @@ from pathlib import Path
 
 
 def console_pr_cache(h, results, now_fn, host):
-    """The private pull request cache in `nogg`'s own cache directory, keyed by the canonical
-    checkout's real path so two checkouts never share answers: one folder for the ticket page's
-    pull request entries and the Delivery page's list."""
-    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
-    key = hashlib.sha256(os.path.realpath(h.ORCHESTRATOR_HOME).encode("utf-8", "surrogateescape")).hexdigest()[:24]
-    return results.PrCache(Path(base) / "nogging" / "console-pr" / key, now=now_fn, host=host)
+    """The private pull request cache (scripts/lib/pull_request.py) of the canonical checkout: one
+    folder for the ticket page's pull request entries and the Delivery page's list."""
+    import pull_request
+    return pull_request.cache_for(h.ORCHESTRATOR_HOME, now_fn, host)
 
 
 def console_gh_pr_view(h, number, timeout):
     """`gh pr view <n> --json url,state,isDraft,statusCheckRollup`'s document; raises on any failure."""
-    if not h.tool_on_path("gh"):
-        raise RuntimeError("gh is not installed")
-    done = subprocess.run(["gh", "pr", "view", str(int(number)), "--json", "url,state,isDraft,statusCheckRollup"],
-                          cwd=h.ORCHESTRATOR_HOME, capture_output=True, encoding="utf-8", errors="replace",
-                          timeout=timeout, stdin=subprocess.DEVNULL,
-                          env={**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"})
-    if done.returncode:
-        raise RuntimeError("gh pr view failed")
-    return json.loads(done.stdout[:1 << 20] or "null")
+    import pull_request
+    return pull_request.gh_pr_view(h.ORCHESTRATOR_HOME, number, timeout, h.tool_on_path)
 
 
 def console_ticket_results(h, now_fn):
@@ -93,7 +83,7 @@ CONSOLE_CHECKS_BUDGET = 6   # seconds for every Bead's worktree state of one tic
 
 def console_ticket_checks(h):
     """The `checks` of each result entry (agent-work-context Decision 7): `nogg bead checks`'s view
-    from the ticket's own Beads records, its verdict and the PR entry already read. The run and
+    from the ticket's own Beads records and the PR entry already read. The run and
     session records and the acceptance report are read once; the token store is not read, and
     every worktree state shares one deadline, so the ticket stays inside the Console's limit."""
     try:
@@ -117,8 +107,7 @@ def console_ticket_checks(h):
         if change not in acceptance:
             acceptance[change] = h.bead_checks_acceptance(change)
         report, signed = acceptance[change]
-        decision = module.Decision(change=change, ticket=known.get("ticket"), verdict=known.get("verdict"),
-                                   verdict_at=known.get("at"), report=report, signed=signed)
+        decision = module.Decision(change=change, report=report, signed=signed)
         return h.bead_checks_view(item["bead_id"], item.get("record"), facts()["runs"], facts()["sessions"], pr=pr,
                                 decision=decision, tokens=(None, "not read for the ticket page"), deadline=deadline)
     return checks

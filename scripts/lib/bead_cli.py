@@ -381,32 +381,8 @@ def bead_checks_task(h, issue, root):
 
 def bead_checks_acceptance(h, change):
     """(the newest acceptance report of `change` in the canonical checkout, signed or not)."""
-    import console_api_attention as attention
-    import console_api_release as release
-    reports = sorted(path for path in (h.ORCHESTRATOR_HOME / "docs/acceptance").glob(f"*-{change}.md")
-                     if (named := attention.ACCEPTANCE_NAME.match(path.name)) and named.group(2) == change) if change else []
-    if not reports:
-        return None, None
-    try:
-        text = reports[-1].read_text(encoding="utf-8", errors="replace")[:1 << 20]
-    except OSError:
-        return str(reports[-1].relative_to(h.ORCHESTRATOR_HOME)), None
-    return str(reports[-1].relative_to(h.ORCHESTRATOR_HOME)), release.report_state(text) == "signed"
-
-def bead_checks_ticket(h, change):
-    """(ticket id, verdict, at) of the human ticket that links `change`, newest verdict; Nones
-    when none links it or Beads does not answer."""
-    import console_api_tickets as tickets
-    try:
-        rows = h._ticket_bd_json("list", "--label", f"{tickets.LINK_PREFIX}{change}", "--status", "all", "--limit", "0")
-    except Exception:
-        return None, None, None
-    linked = sorted((row for row in rows if tickets.kind_of(row) == "ticket" and tickets.link_of(row) == change),
-                    key=lambda row: str(row.get("created_at") or ""))
-    if not linked:
-        return None, None, None
-    latest = tickets.latest_review(linked[-1]) or {}
-    return str(h.issue_id(linked[-1])), latest.get("verdict"), latest.get("at")
+    import acceptance_report
+    return acceptance_report.newest_report(h.ORCHESTRATOR_HOME, change)
 
 def bead_checks_tokens(h, bead_id):
     """({total, output}, None) from the token store, or (None, why not)."""
@@ -450,9 +426,9 @@ def bead_checks_view(h, bead_id, issue, runs, sessions, *, pr=None, decision=Non
         decision=decision or module.Decision(change=change)))
 
 def bead_checks_pr(h, bead_id, issue, holders):
-    """The Bead's pull request as `nogg api` reports it: its number from the newest Lead's `done`
-    signal or the notes, its state and CI from one cached `gh pr view`. None when none is named."""
-    import console_api_evidence as results
+    """The Bead's pull request (scripts/lib/pull_request.py): its number from the newest Lead's
+    `done` signal or the notes, its state and CI from one cached `gh pr view`. None when none is named."""
+    import pull_request
     signal = None
     if holders:
         try:
@@ -460,12 +436,14 @@ def bead_checks_pr(h, bead_id, issue, holders):
             signal = signals.current_signal(signals.read_events(h.session_events_path(holders[0]["name"])))
         except Exception:
             signal = None
-    number = results.pr_number(signal, (issue or {}).get("notes"))
+    number = pull_request.pr_number(signal, (issue or {}).get("notes"))
     if not number:
         return None
-    host = results.pr_host(os.environ.get("GH_HOST"))
+    host = pull_request.pr_host(os.environ.get("GH_HOST"))
     now_fn = lambda: dt.datetime.now(dt.timezone.utc)
-    return results.fetch_pr(number, h.console_gh_pr_view, h.console_pr_cache(results, now_fn, host), results.GH_BUDGET, host)
+    gh = lambda pr, timeout: pull_request.gh_pr_view(h.ORCHESTRATOR_HOME, pr, timeout, h.tool_on_path)
+    return pull_request.fetch_pr(number, gh, pull_request.cache_for(h.ORCHESTRATOR_HOME, now_fn, host),
+                                 pull_request.GH_BUDGET, host)
 
 def bead_checks_cmd(h, args):
     """`nogg bead checks <id> [--json]`: read-only; exit 3 when Beads is unreachable."""
@@ -479,10 +457,8 @@ def bead_checks_cmd(h, args):
     except (OSError, ValueError):
         runs = []
     change, _task = bead_checks_task(h, issue, h.ROOT)
-    ticket, verdict, verdict_at = bead_checks_ticket(h, change) if change else (None, None, None)
     report, signed = bead_checks_acceptance(h, change)
-    decision = module.Decision(change=change, ticket=ticket, verdict=verdict, verdict_at=verdict_at,
-                               report=report, signed=signed)
+    decision = module.Decision(change=change, report=report, signed=signed)
     view = bead_checks_view(h, args.bead_id, issue, runs, sessions, decision=decision,
                             pr=bead_checks_pr(h, args.bead_id, issue, bead_checks_holders(h, args.bead_id, sessions)),
                             tokens=bead_checks_tokens(h, args.bead_id))

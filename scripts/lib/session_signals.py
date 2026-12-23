@@ -449,8 +449,8 @@ def completion_gaps(git: dict[str, Any] | None, events: list[dict[str, Any]]) ->
     return gaps
 
 
-# The pull request reference grammar of `console_api_evidence.PR_REF`, and a Bead token.
-PR_REF = re.compile(r"\bPR #(\d{1,7})\b")
+# The pull request reference grammar (scripts/lib/pull_request.py), and a Bead token.
+from pull_request import PR_REF  # noqa: E402
 BEAD_REF = re.compile(r"\[([A-Za-z][A-Za-z0-9]*-[0-9a-z]+)\]")
 DELIVERY_BASE = "develop"
 _FULL_SHA = re.compile(r"[0-9a-f]{40}")
