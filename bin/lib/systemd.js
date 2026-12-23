@@ -1,14 +1,12 @@
 'use strict';
 
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 
 const manifest = require('./manifest');
 const fsops = require('./fsops');
 
-// `text` as a unit file can carry it, as console/server/service.js unitValue() decides (a
-// test keeps the two in step): a quote, a backslash, a dollar sign, a control character (a
+// `text` as a unit file can carry it: a quote, a backslash, a dollar sign, a control character (a
 // newline among them) or edge whitespace has no safe form and is refused; `%` is escaped.
 function unitValue(text, what) {
   // eslint-disable-next-line no-control-regex
@@ -19,44 +17,23 @@ function unitValue(text, what) {
   return text.replace(/%/g, '%%');
 }
 
-// The home directory of this user's passwd entry, which systemd's ProtectHome= and %h follow.
-function passwdHome() {
+// A rendered unit's text with this checkout's values put back as the template's placeholders,
+// the inverse of render(), or null when the checkout has no unit-safe form (then no unit was
+// ever rendered for it). A retired rendered unit is unmodified when this equals a shipped
+// template, which the installed manifest cannot say: rendered units are not recorded there.
+function unrender(text, ctx) {
+  let workdir;
+  let name;
   try {
-    return os.userInfo().homedir || null;
+    workdir = unitValue(ctx.targetRoot, 'checkout path');
+    name = unitValue(ctx.repoName, 'repository name');
   } catch {
     return null;
   }
-}
-
-// Why ReadWritePaths= on the checkout's parent would void the Console unit's confinement, or
-// null: as console/server/service.js writableParentProblem(), which refuses to enable it (`/`,
-// a directory that is or holds a home directory, or one that is, holds or lies in ~/.config,
-// $XDG_CONFIG_HOME, ~/.local or ~/.ssh, for the environment's home and the passwd entry's).
-function writableParentProblem(workdir, env = {}, passwd = passwdHome()) {
-  const real = (p) => {
-    try {
-      return fs.realpathSync(p);
-    } catch {
-      return path.resolve(p);
-    }
-  };
-  const within = (p, dir) => p === dir || p.startsWith(dir.endsWith('/') ? dir : `${dir}/`);
-  const parent = real(path.dirname(path.resolve(workdir)));
-  if (parent === '/') return `the checkout ${workdir} sits directly in /, so the unit would make the whole file system writable`;
-  const homes = [...new Set([env.HOME, passwd].filter((home) => home && path.isAbsolute(home)).map(real))];
-  for (const home of homes) {
-    if (within(home, parent)) {
-      return `the checkout ${workdir} sits directly in ${parent}, which holds your home directory, so the unit would make your home directory writable`;
-    }
-  }
-  const sensitive = homes.flatMap((home) => ['.config', '.local', '.ssh'].map((name) => path.join(home, name)));
-  if (env.XDG_CONFIG_HOME && path.isAbsolute(env.XDG_CONFIG_HOME)) sensitive.push(env.XDG_CONFIG_HOME);
-  for (const dir of [...new Set(sensitive.map(real))]) {
-    if (within(parent, dir) || within(dir, parent)) {
-      return `the checkout ${workdir} sits in ${parent}, so the unit would make ${dir} writable`;
-    }
-  }
-  return null;
+  return text
+    .split(workdir).join('{{WORKDIR}}')
+    .split(`"${path.dirname(workdir)}"`).join('"{{WORKTREES}}"')
+    .split(`(${name})`).join('({{NAME}})');
 }
 
 function render(tmpl, ctx) {
@@ -79,10 +56,6 @@ function renderSystemd(ctx) {
   const written = [];
   for (const item of manifest.systemd) {
     const tmpl = fs.readFileSync(path.join(ctx.pkgRoot, item.from), 'utf8');
-    const problem = tmpl.includes('{{WORKTREES}}') && writableParentProblem(ctx.targetRoot, process.env);
-    if (problem) {
-      ctx.warnings.push(`the Console unit cannot be confined: ${problem}; \`nogg console service enable\` refuses this checkout: move it one directory down, for example into ~/src/`);
-    }
     const dest = item.to.replace('{slug}', ctx.slug);
     fsops.writeFile(dest, render(tmpl, ctx), ctx);
     written.push(dest);
@@ -94,4 +67,4 @@ function renderSystemd(ctx) {
   }
 }
 
-module.exports = { render, renderSystemd, unitValue, writableParentProblem };
+module.exports = { render, renderSystemd, unitValue, unrender };

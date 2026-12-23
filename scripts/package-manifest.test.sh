@@ -170,6 +170,14 @@ if (manifest.verbatim.includes('scripts/lib/dashboard_service.py') ||
     manifest.verbatimDirs.some(item => item.from === 'scripts/dashboard')) {
   throw new Error('retired dashboard implementation and shell must not ship');
 }
+// t3-remove-console (TASK-T3R-005): the installer carries the service retirement and renders no
+// Console unit stub; the stub is a retired rendered unit.
+if (!packed.has('bin/lib/retire.js')) throw new Error('bin/lib/retire.js (the service retirement) must ship');
+if (packed.has('templates/systemd/nogg-console.service.tmpl') ||
+    manifest.systemd.some(item => item.to.includes('nogg-console-')) ||
+    !manifest.retiredUnits.some(item => item.path === 'systemd/nogg-console-{slug}.service')) {
+  throw new Error('the Console unit stub must not ship or render, and update must retire a rendered one');
+}
 if (!manifest.retired.some(item => item.path === 'scripts/dashboard') ||
     !manifest.retired.some(item => item.path === 'scripts/lib/dashboard_service.py')) {
   throw new Error('update must retire the old dashboard shell and service module');

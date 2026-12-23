@@ -43,7 +43,6 @@
     "templates/t3/t3.json",
     "templates/ci/nogging-openspec.yml",
     "templates/openspec-project.md",
-    "templates/systemd/nogg-console.service.tmpl",
     "templates/systemd/nogg-loops.service.tmpl",
     "templates/systemd/nogg-loops.timer.tmpl",
     "templates/systemd/nogg-nightly.service.tmpl",

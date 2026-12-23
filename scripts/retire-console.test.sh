@@ -99,6 +99,13 @@ check('a service record\'s Tailscale mapping becomes its exact off command', () 
 });
 
 const oldTemplate = fs.readFileSync(path.join(root, 'scripts/fixtures/retired-units/nogg-console.service.tmpl'), 'utf8');
+check('the stub unit is no longer rendered and the last shipped template is known as retired', () => {
+  assert.ok(!manifest.systemd.some((u) => /nogg-console/.test(u.to)));
+  assert.ok(!fs.existsSync(path.join(root, 'templates/systemd/nogg-console.service.tmpl')));
+  const digest = crypto.createHash('sha256').update(oldTemplate).digest('hex');
+  assert.ok(manifest.retiredUnits[0].templates.includes(digest));
+});
+
 function stubRepo(name = 'consumer') {
   const dir = path.join(work, `stub-${++count}`, name);
   fs.mkdirSync(path.join(dir, 'systemd'), { recursive: true });
@@ -110,6 +117,24 @@ function retireCtx(targetRoot) {
     installedManifest: { files: {} }, nextInstalledManifest: { files: {} }, log: new fsops.ChangeLog(), warnings: [],
   };
 }
+check('an unmodified rendered stub unit is retired and a changed one is kept and reported', () => {
+  for (const targetRoot of [stubRepo(), stubRepo('a%b repo')]) {
+    const ctx = retireCtx(targetRoot);
+    ctx.slug = install.slugify(ctx.repoName);
+    const rel = `systemd/nogg-console-${ctx.slug}.service`;
+    fs.writeFileSync(path.join(targetRoot, rel), systemd.render(oldTemplate, ctx));
+    install.retireFiles(ctx);
+    assert.ok(!fs.existsSync(path.join(targetRoot, rel)), targetRoot);
+    assert.ok(ctx.log.entries.some((e) => e.action === 'remove' && e.path === rel && e.note === 'retired'));
+    const changed = retireCtx(targetRoot);
+    changed.slug = ctx.slug;
+    fs.writeFileSync(path.join(targetRoot, rel), `${systemd.render(oldTemplate, ctx)}# mine\n`);
+    install.retireFiles(changed);
+    assert.ok(fs.existsSync(path.join(targetRoot, rel)));
+    assert.deepStrictEqual(changed.review, [{ kind: 'retired', path: rel }]);
+  }
+});
+
 // --- medium: retireServices against a temporary home ----------------------------
 const bin = path.join(work, 'bin');
 function host() {
@@ -201,6 +226,11 @@ spawnSync('git', ['init', '-q'], { cwd: seed });
 const init = spawnSync('node', [path.join(root, 'bin/cli.js'), 'init', '--no-beads', '--no-hooks'],
   { cwd: seed, env: seedHost.env, encoding: 'utf8' });
 assert.strictEqual(init.status, 0, init.stderr);
+check('init renders no Console unit stub', () => {
+  assert.ok(!there(seed, 'systemd/nogg-console-consumer.service'));
+  assert.ok(there(seed, 'systemd/nogg-sync-consumer.timer'));
+  assert.doesNotMatch(init.stdout, /Console unit/);
+});
 function copy() {
   const dir = path.join(work, `case-${++count}`, 'consumer');
   fs.mkdirSync(path.dirname(dir), { recursive: true });

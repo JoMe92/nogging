@@ -193,6 +193,8 @@ function removeInstallation(ctx) {
     }
     removeFile(ctx, rel);
   }
+  // A unit an earlier release rendered, such as the Console's stub, goes with the others.
+  for (const unit of manifest.retiredUnits) removeFile(ctx, unit.path.replace('{slug}', ctx.slug));
   // The nightly run's retained worktree is Git's to remove; the next steps name it.
   const nightlyWorktree = `${ctx.targetRoot}-nightly`;
   if (fs.existsSync(nightlyWorktree)) ctx.nightlyWorktree = nightlyWorktree;
