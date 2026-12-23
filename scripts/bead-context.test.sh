@@ -152,7 +152,9 @@ with tempfile.TemporaryDirectory(prefix="nogg bead context ") as directory:
     handoff = command("delegate", "SPEC-ctx")
     assert handoff.returncode == 0, handoff.stderr
     for expected in ("SPEC-ctx", "TASK-DEM-001", "The demo SHALL print the page count.", "Commits: the commit SHAs only, nothing else on this line", "PR:",
-                     "from the main checkout or the Bead's worktree, not from a planning worktree"):
+                     "from the main checkout or the Bead's worktree, not from a planning worktree",
+                     "A message the Product Owner writes into this chat is an instruction for this task",
+                     "`progress: owner: <what was asked>`", "name it under `Open points:` in your return"):
         assert expected in " ".join(handoff.stdout.split()), (expected, handoff.stdout)
     issue = json.loads(fixture.read_text())
     issue["status"] = "closed"

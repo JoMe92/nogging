@@ -1,8 +1,8 @@
 usage: nogg [-h]
-            {credential-helper,repo-state,token-usage,console,dashboard,api,bead,evidence,planner,roadmap,ticket,usage,validate,t3,doctor,audit,recover,sync,discoveries,plan-begin,plan-end,materialize,task-done,task-tick-check,writer-check,task-sizing,ceremony,fast-lane-check,triage,quick,lite,run-quiet,test,session-hooks,codex-prompts-link,pi-ext,models,route,worktree,pr,orchestrator,session,loop,pause,resume} ...
+            {credential-helper,repo-state,token-usage,console,dashboard,api,bead,plan,evidence,planner,roadmap,ticket,usage,validate,t3,doctor,audit,recover,sync,discoveries,plan-begin,plan-end,materialize,task-done,task-tick-check,writer-check,task-sizing,ceremony,fast-lane-check,triage,quick,lite,run-quiet,test,session-hooks,codex-prompts-link,pi-ext,models,route,worktree,pr,orchestrator,session,loop,pause,resume} ...
 
 positional arguments:
-  {credential-helper,repo-state,token-usage,console,dashboard,api,bead,evidence,planner,roadmap,ticket,usage,validate,t3,doctor,audit,recover,sync,discoveries,plan-begin,plan-end,materialize,task-done,task-tick-check,writer-check,task-sizing,ceremony,fast-lane-check,triage,quick,lite,run-quiet,test,session-hooks,codex-prompts-link,pi-ext,models,route,worktree,pr,orchestrator,session,loop,pause,resume}
+  {credential-helper,repo-state,token-usage,console,dashboard,api,bead,plan,evidence,planner,roadmap,ticket,usage,validate,t3,doctor,audit,recover,sync,discoveries,plan-begin,plan-end,materialize,task-done,task-tick-check,writer-check,task-sizing,ceremony,fast-lane-check,triage,quick,lite,run-quiet,test,session-hooks,codex-prompts-link,pi-ext,models,route,worktree,pr,orchestrator,session,loop,pause,resume}
     credential-helper   mint an in-memory GitHub App credential for Git
     repo-state          print canonical repository state without writes
     token-usage         local token consumption accounting (no cost or quota percent)
@@ -11,6 +11,7 @@ positional arguments:
     dashboard           serve the read-only web dashboard in the foreground
     api                 read-only, versioned JSON interface for the Nogging Console
     bead                what a Lead needs about one Bead, for any runtime
+    plan                hand a planning brief Bead to a planner child and record its return
     evidence            a ticket Lead's summary and screenshots (its Lead or the operator)
     planner             the Console's read-only planning chat with Pi or Claude Code (Console
                         grant only)

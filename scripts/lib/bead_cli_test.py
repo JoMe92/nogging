@@ -76,6 +76,156 @@ class DelegateReturnTest(unittest.TestCase):
                 cli.bead_delegate_cmd(host, argparse.Namespace(bead_id="SPEC-abc"))
 
 
+PLAN_RETURN = ("Change: t3x-thing\nCommits: aaaaaaa1 bbbbbbb2\nBeads: SPEC-one SPEC-two\n"
+               "Open questions: none")
+
+
+def plan_host(issue):
+    import bead_context as context
+    host = mock.Mock()
+    host.is_bead_id.return_value = True
+    host.bead_context_module.return_value = context
+    host.bead_context_facts.return_value = context.Facts("SPEC-brief", Path("."), issue=issue)
+    host.require_kebab.side_effect = lambda value, label: value
+    return host, context
+
+
+class PlanDelegateTest(unittest.TestCase):
+    ISSUE = {"id": "SPEC-brief", "status": "open", "title": "Plan the thing", "assignee": "nobody",
+             "description": "A short description.", "notes": "older note\nPLANNER BRIEF: plan the thing in one task."}
+
+    def run_delegate(self, issue, planning_id="t3x", description="add-thing"):
+        host, context = plan_host(issue)
+        out = io.StringIO()
+        with mock.patch.object(sys, "stdout", out):
+            cli.plan_delegate_cmd(host, argparse.Namespace(brief_bead="SPEC-brief", planning_id=planning_id,
+                                                           description=description))
+        return out.getvalue(), context
+
+    def test_hand_off_carries_brief_adopt_command_rules_and_return_format(self):
+        text, context = self.run_delegate(dict(self.ISSUE))
+        flat = " ".join(text.split())
+        for expected in ("SPEC-brief", "PLANNER BRIEF: plan the thing in one task.", "A short description.",
+                         "worktree adopt --plan t3x add-thing", "nogg t3 setup", "plan-begin", "nogging-planning",
+                         "numbered questions in the design", "Do not push",
+                         "`./scripts/nogg plan-end` before `./scripts/nogg worktree cleanup`"):
+            self.assertIn(expected, flat)
+        self.assertLess(flat.index("nogg plan-end"), flat.index("nogg worktree cleanup"))
+        self.assertIn(cli.owner_entry("Open questions:"), text)
+        self.assertIn("progress: owner: <what was asked>", text)
+        self.assertTrue(text.rstrip().splitlines()[-1].startswith("Open questions:"))
+        lines = text.splitlines()
+        tail = lines[-4:]
+        self.assertEqual([line.split(":")[0] for line in tail], ["Change", "Commits", "Beads", "Open questions"])
+        self.assertIn("the planning commit SHAs only, nothing else on this line", tail[1])
+        self.assertIn("Bead IDs only, nothing else on this line", tail[2])
+
+    def test_hand_off_does_not_repeat_the_planning_skill(self):
+        text, _ = self.run_delegate(dict(self.ISSUE))
+        for step in ("openspec validate", "discoveries --ack", "NOGGING_WRITER", "nogg materialize", "triage"):
+            self.assertNotIn(step, text)
+
+    def test_notes_are_quoted_as_data_and_the_cap_keeps_the_newest_lines(self):
+        issue = dict(self.ISSUE, notes="\n".join(f"old note line {n} " + "x" * 200 for n in range(400))
+                     + "\nNEWEST BRIEF LINE")
+        text, context = self.run_delegate(issue)
+        self.assertLessEqual(len(text.encode()), context.CAP_BYTES)
+        self.assertIn("> NEWEST BRIEF LINE", text)
+        self.assertIn("[cut:", text)
+        self.assertTrue(text.rstrip().splitlines()[-1].startswith("Open questions:"))
+        self.assertIn("<<<bead-notes", text)
+
+    def test_closed_unknown_and_unreachable_are_refused_without_output(self):
+        host, _ = plan_host(dict(self.ISSUE, status="closed"))
+        args = argparse.Namespace(brief_bead="SPEC-brief", planning_id="t3x", description="add-thing")
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            cli.plan_delegate_cmd(host, args)
+        host.bead_context_facts.side_effect = RuntimeError("bead context: no such Bead SPEC-brief")
+        with self.assertRaisesRegex(RuntimeError, "plan delegate: .*no such Bead"):
+            cli.plan_delegate_cmd(host, args)
+        host.bead_context_facts.side_effect = None
+        host.bead_context_facts.return_value = mock.Mock(issue=None, bd_error="down")
+        with self.assertRaisesRegex(RuntimeError, "unreachable"):
+            cli.plan_delegate_cmd(host, args)
+        host.is_bead_id.return_value = False
+        with self.assertRaisesRegex(RuntimeError, "not a Bead ID"):
+            cli.plan_delegate_cmd(host, args)
+
+    def test_owner_entry_line_is_in_the_lead_hand_off_too(self):
+        self.assertIn(cli.owner_entry("Open points:"), cli.DELEGATE_RULES)
+        self.assertEqual(cli.owner_entry("Open points:").count("\n"), 0)
+        self.assertIn("progress: owner: <what was asked>", cli.DELEGATE_RULES)
+        self.assertTrue(cli.DELEGATE_RULES.rstrip().endswith("PR: number, or none: branch <name> committed, not pushed"))
+
+
+class PlanReturnParserTest(unittest.TestCase):
+    def parse(self, text):
+        return cli.parse_plan_return(text)
+
+    def test_a_complete_return(self):
+        parsed = self.parse(PLAN_RETURN)
+        self.assertEqual(parsed.change, "t3x-thing")
+        self.assertEqual(parsed.commits, ["aaaaaaa1", "bbbbbbb2"])
+        self.assertEqual(parsed.beads, ["SPEC-one", "SPEC-two"])
+        self.assertEqual(parsed.questions, "none")
+
+    def test_numbered_questions_and_a_list_of_commits_and_beads(self):
+        text = ("Change: t3x-thing\nCommits:\n- aaaaaaa1\n- bbbbbbb2\nBeads: SPEC-one,\nSPEC-two\n"
+                "Open questions:\n1. Which model for the planner?\n2. Who merges?")
+        parsed = self.parse(text)
+        self.assertEqual(parsed.commits, ["aaaaaaa1", "bbbbbbb2"])
+        self.assertEqual(parsed.beads, ["SPEC-one", "SPEC-two"])
+        self.assertIn("2. Who merges?", parsed.questions)
+
+    def test_refusals_name_the_wrong_part(self):
+        import bead_writes
+        cases = {
+            "missing heading": (PLAN_RETURN.replace("Beads:", "Bead list:"), "Beads"),
+            "empty heading": (PLAN_RETURN.replace("Open questions: none", "Open questions:"), "Open questions"),
+            "duplicate heading": (PLAN_RETURN + "\nChange: other", "duplicate Change"),
+            "text before the headings": ("Done!\n" + PLAN_RETURN, "before the first"),
+            "prose on the commits line": (PLAN_RETURN.replace("aaaaaaa1 bbbbbbb2", "aaaaaaa1 (the fix) bbbbbbb2"), "Commits"),
+            "a non-hex commit": (PLAN_RETURN.replace("aaaaaaa1", "--output=x"), "Commits"),
+            "prose on the beads line": (PLAN_RETURN.replace("SPEC-one SPEC-two", "SPEC-one and SPEC-two"), "Beads"),
+            "a bad change name": (PLAN_RETURN.replace("t3x-thing", "T3x Thing"), "Change"),
+            "a change with prose": (PLAN_RETURN.replace("Change: t3x-thing", "Change: t3x-thing and more"), "Change"),
+            "a JSON body": ('{"Change": "t3x-thing", "Commits": ["aaaaaaa1"], "Beads": ["SPEC-one"]}', "JSON"),
+            "a JSON section": (PLAN_RETURN.replace("none", '{"questions": []}'), "Open questions"),
+            "a key/value block": (PLAN_RETURN.replace("Open questions: none", "Open questions:\nstatus: ok\nowner: nobody\nnext: x"),
+                                  "key/value"),
+            "no commit": (PLAN_RETURN.replace("aaaaaaa1 bbbbbbb2", " "), "Commits"),
+            "an invisible character": (PLAN_RETURN.replace("none", "none\u202e"), "invisible"),
+        }
+        for name, (text, mention) in cases.items():
+            with self.subTest(name):
+                with self.assertRaises(bead_writes.Refused) as caught:
+                    self.parse(text)
+                self.assertIn(mention, str(caught.exception))
+
+
+class PlanReturnCheckTest(unittest.TestCase):
+    def check(self, text=PLAN_RETURN, problems=None, labels=None):
+        problems = problems or {}
+        labels = labels if labels is not None else {"SPEC-one": ["openspec:change:t3x-thing"],
+                                                   "SPEC-two": ["openspec:change:t3x-thing"]}
+        return cli.check_plan_return(text, lambda sha: problems.get(sha), lambda bead: labels.get(bead))
+
+    def test_a_valid_return_is_returned_whole(self):
+        self.assertEqual(self.check(), PLAN_RETURN)
+
+    def test_a_commit_problem_names_the_commit(self):
+        import bead_writes
+        with self.assertRaisesRegex(bead_writes.Refused, "bbbbbbb2.*Nogging-Writer: planning"):
+            self.check(problems={"bbbbbbb2": "lacks the `Nogging-Writer: planning` trailer"})
+
+    def test_a_bead_of_another_change_or_an_unknown_bead_is_refused(self):
+        import bead_writes
+        with self.assertRaisesRegex(bead_writes.Refused, "SPEC-two.*openspec:change:t3x-thing"):
+            self.check(labels={"SPEC-one": ["openspec:change:t3x-thing"], "SPEC-two": ["openspec:change:other"]})
+        with self.assertRaisesRegex(bead_writes.Refused, "SPEC-two.*does not exist"):
+            self.check(labels={"SPEC-one": ["openspec:change:t3x-thing"]})
+
+
 class BeadCliDelegateTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
