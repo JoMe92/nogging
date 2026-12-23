@@ -70,6 +70,33 @@ phrases = [
 for phrase in phrases:
     if phrase not in block:
         bad.append(f"the one block lost a hard-rule phrase: '{phrase}'")
+# The safety rules that left the block live in a home Nogging ships to every consumer (PR #1407
+# review): a key phrase per rule, not a sentence, since TASK-LIS-003 and TASK-LIS-004 shorten
+# these files. A home is shipped when it is the block, a skill, a launch prompt or a reference
+# doc that bin/lib/manifest.js copies.
+manifest = (root / "bin/lib/manifest.js").read_text()
+def shipped(rel):
+    return (rel == "templates/agents-block.md" or rel.startswith("templates/skills/")
+            or (rel.startswith(".nogging/launch-prompts/") and "from: '.nogging/launch-prompts'" in manifest)
+            or f"from: '{rel}', to: 'docs/nogging/" in manifest)
+homes = [
+    ("a second planner reports the owner and stops", "docs/operating-model.md", "second planner reports the named owner and stops"),
+    ("a second planner reports the owner and stops", ".nogging/launch-prompts/planning.md", "report the named owner and stop"),
+    ("never release another session's planning lock", "templates/skills/nogging-planning/SKILL.md", "never release another session's planning lock"),
+    ("never release another session's planning lock", "docs/operating-model.md", "release another session's planning lock"),
+    ("plan-end before worktree cleanup", "templates/agents-block.md", "runs `plan-end` before `worktree cleanup`"),
+    ("plan-end before worktree cleanup", "templates/skills/nogging-planning/SKILL.md", "always precedes worktree retirement"),
+    ("only the Product Owner signs an acceptance report", "templates/agents-block.md", "only the Product Owner signs an acceptance report"),
+    ("the orchestrator never signs an acceptance report", "templates/skills/nogging-sessions/SKILL.md", "never signs an acceptance report"),
+    ("the orchestrator never signs an acceptance report", ".nogging/launch-prompts/orchestrator.md", "never complete the `Signed-off-by:` line"),
+    ("Pi's restricted level has no sandbox", "docs/using-with-pi.md", "the two levels are not a sandbox split"),
+]
+for rule, rel, phrase in homes:
+    if not shipped(rel):
+        bad.append(f"the home of '{rule}', {rel}, is not shipped to consumers")
+    elif phrase not in " ".join((root / rel).read_text().split()):
+        bad.append(f"'{rule}' lost its shipped home: {rel} lacks '{phrase}'")
+
 named = set(re.findall(r"`([a-z][a-z-]*)`", block))
 for name in skills:
     if name not in named:
