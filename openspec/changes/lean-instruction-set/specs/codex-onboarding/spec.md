@@ -20,4 +20,4 @@ and Claude Code reads `AGENTS.md` itself.
 
 - **WHEN** the package and the repository are inspected for a `CLAUDE.md` block
 - **THEN** there is none: no `templates/claude-block.md` and no `CLAUDE.md`
-- **AND** the Claude Code subsection of `AGENTS.md` *Tool notes* names the `PreToolUse` hook and the Task-tool specialists and links `docs/using-with-claude-code.md`
+- **AND** the Claude Code subsection of `AGENTS.md` *Tool notes* names the `PreToolUse` hook and the Task-tool code reviewer and links `docs/using-with-claude-code.md`

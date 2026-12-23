@@ -6,7 +6,10 @@ Owner order of 2026-12-23: `CLAUDE.md` goes away completely, and `AGENTS.md` is 
 instruction file) is Decisions 11 to 14, and it changes Decisions 3 to 10 where they named
 `CLAUDE.md` or a Claude block. Every count and quotation below was read from the files on
 2026-12-23 at `develop` `db3ad559`, the second brief's at `01fe3ca8`. A Lead re-reads the file before editing,
-because `t3-remove-console` keeps changing some of them.
+because `t3-remove-console` keeps changing some of them. The third brief (SPEC-1w216, Product
+Owner, 2026-12-23: "Dann das so umsetzen, wie du es empfiehlst", variant 1) keeps only the code
+reviewer of the six specialists and adds three short skills. It is Decisions 15 to 18, read at
+`develop` `8454141a`, and it changes Decisions 5, 6, 8, 9 and 10 where they named the six.
 
 ## Decision 1: Seven contradictions, one wording each
 
@@ -78,7 +81,7 @@ the `develop` commit that integrated CER-001 to CER-006, and arms A to C pin the
 | Supervised sessions, multi-machine mode, Orchestration Agent | `templates/skills/nogging-sessions/SKILL.md` and `.nogging/launch-prompts/orchestrator.md`, with one line each in `AGENTS.md` | operating model |
 | Per-runtime detail (write-boundary mechanism, specialist path, entry points, long commands) | the runtime's guide `docs/using-with-*.md`. `AGENTS.md` *Tool notes* keeps one labelled subsection per runtime of one to three lines, which still meets `codex-onboarding`, `pi-onboarding` and `branch-discipline` | — |
 | Claude-only (write guard hook, Task-tool specialists, commands, cloud `claude/*` branch) | the Claude Code subsection of `AGENTS.md` *Tool notes*, at most three lines, mirrored by the shipped block | `docs/using-with-claude-code.md` holds the rest (the `Bash` timeout, the version, what was verified) |
-| `Co-authored-by` trailer for a specialist's work | one line in `AGENTS.md` *Specialist delegation* | `templates/skills/nogging-specialists/SKILL.md` |
+| `Co-authored-by` trailer for a specialist's work | `templates/skills/nogging-specialists/SKILL.md`, one line (Decision 15) | — |
 | Claude path rules | `.claude/rules/*.md` with `paths:` frontmatter, unchanged | — |
 | A session's own scope (what it may claim, when it stops, rebase via `nogg worktree rebase`, `cd` into the worktree, restricted ending) | its launch prompt only | — |
 | Feature freeze (this repository) | one line in `AGENTS.md` | — |
@@ -96,13 +99,14 @@ rule, because `nogg bead context` quotes the first sentence of each rule from th
 | "Commit a Bead in several coherent steps, not as one commit at the end" | removed | Nothing reads it. `recover` finds a Bead's commits by the `[<id>]` token in `git log` (`scripts/lib/recover_cli.py`), however many there are. |
 | Evidence note "listing every commit SHA" | shortened to "close with an evidence note: the checks that ran and anything open" | No code parses the SHA list (`bead_checks.py`: "a note's text is never read for proof"). The `[<id>]` token links the commits. The evidence note itself stays: `t3-foundation` and the orchestration takeover requirement keep it. |
 | `progress:` breadcrumb | kept as one line | `nogg bead context` reads the newest `progress:` line (`scripts/lib/bead_context.py`, `newest_progress`). |
-| `Co-authored-by` trailer for a specialist's work | one line in `AGENTS.md` *Specialist delegation* and in the specialists skill | `commit-identity` "A specialist's contribution is credited via Co-authored-by" requires it. There is no Claude block left to hold it (Decision 11). |
 | `CLAUDE.md` "do not commit or push unless asked" and the `MEMORY.md` ban | removed | Decisions 1 and 2 |
 | The whole of `CLAUDE.md` (the import, *Lead Agent delegation*, *Claude commands and path rules*, *Build & Test*, *Architecture Overview*, *Conventions & Patterns*) | removed with the file | Decision 11 table |
 | "Standalone and follow-ups have none. Invalid mappings and oversized fast work fail." (hard rule 3) | removed | `nogg task-done` prints its own refusal and reason. |
 | Direct `bd` claim timeout paragraph (`autonomous.md`, `no-autonomous-claim.md`) | moved to the operating model, which already holds it | It describes a slow tracker, not a session's scope. |
 | Antigravity paragraph, multi-machine section, Orchestration Agent section of the shipped block | one line each in the block. Detail in `docs/using-with-antigravity.md`, the sessions skill and the orchestrator prompt | Only that runtime or role needs it. |
-| The five specialist boundary rules repeated in each of the six `.claude/agents/*.md` | kept, as five short lines each | Each Task-tool subagent loads only its own file. A Pi specialist gets the same rules from the extension (`PI_SPECIALIST_BOUNDARY`). |
+| The five specialist boundary rules repeated in each of the six `.claude/agents/*.md` | kept, as five short lines in `code-reviewer.md`, the one definition left (Decision 15) | Each Task-tool subagent loads only its own file. A Pi specialist gets the same rules from the extension (`PI_SPECIALIST_BOUNDARY`). |
+| Five specialists (`architect`, `ui-ux-designer`, `backend-engineer`, `frontend-engineer`, `test-runner`) and their mentions | removed | Product Owner, SPEC-1w216. The Lead does the work with three skills (Decisions 15 and 16). |
+| `Co-authored-by` trailer for a specialist's work | removed from `AGENTS.md`, the shipped block and `nogging-lead-workflow`; one line stays in `nogging-specialists` | `commit-identity` "A specialist's contribution is credited via Co-authored-by" still requires it. The code reviewer edits nothing, so its work is rarely part of a commit (Decision 15, Question 2). |
 
 Kept and unchanged in substance: the `openspec/` write guard, the commit and branch hooks, the
 command floor, the planning lock, the credential rule, `Test-Integrity`, independent review, the
@@ -123,7 +127,7 @@ grows to:
 | `planning.md`, `no-autonomous-claim.md`, `loop.md` | at most 40 lines each |
 | `.nogging/launch-prompts/orchestrator.md` | at most 100 lines and 6,500 bytes |
 | every `SKILL.md` under `templates/skills/`, `templates/antigravity/skills/`, `.agents/skills/` | at most 60 lines |
-| `.claude/agents/*.md` | at most 45 lines (the code reviewer's ten-item test-value checklist from `test-policy` needs room) |
+| `.claude/agents/*.md` | at most 45 lines (the code reviewer's ten-item test-value checklist from `test-policy` needs room); only `code-reviewer.md` remains (Decision 15) |
 | `.claude/commands/*.md`, `.codex/prompts/*.md`, `.pi/prompts/*.md` | at most 60 lines, `orchestrate.md` at most 100 |
 
 Each task adds the rows for the files it shrinks, so `develop` stays green. A file that still holds
@@ -189,15 +193,15 @@ do printf '%-45s %s\n' "$g" "$(cat $g | wc -w)"; done
 | `CLAUDE.md` | LIS-006 | 116 | 862 | 0 (deleted) |
 | shipped blocks (4 files, then 1) | LIS-006, LIS-002 | 368 | 3,199 | 850 |
 | launch prompts (5) | LIS-003 | 431 | 4,216 | 2,400 |
-| `templates/skills` (7, then 6) | LIS-004 | 547 | 4,302 | 2,700 |
+| `templates/skills` (7, then 6, then 9) | LIS-004, LIS-009 | 547 | 4,302 | 2,700, then 3,900 with the three new skills |
 | Antigravity skills (3) | LIS-004 | 250 | 1,801 | 900 |
 | `.agents/skills` (8, then 1) | LIS-004 | 1,342 | 10,551 | 500 |
-| `.claude/agents` (6) | LIS-005 | 331 | 3,403 | 2,000 |
+| `.claude/agents` (6, then 1) | LIS-008, LIS-005 | 331 | 3,403 | 550 |
 | `.claude/commands` (4) | LIS-005 | 515 | 4,151 | 1,900 |
 | `.codex/prompts` (4) | LIS-005 | 393 | 2,968 | 1,500 |
 | `.pi/prompts` (3) | LIS-005 | 306 | 2,267 | 1,000 |
 | `.claude/rules` (2) | — | 42 | 311 | 311 |
-| **Total** | | **4,837** | **39,750** | **about 14,900 (−62 %)** |
+| **Total** | | **4,837** | **39,750** | **about 14,650 (−63 %)** |
 
 TASK-LIS-001 adds at most 150 words in total. The launch prompts and the two `orchestrate.md`
 commands reach their "after" column only once TASK-T3R-010 removed their Console text: TASK-LIS-003
@@ -222,6 +226,11 @@ TASK-LIS-006, TASK-LIS-002 and TASK-LIS-004 each add their part under the 4.0 he
   An edited copy is kept and named. Run `openspec init` or `bd setup codex` to get the upstream
   skills back.
 - `doctor` no longer warns about a block that does not match the mode.
+- Only the `code-reviewer` specialist ships. `update` removes the unmodified `architect`,
+  `ui-ux-designer`, `backend-engineer`, `frontend-engineer` and `test-runner` definitions from
+  `.claude/agents/` and keeps an edited one, which no Nogging tool offers any more. Persona entries
+  for them in `.nogging/config.json` stay and do no harm. Three skills are new: `nogging-ui`,
+  `nogging-design-review` and `nogging-debugging` (TASK-LIS-008 and TASK-LIS-009).
 - Rules that changed: `nogg test bead` runs in CI. A Lead pushes its own branch and opens a pull
   request, and never self-merges. A one-Bead session stops on a blocking discovery. There is no
   commit line range and no SHA list in the evidence note.
@@ -240,9 +249,15 @@ the Console removal, which waits for a Product Owner answer.
 - TASK-LIS-003 and TASK-LIS-004 depend on TASK-LIS-002, which settles the home of each rule and
   installs the skills in every mode. They can run in parallel, and both add rows to the budget
   table, so the second rebases with `nogg worktree rebase`.
-- TASK-LIS-005 depends on TASK-LIS-003 and TASK-LIS-004: the `/plan` commands point to the
-  shortened planning skill and share pinned phrases with `planning.md`.
-- TASK-T3R-010 (SPEC-3b6we) now depends on TASK-LIS-005, the end of the chain, because it edits
+- TASK-LIS-008 (the five specialists go) depends on TASK-LIS-003 and TASK-LIS-004: it extends the
+  retired-file list that TASK-LIS-004 added and edits the shortened skills.
+- TASK-LIS-005 depends on TASK-LIS-008, as well as TASK-LIS-003 and TASK-LIS-004: the `/plan`
+  commands point to the shortened planning skill and share pinned phrases with `planning.md`, and
+  only the code reviewer is left to shorten.
+- TASK-LIS-009 (the three skills) depends on TASK-LIS-008, which removes the specialists the
+  skills replace and edits the same skill list in `AGENTS.md` and the block. It may run beside
+  TASK-LIS-005; both add budget rows, so the second rebases with `nogg worktree rebase`.
+- TASK-T3R-010 (SPEC-3b6we) now depends on TASK-LIS-005 and TASK-LIS-009, the ends of the chain, because it edits
   files that every LIS task after TASK-LIS-001 also edits: the launch prompts, both
   `orchestrate.md` commands, `docs/operating-model.md`, `docs/configuration.md`,
   `docs/agent-capabilities.md`, `README.md` and `CHANGELOG.md`. Its own item "remove the Console
@@ -251,8 +266,10 @@ the Console removal, which waits for a Product Owner answer.
 - Until TASK-T3R-010 runs, the LIS tasks leave every line about the Console, the dashboard, the
   Roadmap, the chat images or the Console-started Planner as it is.
 - Archive order: this change removes two requirements that `adaptive-ceremony` adds, and it
-  modifies one that `t3-foundation` adds. It is archived only after both of them. `t3-foundation`
-  is ready to archive today. `adaptive-ceremony` waits for TASK-CER-007.
+  modifies one that `t3-foundation` adds. It also modifies three `specialist-agents` requirements
+  that `pi-harness-parity` adds (Decision 17). It is archived only after all three. `t3-foundation`
+  is ready to archive today. `adaptive-ceremony` waits for TASK-CER-007, `pi-harness-parity` for
+  TASK-PIH-010.
 
 ## Decision 11: No CLAUDE.md, and AGENTS.md for Claude Code too
 
@@ -337,6 +354,96 @@ replaces every interim row of Decision 6 with its final limit, and records the w
 Decision 8 for every group. If a file is still over its final limit, the task shortens the lines
 that TASK-T3R-010 left. It adds no other rule.
 
+## Decision 15: Only the code reviewer stays
+
+The Product Owner chose variant 1 on SPEC-1w216. `.claude/agents/` keeps `code-reviewer.md` with
+its one responsibility, its tools (Read, Grep, Glob, Bash), the five boundary rules, the return
+format and the test-value checklist that `test-policy` "The code reviewer checks test value" pins.
+`architect.md`, `ui-ux-designer.md`, `backend-engineer.md`, `frontend-engineer.md` and
+`test-runner.md` are deleted for every runtime that ships them. What stays unchanged: the
+independent review before a merge (hard rule 7 and `branch-discipline`), the reviewer's checklist
+and boundary rules, every guard and hook, the `specialist:` role rules in the guards, and the
+`commit-identity` trailer rule.
+
+Readers found on 2026-12-23 at `8454141a`, and what TASK-LIS-008 does with each:
+
+| Reader | Change |
+| --- | --- |
+| `.claude/agents/*.md` (installed verbatim by `bin/lib/manifest.js`) | five files deleted; their paths join the retired-file list, decided by the installed manifest or the baselines in `bin/lib/baselines.js`, which stay as a historical table |
+| Pi `specialist` tool (`.pi/extensions/nogging-specialists.ts`: the stock roster, its writer and reader sets) and the roster copy and type check in `scripts/nogg` (the Pi launch snapshot, `session capabilities --agent pi`, `session launch --agent pi --role specialist:<type>`) | the stock roster is `code-reviewer` only; the writer bound stays for an entry that writes; a removed type refuses before any side effect and names `code-reviewer` |
+| `personas` in `.nogging/config.json` and `templates/nogging-config.json` (`architect`, `ux-reviewer`, `backend-engineer`, `frontend-engineer`, `test-runner`) | the five entries leave both files; `planner`, `lead`, `orchestrator`, `sync` and `code-reviewer` stay; an installed config keeps its entries |
+| `Co-authored-by` rule | stays in `commit-identity` and as one line in `nogging-specialists`; the lines in `AGENTS.md`, the block and `nogging-lead-workflow` go (Question 2) |
+| `templates/skills/nogging-specialists/SKILL.md` | the roster line names only the code reviewer; delegation becomes "ask the code reviewer"; the Codex, Pi and Antigravity lines stay (Decision 17) |
+| `AGENTS.md` and `templates/agents-block.md` | *Roles and sessions* says the Lead implements and may ask the code reviewer; the Claude Code note names the code reviewer |
+| `/plan` in `.claude/commands/`, `.codex/prompts/`, `.pi/prompts/` | the `architect` consult goes; the Planning Agent asks its own design questions in `/plan` and `planning-interview` |
+| `templates/antigravity/skills/nogging-plan/SKILL.md` | the `specialist:architect` example goes (text, so the freeze does not apply) |
+| docs: `docs/using-with-claude-code.md` (the table), `docs/using-with-pi.md` (roster and writers), `docs/operating-model.md` (steps 7 and 8 of the Lead flow), `docs/glossary.md`, `docs/configuration.md` (`personas`), `docs/agent-identities.md`, `docs/guide-diagrams.md`, `docs/vision-and-architecture.md`, `maintainers/public-guide-claims.md`, `maintainers/diagrams/communication-model.svg` | each names the code reviewer only; the lines that TASK-T3R-010 owns stay |
+| tests: `scripts/pi-specialists.test.mjs`, `scripts/pi-specialists.test.sh`, the stale-agent case in `scripts/cli.test.sh`, the Pi out-of-process cases | updated to `code-reviewer` and a fixture roster; a session test that uses `specialist:<type>` only as a role string stays, since the role is stage 4's |
+| no spec requires a UI specification | nothing to change; `frontend-engineer`'s "consume the designer's specification" leaves with the files |
+
+Not changed: the bench (`bench/tests/test_review_pack.py` strips `.claude/agents/architect.md` from
+a target's review pack, which a target may still hold), the archived changes and the acceptance
+reports, which are history.
+
+## Decision 16: Three short skills
+
+`nogging-ui`, `nogging-design-review` and `nogging-debugging` go under `templates/skills/`, so the
+installer puts them under `.claude/skills/` and `.agents/skills/` in every mode, as Decision 3 does
+for the others. Each is at most 60 lines, written for a Lead on one claimed Bead in Nogging's own
+words: the stages (`nogg test changed`, `nogg test commit`), the breadcrumb, the discovery and the
+evidence note. The `agent-instructions` requirement "The Lead has short skills for UI work, design
+review and debugging" lists what each holds.
+
+Sources, read as ideas only: superpowers `systematic-debugging` (MIT), Anthropic `frontend-design`
+and `webapp-testing` (Apache-2.0), OneRedOak `design-review` (MIT). The plan is to copy nothing, so
+`THIRD_PARTY_NOTICES.md` does not change. If a Lead copies a sentence after all, the same commit adds
+that project's notice there.
+
+The design review uses whatever browser or screenshot tool the session already has (a browser
+extension, a browser MCP server the user configured, or the project's own screenshot script). It
+installs nothing, so there is no new runtime dependency. Without such a tool, or when the app does
+not start, its report begins by saying so, the review is of the code only, the visual checks not
+made are listed, and no screen is described that was not seen. Screenshots go to a scratch
+directory, never into a commit.
+
+## Decision 17: What goes now, and what waits for stage 4
+
+Now (TASK-LIS-008): the five definition files, their installed copies, the Pi stock roster and its
+type check, the personas, and every instruction, skill, command and doc line that names them.
+
+Waits for stage 4 (sessions, backends, routing, usage of SPEC-9nrk5): `session launch --role
+specialist:<type>` for Claude Code, Codex and Antigravity, which takes any type and gives the
+session the generic specialist kickoff without reading a definition; the `specialist` group in
+`session list`, capacity and the board; the `specialist` key of `agent-routing`; the `specialist:`
+rules in the guards and the floor; and the out-of-process lines in `codex-onboarding`,
+`pi-onboarding` and the Tool notes. A launch with a removed type on those runtimes keeps today's
+behaviour until stage 4 decides the session model.
+
+Three `specialist-agents` requirements that `pi-harness-parity` adds named the six roster files,
+the `architect` example and the three writers. This change modifies them, so it archives after
+`pi-harness-parity` (Decision 10).
+
+## Decision 18: Tasks for the third brief
+
+TASK-LIS-005 was not started. It stays the shortening task, now for one definition and the
+commands, and it also fixes "alongside `openspec-explore`" in the three `plan.md` files. The
+removal is TASK-LIS-008 and the skills are TASK-LIS-009, so each stays inside the Bead range or
+names why not. TASK-LIS-008 runs first, so TASK-LIS-005 does not shorten files that are about to
+go.
+
+## Open questions
+
+Each has a default that the tasks follow unless the Product Owner answers otherwise.
+
+1. **Skill names.** Default: `nogging-ui`, `nogging-design-review`, `nogging-debugging`. The
+   `nogging-` prefix keeps them apart from a same-named skill a user installs from elsewhere.
+2. **The `Co-authored-by` line.** Default: one line in `nogging-specialists` only, because the code
+   reviewer edits nothing. The rule itself stays in `commit-identity`.
+3. **Removed types on Claude Code, Codex and Antigravity sessions.** Default: no new refusal now;
+   stage 4 decides (Decision 17). Pi refuses already, because its roster check exists.
+4. **Persona entries in installed configs.** Default: kept, because `.nogging/config.json` belongs
+   to the target and an unused persona does no harm.
+
 ## Recorded deviations from the brief
 
 1. **File overlap for the first task.** The brief asks for no file overlap with
@@ -353,7 +460,9 @@ that TASK-T3R-010 left. It adds no other rule.
 4. **`pi-onboarding` "Pi discovers the shipped skills"** (added by the open `pi-harness-parity`)
    says "the lean agents block SHALL describe this discovery". This change does not modify it, to
    avoid a second archive-order dependency. The one block describes skill discovery, so the intent
-   holds. A later planning session aligns the wording when `pi-harness-parity` archives.
+   holds. A later planning session aligns the wording when `pi-harness-parity` archives. The third
+   brief made a dependency on `pi-harness-parity` unavoidable (Decision 17), but this requirement
+   still stays out of scope.
 5. **One new task, TASK-LIS-006, rather than folding the second brief into TASK-LIS-002.** The
    brief allows a new task. The installer migration, the shadowing fix, the bd rule and the check
    of the undocumented cases would push TASK-LIS-002 well above its estimate, and the check must
