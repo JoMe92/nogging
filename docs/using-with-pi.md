@@ -219,8 +219,9 @@ the Console. `session-launch` starts no broker and gives Pi no search socket.
 The search key you may have stored (`~/.config/nogging/pi-search.key` by default) is your own
 provider credential, not a Nogging secret. Nothing reads, copies or deletes it any more, and it is
 no longer used: delete it yourself when you want it gone. The Pi guard still refuses a tool call
-that names the file, so a session cannot read it. `NOGG_PLANNER_BRAVE_API_KEY` and
-`NOGG_PI_SEARCH_KEY_FILE` have no effect.
+that names the file, so a session cannot read it. `NOGG_PI_SEARCH_KEY_FILE` still matters in one
+way only: the guard reads it to learn which key file to close, so set it if your key lives elsewhere.
+`NOGG_PLANNER_BRAVE_API_KEY` has no effect.
 
 ## Reading a public GitHub repository — `github_repo_read`
 
