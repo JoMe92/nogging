@@ -124,8 +124,6 @@ for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony comm
                                ['scripts/lib/doctor_cli.py', 'the doctor command'],
                                ['scripts/lib/recover_cli.py', 'the recover command'],
                                ['scripts/lib/console_sources_cli.py', 'the Console readers'],
-                               ['scripts/lib/evidence_roadmap_cli.py', 'the evidence and roadmap commands'],
-                               ['scripts/lib/console_send_cli.py', 'the ticket chat-send verb and the image copies'],
                                ['scripts/lib/console_watch_transport.py', 'the live watch transport'],
                                ['scripts/lib/console_watch_diff.py', 'the live watch comparison'],
                                ['scripts/lib/console_watch_sources.py', 'the live watch input reads'],
@@ -147,7 +145,6 @@ for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony comm
                                ['scripts/lib/console_chat_display.py', 'the chat display sanitization'],
                                ['scripts/lib/console_chat_sender.py', 'the chat sender and paste rule'],
                                ['scripts/lib/console_chat_images.py', 'the chat inline-image removal'],
-                               ['scripts/lib/console_chat_image_copy.py', 'the worktree image copy for Planners and Leads'],
                                ['scripts/lib/console_chat_lines.py', 'the chat transcript line processing'],
                                ['scripts/lib/console_chat_adapters.py', 'the chat runtime row adapters'],
                                ['scripts/lib/console_attention_sessions.py', 'the attention session reader']]) {
@@ -175,8 +172,14 @@ for (const type of REMOVED_SPECIALISTS) {
     throw new Error(`update must retire an installed .claude/agents/${type}.md`);
   }
 }
-if (!manifest.verbatim.includes('scripts/lib/dashboard_retired.py')) {
-  throw new Error('scripts/lib/dashboard_retired.py must ship with init and update');
+// t3-remove-console (TASK-T3R-008): no ticket, Roadmap, evidence, chat-send or dashboard command module ships.
+for (const gone of ['dashboard_retired', 'ticket_cli', 'evidence_roadmap_cli', 'console_send_cli', 'planner_transfer',
+                    'console_chat_image_copy', 'console_ticket', 'console_ticket_board', 'console_ticket_grants',
+                    'console_ticket_review', 'console_ticket_settings']) {
+  const file = `scripts/lib/${gone}.py`;
+  if (manifest.verbatim.includes(file) || packed.has(file)) {
+    throw new Error(`${file} was removed and must not ship`);
+  }
 }
 if (manifest.verbatim.includes('scripts/lib/dashboard_service.py') ||
     manifest.verbatimDirs.some(item => item.from === 'scripts/dashboard')) {

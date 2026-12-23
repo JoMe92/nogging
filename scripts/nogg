@@ -923,7 +923,7 @@ def show_discoveries(ids):
 def planning_locks():
     """The canonical locks directory of the current ROOT, found at the moment of use.
 
-    The planning lock, the sentinel and the Console ticket locks live in the
+    The planning lock and the sentinel live in the
     main checkout's `.nogging/locks`. Nothing is fixed at load, so a caller
     that repoints ROOT (an in-process test) never reaches another repository."""
     try:
@@ -2352,7 +2352,7 @@ def bead_write_cmd(args):
 
 
 # `bead checks` (bead_cli). Delegates stay for the names `bead context`, `bead handoff` and the
-# Console ticket page reach.
+# read interface's reach.
 def bead_checks_module():
     return _bead_cli().bead_checks_module(WORKTREE_HOST)
 
@@ -6530,37 +6530,10 @@ def require_usage_drain_authority():
     return _token_usage_cli().require_usage_drain_authority(WORKTREE_HOST)
 def usage_drain_command(args):
     return _token_usage_cli().usage_drain_command(WORKTREE_HOST, args)
-def dashboard_secret_path():
-    return ORCHESTRATOR_HOME / ".nogging/state/dashboard/secret"
-def dashboard_retired_module():
-    dashboard_retired = _lib_import("dashboard_retired")
-    return dashboard_retired
 def operator_terminal_module():
     """The operator-terminal proof and secret mode check shared by CLI callers."""
     operator_terminal = _lib_import("operator_terminal")
     return operator_terminal
-def dashboard_retired_paths():
-    config = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return dashboard_retired_module().Paths(state=dashboard_secret_path().parent,
-                                            unit_dir=Path(config) / "systemd/user",
-                                            slug=orchestrator_slug())
-def dashboard_caller(purpose, *, terminal=True):
-    """What this process proves about itself for a dashboard service step. The
-    operator-terminal test runs only when no session claims the caller."""
-    records = [rec for _, rec in session_records(orchestrator_sessions_dir())]
-    try:
-        session, error = calling_session_record(records, purpose=purpose), None
-    except RuntimeError as exc:
-        session, error = None, str(exc)
-    refusal = None
-    if terminal and session is None and error is None:
-        refusal = operator_terminal_refusal(records)
-    try:
-        stdout_tty = os.isatty(1)
-    except OSError:
-        stdout_tty = False
-    return {"refusal": refusal, "session": session, "session_error": error,
-            "stdout_tty": stdout_tty}
 def read_login_cgroup(path=Path("/proc/self/cgroup"), systemd=Path("/run/systemd/system")):
     """Compatibility wrapper; the cgroup reader lives in operator_terminal."""
     return operator_terminal_module().read_login_cgroup(path, systemd)
@@ -6667,32 +6640,6 @@ def console_gh_pr_view(number, timeout):
     return console_sources_module().console_gh_pr_view(WORKTREE_HOST, number, timeout)
 
 
-def evidence_roadmap_module():
-    try:
-        return _lib_import("evidence_roadmap_cli")
-    except ModuleNotFoundError as exc:
-        if exc.name != "evidence_roadmap_cli":
-            raise
-        raise RuntimeError("scripts/lib/evidence_roadmap_cli.py is not installed beside scripts/nogg; "
-                           "reinstall Nogging to get the evidence and roadmap commands") from exc
-
-
-def console_evidence_add(args):
-    return evidence_roadmap_module().console_evidence_add(WORKTREE_HOST, args)
-
-
-def console_roadmap_command(args):
-    return evidence_roadmap_module().console_roadmap_command(WORKTREE_HOST, args)
-
-
-def _roadmap_plan_writes(actor, key=None):
-    return evidence_roadmap_module()._roadmap_plan_writes(WORKTREE_HOST, actor, key=key)
-
-
-def _roadmap_plan_locked(write):
-    return evidence_roadmap_module()._roadmap_plan_locked(WORKTREE_HOST, write)
-
-
 AUTOMATION_STATE = ".nogging/state/automation"
 
 
@@ -6701,18 +6648,15 @@ def console_automation_signing(create):
 
 
 CONSOLE_RESPONSES = ".nogging/state/console/responses"
-RESPONSES_KEEP_DAYS = 30        # an answer is swept this long after its last change
-RESPONSES_SWEPT = 200           # files looked at per sweep
 
 
 def _question_task(bead):
     """The OpenSpec task a Bead maps, from its labels; None when Beads cannot say."""
-    import console_ticket as ct
     if not isinstance(bead, str) or not bead:
         return None
     try:
         doc = console_ticket_bead(bead)
-    except ct.Refused:
+    except BeadsUnavailable:
         return None
     labels = doc.get("labels") if isinstance(doc, dict) else None
     tasks = [label[len("openspec:task:"):] for label in labels or []
@@ -6753,45 +6697,6 @@ def console_question(api, name, signals, *, task=True):
     return rec, events, view
 
 
-
-
-def console_sweep_receipts(directory, now_fn):
-    """Remove old receipts under their issue lock; retain lock inodes and bound the scan."""
-    import itertools
-    import stat as stat_module
-    cutoff = now_fn().timestamp() - RESPONSES_KEEP_DAYS * 86400
-    for path in itertools.islice(directory.iterdir(), RESPONSES_SWEPT):
-        try:
-            info = path.lstat()
-            if not stat_module.S_ISREG(info.st_mode) or info.st_mtime >= cutoff:
-                continue
-            if path.suffix != ".json":
-                continue
-            import console_receipts as store
-            issue = path.name[:-len(".json")]
-            if not store.ISSUE.fullmatch(issue):
-                continue
-            lock_path = directory / f"{issue}.lock"
-            fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-            try:
-                try:
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    continue
-                current = path.lstat()
-                opened = os.fstat(fd)
-                if (stat_module.S_ISREG(current.st_mode) and current.st_mtime < cutoff
-                        and (current.st_dev, current.st_ino) == (info.st_dev, info.st_ino)
-                        and stat_module.S_ISREG(opened.st_mode)):
-                    path.unlink()
-            finally:
-                os.close(fd)
-        except OSError:
-            continue
-
-
-
-
 def console_intervention_snapshot(api, name, records, signals):
     """(record, preview) for a bounded intervention; never exposes a worktree path or owner value."""
     import hashlib
@@ -6821,97 +6726,6 @@ def console_intervention_snapshot(api, name, records, signals):
             pass
     owner_known = intervention.owner_matches(record.get("owner"), owner_identity()) and checkout is not None
     return record, intervention.preview(record, live=live, owner_known=owner_known, dirty=dirty, task=task)
-
-
-
-
-class _AnswerAttempt:
-    """One answer's receipt in the private store: the kickoff attempt's contract (`begin` just
-    before the transport's first effect, `retract` when nothing was accepted, `record` for the
-    transport's own evidence). `begin` first checks the target again under the delivery lock, so
-    an answer never reaches a session whose question or launch changed while it waited."""
-
-    def __init__(self, directory, issue, receipt, recheck):
-        self.directory, self.issue, self.record, self.recheck = directory, issue, receipt, recheck
-        self.begun = False
-
-    def begin(self, source=None):
-        import console_receipts as store
-        self.recheck()
-        if source:
-            self.record["receipt_source"] = source   # opaque offsets, never transcript text
-        self.record.update(state="pending", attempted_at=now(), updated_at=now())
-        store.write(self.directory, self.issue, self.record)
-        self.begun = True
-
-    def retract(self):
-        import console_receipts as store
-        if self.begun:
-            store.remove(self.directory, self.issue)
-            self.begun = False
-
-    def finish(self, state, route=None):
-        import console_receipts as store
-        self.record.update(state=state, updated_at=now(),
-                           route=route.split(":")[0] if isinstance(route, str) else self.record.get("route"))
-        store.write(self.directory, self.issue, self.record)
-
-
-def _answer_reconciled(name, directory, issue, prior, events, message):
-    """A repeat of an answer already attempted: its outcome from the transport's own evidence of
-    it (Pi's acknowledgement of its message id, Codex's receipt of this exact message from the
-    recorded offsets), never from some later turn and never by sending it again."""
-    import console_decision as cd
-    import console_receipts as store
-    state = cd.reconcile(prior, events)
-    if state == "unknown" and isinstance(prior.get("receipt_source"), dict) and prior.get("route") != "pane":
-        try:
-            receipt, _snapshot = _scan_codex_receipt(
-                codex_delivery_module().restore_snapshot(prior["receipt_source"]), message)
-        except Exception:
-            receipt = None
-        if receipt:
-            state = "started"
-    pi_id = prior.get("pi_message_id")
-    if state in ("unknown", "queued") and isinstance(pi_id, str) and pi_inbox_module().ID_RE.fullmatch(pi_id):
-        mod = pi_inbox_module()
-        outcome = mod.recheck(mod.InboxFiles(mod.inbox_dir(load_session(name)[0], name)), pi_id)
-        if outcome is not None and outcome.status == "delivered":
-            state = "queued" if outcome.detail == "queued" and state != "started" else "started"
-        elif outcome is not None and outcome.status in ("withdrawn", "rejected"):
-            store.remove(directory, issue)   # it never reached Pi: the next answer starts fresh
-            raise cd.Refused("not_delivered", f"the earlier answer never reached Pi ({mod.describe(outcome)}); "
-                                              "nothing was sent now. Answer again to send it")
-    if state != prior.get("state"):
-        store.write(directory, issue, dict(prior, state=state, updated_at=now()))
-    return state
-
-
-def console_send_module_cli():
-    """Import scripts/lib/console_send_cli.py, the `chat-send`, `answer` and `intervene` verbs and
-    the image-copy helpers (TASK-AKJ-003, TASK-AKJ-004). A missing module fails only these verbs, naming the module."""
-    try:
-        return _lib_import("console_send_cli")
-    except ModuleNotFoundError as exc:
-        if exc.name != "console_send_cli":
-            raise
-        raise RuntimeError("scripts/lib/console_send_cli.py is not installed beside scripts/nogg; "
-                           "reinstall Nogging to get the nogg ticket chat-send, answer and intervene verbs") from None
-# Thin delegates: ticket_cli, the stop path and the tests reach these through scripts/nogg.
-def console_ticket_answer(api, args, grant, via, now_fn):
-    return console_send_module_cli().console_ticket_answer(WORKTREE_HOST, api, args, grant, via, now_fn)
-def console_ticket_intervene(api, args, grant, now_fn):
-    return console_send_module_cli().console_ticket_intervene(WORKTREE_HOST, api, args, grant, now_fn)
-def console_ticket_chat_send(args, grant, now_fn, stdin=None):
-    return console_send_module_cli().console_ticket_chat_send(WORKTREE_HOST, args, grant, now_fn, stdin)
-def console_agent_image_copies(record, images, cs):
-    return console_send_module_cli().console_agent_image_copies(WORKTREE_HOST, record, images, cs)
-def session_stop_clear_image_copies(rec):
-    try:
-        module = console_send_module_cli()
-    except RuntimeError:
-        return
-    return module.session_stop_clear_image_copies(WORKTREE_HOST, rec)
 
 
 def console_usage_data(now_fn):
@@ -6951,8 +6765,7 @@ def installed_nogging_version():
 def console_caller_facts(records):
     """The facts of the Console caller class (nogging-console Decision 12): the record
     that process ancestry proved, the operator-terminal refusal, and whether the proof
-    failed. `nogg api caller` and the `nogg ticket` gate both decide from these, so the
-    two can never disagree about who is calling."""
+    failed. `nogg api caller` decides from these."""
     proof_failed = False
     try:
         session = calling_session_record(records, purpose="Console API caller")
@@ -6966,32 +6779,12 @@ def console_caller_facts(records):
         # is no identity: class `unknown`, never `operator` (design Decision 12).
         session, proof_failed = None, True
     return session, operator_terminal_refusal(records), proof_failed
-def ticket_module_cli():
-    """Import scripts/lib/ticket_cli.py, the board, plan and release verbs of `nogg ticket`. Only
-    `nogg ticket` loads it, so no other command compiles it (TASK-AIG-005)."""
-    try:
-        return _lib_import("ticket_cli")
-    except ModuleNotFoundError as exc:
-        if exc.name != "ticket_cli":
-            raise
-        raise RuntimeError("scripts/lib/ticket_cli.py is not installed beside scripts/nogg; "
-                           "reinstall Nogging to get the nogg ticket verbs") from None
-# Thin delegates: the tests reach these through scripts/nogg; the host looks every helper up here.
-def console_ticket_command(args):
-    try:
-        module = ticket_module_cli()
-    except RuntimeError as exc:
-        # Still one JSON envelope for the Console, naming the missing module.
-        now_fn = lambda: dt.datetime.now(dt.timezone.utc)
-        print(json.dumps(console_api_modules().envelope(None, error={"code": "source_error", "message": str(exc)},
-                                                        now=now_fn), ensure_ascii=False))
-        return 1
-    return module.console_ticket_command(WORKTREE_HOST, args)
-def console_ticket_create(args, grant, via, now_fn):
-    return ticket_module_cli().console_ticket_create(WORKTREE_HOST, args, grant, via, now_fn)
+class BeadsUnavailable(RuntimeError):
+    """A read-only `bd` call the read interface made did not answer."""
+
 
 def _ticket_bd(*args, readonly=False, timeout=60):
-    """One `bd` call for `nogg ticket` in the canonical checkout, Dolt auto-start off."""
+    """One read-only `bd` call in the canonical checkout, Dolt auto-start off."""
     command = CFG["beads_command"]
     command = shlex.split(command) if isinstance(command, str) else list(command)
     env = {**os.environ, "BEADS_DOLT_AUTO_START": "0", "GIT_OPTIONAL_LOCKS": "0", "DOLT_DISABLE_EVENT_FLUSH": "1"}
@@ -7003,32 +6796,29 @@ def _ticket_bd(*args, readonly=False, timeout=60):
 def console_ticket_bead(ticket):
     """The ticket as `bd show --json` prints it; None for an unknown id. A Beads failure is
     `beads_unavailable`, never a guess."""
-    import console_ticket as ct
     try:
         done = _ticket_bd("show", ticket, "--json", readonly=True, timeout=30)
         doc = json.loads(done.stdout or "null")
     except (OSError, subprocess.TimeoutExpired, ValueError):
-        raise ct.Refused("beads_unavailable", "Beads did not answer") from None
+        raise BeadsUnavailable("Beads did not answer") from None
     if done.returncode:
         if isinstance(doc, dict) and "no issue" in str(doc.get("error", "")):
             return None
-        raise ct.Refused("beads_unavailable", "Beads did not answer")
+        raise BeadsUnavailable("Beads did not answer")
     if isinstance(doc, list):
         doc = doc[0] if len(doc) == 1 else None
     return doc if isinstance(doc, dict) else None
 
 
-
 def _ticket_bd_json(*args):
-    """A read-only `bd ... --json` answer for `nogg ticket`; a failure is `beads_unavailable`."""
-    import console_ticket as ct
+    """A read-only `bd ... --json` answer; a failure is `BeadsUnavailable`."""
     try:
         done = _ticket_bd(*args, "--json", readonly=True, timeout=30)
         if done.returncode:
-            raise ct.Refused("beads_unavailable", "Beads did not answer")
+            raise BeadsUnavailable("Beads did not answer")
         doc = json.loads(done.stdout or "null")
     except (OSError, subprocess.TimeoutExpired, ValueError):
-        raise ct.Refused("beads_unavailable", "Beads did not answer") from None
+        raise BeadsUnavailable("Beads did not answer") from None
     if isinstance(doc, dict):
         doc = doc.get("issues", [doc])
     return [row for row in doc if isinstance(row, dict)] if isinstance(doc, list) else []
@@ -7068,29 +6858,6 @@ def console_api_command(verb, name=None, lines=None, extra=None, cursor=None, be
                          ensure_ascii=False))
         return 1
     return module.console_api_command(verb, name, lines, extra, cursor, before, message)
-def dashboard_command(args):
-    """Keep the old command as a safe migration path and nothing more."""
-    command = getattr(args, "dashboard_command", None)
-    action = getattr(args, "service_action", None)
-    module = dashboard_retired_module()
-    paths = dashboard_retired_paths()
-    host = module.Host()
-    if command == "service" and action == "disable":
-        try:
-            return module.disable(paths, host, dashboard_caller("disabling the dashboard service"),
-                                  out=sys.stdout)
-        except module.Refused as exc:
-            print(f"nogg: {exc}", file=sys.stderr)
-            sys.exit(exc.code)
-    if command == "service" and action == "run":
-        print("nogg: the dashboard service is retired; the Dashboard page is in the Console.", file=sys.stderr)
-        sys.exit(module.EX_CONFIG)
-    if command == "service" and action is None:
-        return module.status(paths, host, out=sys.stdout)
-    if command == "status":
-        return module.status(paths, host, out=sys.stdout)
-    print("The dashboard is now the Console's Dashboard page; run `nogg console` and open `#/dashboard`.")
-    sys.exit(2)
 COMPLEXITY_VOCABULARY_VERSION = "1"   # routine/standard/complex + unknown, Product Owner confirmed
 def complexity_snapshot(tier, explicit):
     """(complexity, source) for usage attribution. An explicit --complexity that
@@ -9662,7 +9429,6 @@ def session_stop(name, reason, expected_instance=None):
     transition(path, rec, "stopped", exit_reason=(reason or "stopped by operator"),
                usage_monotonic_end_ms=monotonic_ms(), usage_end_boot_id=boot_id())
     print(f"stopped {name} (reason: {rec['exit_reason']})")
-    session_stop_clear_image_copies(rec)                  # never fails the stop
     collect_session_usage([rec], budget=0)                # spool-only final flush; never fails the stop
 def session_attach(name, read_only):
     """Attach the operator's terminal to a managed tmux session. This is the
@@ -13897,33 +13663,6 @@ def tool_on_path(name):
     return shutil.which(name) is not None
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def validate_change(change):
     """`nogg validate <change>`: only what decides whether that live change can
     be materialized and worked. No host check, no file written (not even the
@@ -13969,11 +13708,6 @@ def validate_change(change):
     if not fails:
         print(f"OK  {change}: nothing about this change fails")
     return 1 if fails else 0
-
-
-
-
-
 
 
 def doctor_module_cli():
@@ -14299,29 +14033,6 @@ def main():
     tusy.add_argument("--json", action="store_true")
     tust = tusub.add_parser("status", help="usage store, collection and sync freshness")
     tust.add_argument("--json", action="store_true")
-    dash = sub.add_parser("dashboard", help="serve the read-only web dashboard in the foreground")
-    dash.add_argument("--bind", default="127.0.0.1",
-                      help="literal private address to listen on (default: 127.0.0.1); see --list-binds")
-    dash.add_argument("--port", type=int, default=None, help="TCP port (default: 8742); never chosen silently")
-    dash.add_argument("--allow-host", action="append", default=[], metavar="HOST[:PORT]",
-                      help="also answer this exact Host value (repeatable)")
-    dash.add_argument("--list-binds", action="store_true", help="print this host's eligible addresses and exit")
-    dash.add_argument("--rotate-token", action="store_true",
-                      help="replace the access secret, ending every browser session, and exit")
-    dash_sub = dash.add_subparsers(dest="dashboard_command")
-    dash_sub.add_parser("status", help="print the consent, the unit's state, the running service and the last "
-                        "audit events; writes nothing")
-    dash_sub.add_parser("pair", help="print a one-time pairing link from the running service (the operator on a "
-                        "terminal, or the Orchestration Agent)")
-    dsvc = dash_sub.add_parser("service", help="the consented user service (enable once on a login terminal)")
-    dsvc_sub = dsvc.add_subparsers(dest="service_action", required=True)
-    dse = dsvc_sub.add_parser("enable", help="record the operator's consent and enable the user unit")
-    dse.add_argument("--bind", dest="service_bind", required=True, help="literal private address to serve on")
-    dse.add_argument("--port", dest="service_port", type=int, default=None, help="TCP port (default: 8742)")
-    dse.add_argument("--allow-host", dest="service_allow_host", action="append", default=[], metavar="HOST[:PORT]",
-                     help="also answer this exact Host value (repeatable)")
-    dsvc_sub.add_parser("disable", help="stop, disable and remove the unit and the consent")
-    dsvc_sub.add_parser("run", help="what the unit runs; refused anywhere else")
     api_parser = sub.add_parser("api", help="read-only, versioned JSON interface for the Nogging Console")
     api_parser.add_argument("verb")
     api_parser.add_argument("name", nargs="?", help="session name for session, output, question and intervention verbs; ticket id for ticket; change name for plan; Bead id for diff")
@@ -14377,174 +14088,6 @@ def main():
                                   "(from the main checkout)")
     preturn.add_argument("brief_bead")
     preturn.add_argument("--file", required=True, help="return text file, or - for standard input")
-    evidence_parser = sub.add_parser("evidence", help="a ticket Lead's summary and screenshots (its Lead or the operator)")
-    evidence_sub = evidence_parser.add_subparsers(dest="evidence_action", required=True)
-    eadd = evidence_sub.add_parser("add", help="store a summary and screenshots for a Bead")
-    eadd.add_argument("--bead", required=True, help="the Bead the evidence belongs to")
-    eadd.add_argument("--summary-file", dest="summary_file", default=None, help="UTF-8 text, at most 16 KiB")
-    eadd.add_argument("--screenshot", action="append", default=[], help="PNG, JPEG or WebP, at most 5 MiB (repeatable)")
-    eadd.add_argument("--criterion-ref", default=None, help="exact approved criterion id from the Reviews checklist")
-    eadd.add_argument("--tested-revision", default=None, help="full commit SHA the linked evidence tested")
-    eadd.add_argument("--criterion-result", choices=("passed", "failed"), default=None,
-                      help="result for this criterion reference")
-    roadmap_parser = sub.add_parser("roadmap", help="the order of work on the Roadmap: recorded conflicts between changes")
-    roadmap_sub = roadmap_parser.add_subparsers(dest="roadmap_area", required=True)
-    conflict_parser = roadmap_sub.add_parser("conflict", help="two changes that must not run in parallel (operator and planning sessions)")
-    conflict_sub = conflict_parser.add_subparsers(dest="conflict_action", required=True)
-    cfadd = conflict_sub.add_parser("add", help="record a conflict between two changes")
-    cfadd.add_argument("a")
-    cfadd.add_argument("b")
-    cfadd.add_argument("--reason", default=None, help="why, as text: at most 200 characters, no person's name")
-    cfrem = conflict_sub.add_parser("remove", help="remove a recorded conflict")
-    cfrem.add_argument("a")
-    cfrem.add_argument("b")
-    conflict_sub.add_parser("list", help="list the recorded conflicts (read only)")
-    ticket_parser = sub.add_parser("ticket", help="Console ticket writes: the operator or a single-use Console grant")
-    ticket_sub = ticket_parser.add_subparsers(dest="verb", required=True)
-    tplan = ticket_sub.add_parser("plan", help="hand a human ticket to a planner")
-    tplan.add_argument("ticket")
-    tplan.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
-    trel = ticket_sub.add_parser("release", help="release a ticket's plan and start Leads within the cap")
-    trel.add_argument("ticket")
-    trel.add_argument("--plan-commit", dest="plan_commit", default=None, help="the plan commit the Product Owner saw")
-    trel.add_argument("--tasks", default=None,
-                      help="a bounded release: the comma-separated task ids of the plan to start (default: the recorded "
-                           "scope, else the whole plan)")
-    trel.add_argument("--access", default=None, choices=("default", "full-access"),
-                      help="the Lead access profile this scope was confirmed with (default: console.lead_access)")
-    trel.add_argument("--max-leads", dest="max_leads", default=None, type=int,
-                      help="the Lead cap this scope was confirmed with (default: console.max_leads)")
-    trel.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
-    tcreate = ticket_sub.add_parser("create", help="create a human ticket (the operator or a Console grant)")
-    tcreate.add_argument("--title", default=None, help="one line, 1 to 200 characters")
-    tcreate.add_argument("--description-file", dest="description_file", default=None,
-                         help="UTF-8 text, at most 8 KiB")
-    tcreate.add_argument("--type", default=None, help="feature, bug, task, chore or epic (default task)")
-    tcreate.add_argument("--priority", default=None, help="0 to 4 (default 2)")
-    tcreate.add_argument("--key", default=None, help="an idempotency key: a repeat creates nothing")
-    tcreate.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
-    tmove = ticket_sub.add_parser("move", help="set a human ticket aside, bring it back, drop or reopen it")
-    tmove.add_argument("ticket")
-    tmove.add_argument("--to", default=None, help="open, deferred or closed")
-    tmove.add_argument("--reason-file", dest="reason_file", default=None,
-                       help="a drop's reason: UTF-8 text, 1 to 1024 bytes")
-    tmove.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
-    torder = ticket_sub.add_parser("order", help="place a human ticket in its column and set its priority")
-    torder.add_argument("ticket")
-    tplace = torder.add_mutually_exclusive_group()
-    tplace.add_argument("--top", action="store_true", help="first in its column: the next ticket")
-    tplace.add_argument("--bottom", action="store_true", help="last in its column")
-    tplace.add_argument("--before", default=None, metavar="ID", help="just before another ticket of the column")
-    tplace.add_argument("--after", default=None, metavar="ID", help="just after another ticket of the column")
-    torder.add_argument("--priority", default=None, help="0 to 4")
-    torder.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
-    taccept = ticket_sub.add_parser("accept", help="accept a ticket's result; signs nothing (the operator or a Console grant)")
-    taccept.add_argument("ticket")
-    taccept.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
-    treject = ticket_sub.add_parser("reject", help="reject a ticket's result with a note (the operator or a Console grant)")
-    treject.add_argument("ticket")
-    treject.add_argument("--note-file", dest="note_file", default=None, help="UTF-8 text, 1 to 4096 bytes")
-    treject.add_argument("--return-path", choices=("later", "planner", "leads"), default=None,
-                         help="record the selected destination of a rejection")
-    treject.add_argument("--key", default=None, help="an idempotency key: a retry with it writes one note")
-    treject.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
-    trework = ticket_sub.add_parser("rework", help="send a rejected result back to the Leads as one rework Bead "
-                                    "(the operator or a Console grant)")
-    trework.add_argument("ticket")
-    trework.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
-    tsettings = ticket_sub.add_parser("settings", help="request a model or effort change for one tier and harness "
-                                      "as one settings Bead (the operator or a Console grant)")
-    tsettings.add_argument("--tier", default=None, help="routine, standard or complex")
-    tsettings.add_argument("--agent", default=None, help="claude or codex")
-    tsettings.add_argument("--model", default=None, help="a model name, or `table` to use the table's again")
-    tsettings.add_argument("--effort", default=None, help="an effort of the agent, or `table` to use the table's again")
-    tsettings.add_argument("--start-lead", dest="start_lead", action="store_true",
-                           help="also start one Lead on the settings Bead within console.max_leads")
-    tsettings.add_argument("--key", default=None, help="an idempotency key")
-    tsettings.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
-    troadmap = ticket_sub.add_parser("roadmap", help="move a change on the Roadmap's order of work "
-                                     "(the operator or a Console grant)")
-    troadmap.add_argument("--change", default=None, help="the open change to move, kebab case")
-    tstep = troadmap.add_mutually_exclusive_group()
-    tstep.add_argument("--join", default=None, metavar="N", help="run it in parallel with step N")
-    tstep.add_argument("--before", default=None, metavar="N", help="a new step just before step N")
-    tstep.add_argument("--after", default=None, metavar="N", help="a new step just after step N")
-    troadmap.add_argument("--version", dest="plan_version", default=None, metavar="V",
-                          help="the plan version the order was read at (nogg api roadmap: order.version)")
-    troadmap.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
-    tqueue = ticket_sub.add_parser("queue", help="adopt a roadmap revision for the execution queue, or order an "
-                                   "eligible change among its peers (the operator or a Console grant)")
-    tqop = tqueue.add_mutually_exclusive_group()
-    tqop.add_argument("--adopt", default=None, metavar="V", help="adopt the roadmap's order at plan version V")
-    tqop.add_argument("--move", default=None, metavar="CHANGE", help="the eligible change to place")
-    tqpos = tqueue.add_mutually_exclusive_group()
-    tqpos.add_argument("--top", action="store_true", help="first among its eligible peers")
-    tqpos.add_argument("--before", default=None, metavar="CHANGE", help="just before that eligible peer")
-    tqpos.add_argument("--after", default=None, metavar="CHANGE", help="just after that eligible peer")
-    tqueue.add_argument("--version", dest="queue_version", default=None, metavar="V",
-                        help="the queue version it was read at (nogg api roadmap: queue.version)")
-    tqueue.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
-    tauto = ticket_sub.add_parser("automation", help="set the automation policy, pause or resume automatic "
-                                  "starts, or enrol or withdraw one released ticket (the operator or a Console grant)")
-    taop = tauto.add_mutually_exclusive_group()
-    taop.add_argument("--policy-file", dest="policy_file", default=None, metavar="FILE",
-                      help="replace the whole policy with this JSON object (nogg api roadmap: automation.policy)")
-    taop.add_argument("--pause", dest="auto_pause", action="store_true", help="pause new automatic starts")
-    taop.add_argument("--resume", dest="auto_resume", action="store_true", help="resume automatic starts")
-    taop.add_argument("--enrol", dest="auto_enrol", default=None, metavar="TICKET",
-                      help="enrol this released ticket's exact scope for automatic starts")
-    taop.add_argument("--withdraw", dest="auto_withdraw", default=None, metavar="TICKET",
-                      help="withdraw this ticket's enrolment")
-    tauto.add_argument("--reason", dest="auto_reason", default=None, help="why starts are paused (with --pause)")
-    tauto.add_argument("--digest", dest="auto_digest", default=None,
-                       help="the release scope digest the enrolment binds (nogg api ticket: release scope digest)")
-    tauto.add_argument("--version", dest="automation_version", default=None, metavar="V",
-                       help="the automation version it was read at (nogg api roadmap: automation.version)")
-    tauto.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
-    tanswer = ticket_sub.add_parser("answer", help="answer the current question of one live Lead with a verified "
-                                    "receipt (the operator or a Console grant)")
-    tanswer.add_argument("--session", default=None, help="the Lead session (nogg api question <session>: session)")
-    tanswer.add_argument("--instance", default=None, help="its launch (nogg api question: instance)")
-    tanswer.add_argument("--bead", default=None, help="its Bead (nogg api question: bead)")
-    tanswer.add_argument("--observation", default=None, help="the question (nogg api question: question.observation)")
-    tachoice = tanswer.add_mutually_exclusive_group()
-    tachoice.add_argument("--option", type=int, default=None, metavar="N", help="answer with the question's option N")
-    tachoice.add_argument("--text", default=None, help="a free answer")
-    tanswer.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
-    tintervene = ticket_sub.add_parser("intervene", help="send bounded same-task guidance or explicitly stop one reviewed Lead")
-    tintervene.add_argument("--action", choices=("steer", "stop"), default=None)
-    tintervene.add_argument("--session", default=None)
-    tintervene.add_argument("--instance", default=None)
-    tintervene.add_argument("--bead", default=None)
-    tintervene.add_argument("--task", default=None)
-    tintervene.add_argument("--confirmed", action="store_true")
-    tintervene.add_argument("--text", default=None, help="bounded guidance; travels only in the private grant")
-    tintervene.add_argument("--worktree", default=None, help="confirmed worktree fingerprint for stop")
-    tintervene.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
-    tchat = ticket_sub.add_parser("chat-send", help="deliver one confirmed Console message, read from standard "
-                                  "input, to the recorded orchestrator, Planner or Lead (a Console grant only)")
-    tchat.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
-    tomodel = ticket_sub.add_parser("orchestrator-model", help="switch the orchestrator's model to the choice a "
-                                    "Console grant holds (a Console grant only)")
-    tomodel.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
-    tsstart = ticket_sub.add_parser("session-start", help="start one Planner session the Product Owner confirmed in "
-                                    "the Console; its first message is read from standard input (a Console grant only)")
-    tsstart.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
-    tsstop = ticket_sub.add_parser("session-stop", help="stop one session the Console started, keeping its "
-                                   "worktree (a Console grant only)")
-    tsstop.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
-    ttransfer = ticket_sub.add_parser("transfer", help="hand one confirmed Prepare brief to the formal planner as one "
-                                      "human ticket (the operator or a Console grant)")
-    ttransfer.add_argument("--receipt", default=None, help="the transfer receipt (32 hex characters)")
-    ttransfer.add_argument("--digest", default=None, help="the preview digest the owner confirmed (64 hex characters)")
-    ttransfer.add_argument("--project", default=None, help="the planner project id (32 hex characters)")
-    ttransfer.add_argument("--target", default=None, help="`new`, or the existing ticket the preview named")
-    ttransfer.add_argument("--title", default=None, help="the new ticket's title, 1 to 200 characters")
-    ttransfer.add_argument("--brief-file", dest="brief_file", default=None, help="the brief: UTF-8 text, at most 8 KiB")
-    ttransfer.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
-    tlink = ticket_sub.add_parser("link", help="link a ticket to its OpenSpec change (its planner or the operator)")
-    tlink.add_argument("ticket")
-    tlink.add_argument("--change", required=True, help="the change directory name, kebab case")
     usage = sub.add_parser("usage", help="inspect read-only local quota observations")
     usage.add_argument("action", nargs="?", choices=("install-statusline", "uninstall-statusline"), default=None,
                        help="opt-in usage helpers (install-statusline, uninstall-statusline)")
@@ -14843,14 +14386,6 @@ def main():
         code = console_api_command(args.verb, args.name, args.lines, args.extra, args.cursor, args.before, args.message)
         if code:
             sys.exit(code)
-    elif args.command == "ticket":
-        code = console_ticket_command(args)
-        if code:
-            sys.exit(code)
-    elif args.command == "roadmap":
-        code = console_roadmap_command(args)
-        if code:
-            sys.exit(code)
     elif args.command == "bead":
         {"checks": bead_checks_cmd, "handoff": bead_handoff_cmd, "progress": bead_write_cmd,
          "return": bead_write_cmd, "delegate": lambda a: _bead_cli().bead_delegate_cmd(WORKTREE_HOST, a),
@@ -14858,12 +14393,6 @@ def main():
     elif args.command == "plan":
         plan_cli = _bead_cli()
         {"delegate": plan_cli.plan_delegate_cmd, "return": plan_cli.plan_return_cmd}[args.plan_command](WORKTREE_HOST, args)
-    elif args.command == "evidence":
-        code = console_evidence_add(args)
-        if code:
-            sys.exit(code)
-    elif args.command == "dashboard":
-        dashboard_command(args)
     elif args.command == "loop":
         loop_command = _lib_import("loop_cli").command
         try:

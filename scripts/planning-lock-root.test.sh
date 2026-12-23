@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The planning lock, the OpenSpec sentinel and the Console ticket locks are
+# The planning lock and the OpenSpec sentinel are
 # found from the current ROOT at the moment of use: an in-process caller that
 # points `scripts/nogg` at a fixture writes only inside that fixture, never the
 # source repository's main checkout (architecture-improvements-7 Decision 1).
@@ -207,16 +207,6 @@ except Stop:
     pass
 assert json.loads((locks / "openspec.readonly").read_text())["by"] == "doctor"
 
-# 5. A Console ticket lock lives in the fixture's main checkout.
-import console_ticket_board as board
-import console_ticket_grants as grants
-board.command_line_fields = lambda args: {}
-grants.bind_params = lambda grant, fields: fields
-board.resolve_key = lambda *a: "key"
-board.create_ticket = lambda *a, **k: "created"
-assert nogg.console_ticket_create(None, None, "test", lambda: "now") == "created"
-assert (locks / "tickets/create.lock").exists(), "the ticket lock is taken in the fixture"
-
 # Nothing outside the fixture was written.
 outside = sorted({p for p in written if not os.path.realpath(p).startswith(str(base) + os.sep)
                   and not os.path.realpath(p).startswith(os.path.realpath(tempfile.gettempdir()) + os.sep)})
@@ -228,5 +218,5 @@ leaked = [p for p in written if os.path.realpath(p).startswith(str(source_main /
 assert not leaked, f"wrote the source repository's state: {leaked}"
 assert not outside, f"wrote outside the fixture: {outside}"
 tmp.cleanup()
-print("ok - planning lock, sentinel and ticket locks follow the current root")
+print("ok - planning lock and sentinel follow the current root")
 PY

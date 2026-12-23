@@ -101,13 +101,7 @@ only when its command runs, so every other command compiles less:
 the host diagnostics only the doctor runs), `scripts/lib/recover_cli.py`
 (`recover` and the read-only interrupted-run scan shared with `doctor --recover`),
 `scripts/lib/console_sources_cli.py` (the session classifier and the Console pull request,
-ticket, release, roadmap and automation readers), `scripts/lib/evidence_roadmap_cli.py`
-(`evidence add`, `roadmap conflict` and the locked plan writes shared with `ticket`),
-`scripts/lib/ticket_cli.py`
-(`ticket`: its board, plan and release verbs, with the one live-Lead rule and
-the Lead launch and kickoff that release, rework and settings share),
-`scripts/lib/console_send_cli.py` (`ticket chat-send`, `answer` and `intervene`,
-and the Planner and Lead image copies), `scripts/lib/discoveries_cli.py`
+ticket, release, roadmap and automation readers), `scripts/lib/discoveries_cli.py`
 (`discoveries` and the acknowledgement ledger, whose rules it keeps) and `scripts/lib/api_cli.py`
 (`api`: its verb dispatcher and the reads only it reaches; the caller facts,
 evidence root and version data stay in

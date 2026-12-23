@@ -2,7 +2,7 @@
 (console-chat-images-and-model-switch design Decision 3, TASK-CIM-005).
 
 `nogg ticket session-start --grant <id>` and `nogg ticket session-stop --grant <id>` decide here, with
-every fact and every effect passed in; scripts/lib/ticket_cli.py holds the wiring. The module never
+every fact and every effect passed in; the wiring left with `nogg ticket` (TASK-T3R-008). The module never
 reads a session, launches, sends or stops anything itself.
 
 Start. The grant holds the agent, the tier, the length and SHA-256 of the text and the Console's

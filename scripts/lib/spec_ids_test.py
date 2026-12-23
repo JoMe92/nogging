@@ -12,8 +12,6 @@ import console_api_work_record
 import console_automation
 import console_ticket_compare
 import console_ticket_evidence
-import console_ticket_grants
-import console_ticket_review
 import planner_integration
 import release_scope
 import spec_ids
@@ -79,8 +77,6 @@ class SpecIdsTest(unittest.TestCase):
 
     def test_ticket_commit_refusals(self):
         for reader, pattern, invalid in (
-            ('grant', console_ticket_grants.PLAN_COMMIT, 'a' * 6),
-            ('review', console_ticket_review.PLAN_COMMIT, 'a' * 65),
             ('evidence', console_ticket_evidence.REVISION, 'a' * 39),
             ('automation', console_automation.SHA, 'a' * 40 + '\n'),
             ('compare', console_ticket_compare.FULL_COMMIT, 'a' * 41),
@@ -92,8 +88,6 @@ class SpecIdsTest(unittest.TestCase):
         # A policy change must explicitly update the affected reader rows.
         widths = (7, 40, 41, 64)
         readers = (
-            ('grant', console_ticket_grants.PLAN_COMMIT, (7, 40, 41, 64)),
-            ('review', console_ticket_review.PLAN_COMMIT, (7, 40, 41, 64)),
             ('release', release_scope.SHA, (40, 41, 64)),
             ('automation', console_automation.SHA, (40, 41, 64)),
             ('plan', console_api_plan.COMMIT, (40, 64)),

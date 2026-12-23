@@ -83,7 +83,7 @@ empty search, followed from request to reviewed result in
 
 | Guide | Covers |
 | --- | --- |
-| [Commands](https://jome92.github.io/nogging/commands/) | Nogging command reference, including [`nogg ticket settings`](commands.md#ticket) |
+| [Commands](https://jome92.github.io/nogging/commands/) | Nogging command reference, including the session and worktree commands |
 | [Configuration](https://jome92.github.io/nogging/configuration/) | Configuration keys and defaults |
 | [Glossary](https://jome92.github.io/nogging/glossary/) | Terms used in Nogging documentation |
 | [Architecture](architecture.md) | Detailed contracts, boundaries, and safety gates |

@@ -21,8 +21,8 @@ const { spawnSync } = require('child_process');
 const SYSTEMCTL_TIMEOUT_MS = 60000;
 const DEFAULT_SERVE_PORT = 8443;
 
-// What each service wrote under its state directory, read from console/server/ and
-// scripts/lib/dashboard_retired.py. `secret` and `record` are deleted once the unit is stopped;
+// What each service wrote under its state directory, read from the 3.x console/server/ and
+// scripts/lib/dashboard_retired.py (both removed in 4.0). `secret` and `record` are deleted once the unit is stopped;
 // any other path is kept. Patterns match the path relative to the state directory.
 const SERVICES = [
   {
@@ -62,7 +62,7 @@ const SERVICES = [
     unit: (slug) => `nogg-dashboard-${slug}.service`,
     state: '.nogging/state/dashboard',
     files: [
-      // dashboard_retired.py Paths: the secret, the exposure consent and the control socket.
+      // The 3.x dashboard_retired.py Paths: the secret, the exposure consent and the control socket.
       [/^secret$/, 'secret'],
       [/^consent\.json$/, 'record'],
       [/^control\.sock$/, 'record'],

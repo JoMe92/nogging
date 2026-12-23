@@ -147,6 +147,20 @@ else
   echo "ok   - worktree implement refuses a task missing at the base and creates nothing"
 fi
 
+# --- TASK-T3R-008: the ticket, roadmap, evidence and dashboard commands are gone ---------------
+for retired in ticket roadmap evidence dashboard; do
+  set +e
+  "$root/scripts/nogg" "$retired" >"$work/retired-$retired.log" 2>&1
+  status=$?
+  set -e
+  if [[ "$status" -ne 2 ]] || ! grep -q "invalid choice: '$retired'" "$work/retired-$retired.log"; then
+    cat "$work/retired-$retired.log" >&2
+    echo "FAIL - nogg $retired is still a command"; fail=1
+  else
+    echo "ok   - nogg $retired is an unknown command"
+  fi
+done
+
 if [[ "$fail" -ne 0 ]]; then
   echo "kept commands without the Console: FAILED"
   exit 1

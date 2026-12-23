@@ -17,7 +17,6 @@ SHARED = {
     "console_decision": ["BEAD_ID", "SESSION_NAME"],
     "console_roadmap_plan": ["BEAD_ID", "CHANGE_NAME", "EMAIL", "CHANGE_PREFIX", "TASK_PREFIX", "_labels"],
     "console_ticket_evidence": ["BEAD_ID"],
-    "console_ticket_grants": ["BEAD_ID"],
     "console_api_plan": ["CHANGE_NAME"],
     "console_api_release": ["CHANGE_NAME"],
     "console_api_attention": ["SESSION_NAME"],
@@ -108,7 +107,7 @@ class ConsoleValidators(unittest.TestCase):
                  ("console_decision", "OBSERVATION", "a" * 24), ("console_decision", "INSTANCE", "a" * 16),
                  ("console_receipts", "ISSUE", "a" * 32),
                  ("console_api_attention", "ACCEPTANCE_NAME", "2026-12-17-some-change.md"),
-                 ("console_ticket", "TASK_NUMBER", "TASK-AB-12"), ("console_api_tickets", "TASK_ID", "TASK-AB-1"),
+                 ("console_api_tickets", "TASK_ID", "TASK-AB-1"),
                  ("console_api_tickets", "ARCHIVE_NAME", "2026-12-17-some-change")]
         for module, name, good in table:
             pattern = getattr(importlib.import_module(module), name)
