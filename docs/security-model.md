@@ -214,7 +214,7 @@ the Pi and Antigravity guards only.
 The tracked `.claude/settings.json` carries the Claude spelling of the command
 floor and `Read` and `Edit` denies for `~/.t3/userdata/**`, the Nogging
 bytecode key (`~/.local/state/nogging/bytecode.key`) and
-`.nogging/state/console/**` (t3-chat-orchestration TASK-TCO-001). They hold in
+`.nogging/state/console/**`. They hold in
 every Claude chat that runs in this repository, including a chat T3 starts,
 which is not a Nogging session and gets no launch profile. `nogg init` and
 `nogg update` merge the same rules into a consumer's `.claude/settings.json`,
@@ -228,7 +228,7 @@ T3's chats work there.
 Claude Code merges project settings into every session started in the
 repository, so these denies **also reach the old `nogg-orchestrator-<slug>`
 session**, whose launch profile deliberately leaves the floor out, until
-stage 3 of SPEC-9nrk5 retires that session. Two spellings differ from the
+the move to T3 chats retires that session. Two spellings differ from the
 launch profiles' older ones, because Claude Code reports them as never
 matching: `Edit(...)` covers every file-writing tool, so there is no
 `Write(...)` or `MultiEdit(...)` rule for the secret paths, and `mkfs.*` is
