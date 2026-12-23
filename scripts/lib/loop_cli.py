@@ -111,7 +111,7 @@ def _loop_state(state, name):
 
 def list_entries(main_checkout, definitions_path, config, pause=None, now=None):
     """The loop definitions with their state, next slot and last outcome, one dict per loop
-    (`nogg loop list`, and the Console's Agents page through `nogg api loops`). Read only.
+    (`nogg loop list`). Read only.
     `next_at` and `last_run_at` are UTC ISO times (`last_run_at` is when the loop was last
     evaluated, null when it never was); `next_slot` is the same slot as text for a person."""
     main_checkout = Path(main_checkout)

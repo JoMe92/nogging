@@ -3,8 +3,8 @@
 A hidden character is any character of Unicode category ``Cc`` (control), ``Cf`` (format:
 bidi marks and overrides, zero-width marks, the soft hyphen, U+FEFF, the interlinear
 annotation characters and the tag characters), ``Zl`` (line separator) or ``Zp`` (paragraph
-separator). Every Python module that cleans or refuses text the Console shows the Product Owner,
-or sends to an agent, takes the rule from here and keeps its own choices: whether a line feed or a
+separator). Every Python module that cleans or refuses text shown to the Product Owner or sent to
+an agent takes the rule from here and keeps its own choices: whether a line feed or a
 tab survives, whether a hidden character is removed, replaced or refuses the input, and its length
 limits.
 """

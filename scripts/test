@@ -12,7 +12,7 @@
 # Nogging repository itself (no installed manifest) every test runs.
 #
 # In the Nogging repository, recognised by its package.json naming the package
-# `nogg` (the rule `nogg api version` uses), the full run also runs every
+# `nogg`, the full run also runs every
 # scripts/**/*_test.py as its own test. Any other repository, with or without an
 # installed manifest, collects only *.test.sh. Python test files run with
 # `python3 -B`, so no __pycache__ lands in the checkout.

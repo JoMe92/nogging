@@ -86,28 +86,6 @@ class WindowReadTests(unittest.TestCase):
                 store.query_many(['a', 'b'])
 
 
-class ConsoleUsageTimeoutTests(unittest.TestCase):
-    def test_a_timed_out_token_read_degrades_only_the_tokens_section(self):
-        import datetime as dt
-        import console_api_usage
-        rep = nogg.usage_report_module()
-        seen = []
-        def timed_out(store, timeout=None, span=None):
-            seen.append((timeout, span))
-            raise StoreTimeout('local Dolt timed out after 6s', 6)
-        now = dt.datetime(2026, 12, 15, 10, tzinfo=dt.timezone.utc)
-        quota = {'state': 'ok', 'harnesses': []}
-        with mock.patch.object(rep, 'load_facts', timed_out), \
-                mock.patch.object(console_api_usage, 'quota_section', return_value=quota):
-            data = nogg.console_usage_data(lambda: now)
-        self.assertEqual(data, {'quota': quota, 'tokens': {'state': 'unavailable', 'error': 'source_error'}})
-        # One bounded read, near the 7-day window that holds the day's.
-        self.assertEqual(len(seen), 1)
-        self.assertLessEqual(seen[0][0], 6.0)
-        self.assertEqual(seen[0][1], (dt.datetime(2026, 12, 9, tzinfo=dt.timezone.utc),
-                                      dt.datetime(2026, 12, 16, tzinfo=dt.timezone.utc)))
-
-
 class DoltBoundTests(unittest.TestCase):
     """Timeouts and missing Dolt are distinguished; SQL is never echoed."""
 

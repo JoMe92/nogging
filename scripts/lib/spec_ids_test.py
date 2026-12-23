@@ -1,19 +1,6 @@
 """Characterize the distinct plan-commit contracts before sharing patterns."""
 import unittest
 
-import console_api_delivery
-import console_api_diff
-import console_api_evidence
-import console_api_health
-import console_api_plan
-import console_api_ticket_detail
-import console_api_tickets
-import console_api_work_record
-import console_automation
-import console_ticket_compare
-import console_ticket_evidence
-import planner_integration
-import release_scope
 import spec_ids
 
 
@@ -54,50 +41,6 @@ class SpecIdsTest(unittest.TestCase):
             for invalid in (valid.upper(), 'g' + valid[1:], valid + '\n',
                             ' ' + valid, valid[:-1] + '/', valid + '^'):
                 self.assert_shape(pattern, invalid, False)
-
-    def test_api_id_refusals(self):
-        for reader, pattern, invalid in (
-            ('health', console_api_health.HEAD, 'a' * 6),
-            ('delivery', console_api_delivery.SHA, 'a' * 65),
-            ('diff', console_api_diff.COMMIT, 'a' * 41),
-            ('plan', console_api_plan.COMMIT, 'a' * 7),
-            ('tickets', console_api_tickets.TASK_ID, 'TASK-a-1'),
-        ):
-            with self.subTest(reader=reader):
-                self.assertIsNone(pattern.fullmatch(invalid))
-
-    def test_inline_reader_refusals(self):
-        block = console_api_work_record.commits_block([{'sha': 'abcdef'}], {}, str)
-        self.assertEqual(block['items'], [])
-        review = {'verdict': 'accepted', 'plan_commit': 'f' * 65}
-        bead = {'metadata': {'nogg_review': [review]}}
-        rounds = console_api_ticket_detail.review_rounds(bead, None)
-        self.assertIsNone(rounds[0]['plan_commit'])
-        self.assertIsNone(console_api_evidence.criteria_view([], [], 'a' * 39, None))
-
-    def test_ticket_commit_refusals(self):
-        for reader, pattern, invalid in (
-            ('evidence', console_ticket_evidence.REVISION, 'a' * 39),
-            ('automation', console_automation.SHA, 'a' * 40 + '\n'),
-            ('compare', console_ticket_compare.FULL_COMMIT, 'a' * 41),
-        ):
-            with self.subTest(reader=reader):
-                self.assertIsNone(pattern.fullmatch(invalid))
-
-    def test_plan_commit_readers(self):
-        # A policy change must explicitly update the affected reader rows.
-        widths = (7, 40, 41, 64)
-        readers = (
-            ('release', release_scope.SHA, (40, 41, 64)),
-            ('automation', console_automation.SHA, (40, 41, 64)),
-            ('plan', console_api_plan.COMMIT, (40, 64)),
-            ('compare', console_ticket_compare.FULL_COMMIT, (40, 64)),
-            ('integration', planner_integration.SHA, (40, 64)),
-        )
-        for reader, pattern, accepted in readers:
-            with self.subTest(reader=reader):
-                actual = tuple(n for n in widths if pattern.fullmatch('f' * n))
-                self.assertEqual(actual, accepted)
 
 
 if __name__ == '__main__':

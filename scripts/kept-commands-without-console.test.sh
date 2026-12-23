@@ -147,8 +147,8 @@ else
   echo "ok   - worktree implement refuses a task missing at the base and creates nothing"
 fi
 
-# --- TASK-T3R-008: the ticket, roadmap, evidence and dashboard commands are gone ---------------
-for retired in ticket roadmap evidence dashboard; do
+# --- TASK-T3R-008 and -009: the ticket, roadmap, evidence, dashboard and api commands are gone ---
+for retired in ticket roadmap evidence dashboard api; do
   set +e
   "$root/scripts/nogg" "$retired" >"$work/retired-$retired.log" 2>&1
   status=$?

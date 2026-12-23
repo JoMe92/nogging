@@ -136,30 +136,25 @@ done
 for n in 1 2 3 4; do (NOGGING_ROOT="$root" "$bound/p$n/scripts/nogg" task-sizing >"$tmp/par$n" 2>&1; echo $? >"$tmp/par$n.rc") & done; wait
 for n in 1 2 3 4; do check "concurrent pruning call $n answers normally" same "$(cat "$tmp/par$n.rc")" "$ra" "$tmp/par$n" "$tmp/a"; done
 
-# Library modules load from the cache too: a second `api health` compiles no module and prints the
-# same document; no call leaves a __pycache__ under scripts/.
+# Library modules load from the cache too: a second `ceremony` compiles no module and prints the
+# same answer; no call leaves a __pycache__ under scripts/.
 mkrepo "$tmp/librepo"; nogg="$tmp/librepo/scripts/nogg"; cache="$tmp/librepo/.git/nogging/bytecode"
 # An entry written again gets a new inode (store replaces it); a hit only marks it used.
 lib_entries() { find "$cache" -name 'lib-*.marshal' -printf '%f %i\n' 2>/dev/null | sort; }
-# The time, the live host load and the host-wide test slots are the only fields that may differ.
-strip_time() { python3 -c 'import json, sys; d = json.load(sys.stdin); d.pop("generated_at", None); d["data"]["sections"].pop("host", None); d["data"]["sections"].pop("tests", None); print(json.dumps(d, sort_keys=True))'; }
-: >"$tmp/mark1"
-# A fixture root, so no live session or test slot changes the document between the two calls.
-hroot="$tmp/health-root"; mkdir -p "$hroot/.nogging" "$hroot/bin"; git -C "$hroot" init -q
+# A fixture root, so no live configuration changes the answer between the two calls.
+hroot="$tmp/ceremony-root"; mkdir -p "$hroot/.nogging" "$hroot/bin"; git -C "$hroot" init -q
 # shellcheck source=scripts/lib/test-fixture-config.sh
 source "$root/scripts/lib/test-fixture-config.sh"
 copy_host_config "$root/.nogging/config.json" "$hroot/.nogging/config.json" tmux
-printf '#!/bin/sh\nexit 2\n' >"$hroot/bin/bd"; chmod +x "$hroot/bin/bd"
-health() { (cd "$hroot" && PATH="$hroot/bin:$PATH" NOGGING_ROOT="$hroot" "$nogg" api health </dev/null); }
+ceremony() { (cd "$hroot" && NOGGING_ROOT="$hroot" "$nogg" ceremony </dev/null); }
 # A first call without bytecode fills the other caches under XDG_CACHE_HOME, so only the bytecode starts cold.
-PYTHONDONTWRITEBYTECODE=1 health >/dev/null
-health | strip_time >"$tmp/health1"
+PYTHONDONTWRITEBYTECODE=1 ceremony >/dev/null
+ceremony >"$tmp/ceremony1"
 lib_entries >"$tmp/lib1"
-check "a cold api health stores its library modules" test -s "$tmp/lib1"
-health | strip_time >"$tmp/health2"
-check "a warm api health compiles no library module" bash -c 'lib_entries() { find "$0" -name "lib-*.marshal" -printf "%f %i\\n" | sort; }; lib_entries | cmp -s - "$1"' "$cache" "$tmp/lib1"
-cmp -s "$tmp/health1" "$tmp/health2" || diff <(tr , "\n" <"$tmp/health1") <(tr , "\n" <"$tmp/health2") >&2
-check "a warm api health prints the same document" cmp -s "$tmp/health1" "$tmp/health2"
+check "a cold ceremony stores its library modules" test -s "$tmp/lib1"
+ceremony >"$tmp/ceremony2"
+check "a warm ceremony compiles no library module" bash -c 'lib_entries() { find "$0" -name "lib-*.marshal" -printf "%f %i\\n" | sort; }; lib_entries | cmp -s - "$1"' "$cache" "$tmp/lib1"
+check "a warm ceremony prints the same answer" cmp -s "$tmp/ceremony1" "$tmp/ceremony2"
 check "no call leaves a __pycache__ under scripts/" test -z "$(find "$tmp"/*/scripts -name __pycache__ 2>/dev/null)"
 
 # Restricted callers share the Git common directory (architecture-improvements-6 Decision 1): a call
@@ -245,9 +240,9 @@ plant_entry sealed; ran=$(callers)
 check "a genuine entry runs for a restricted call only, never the operator, a trusted caller, the boundary callers or the write guard (ran: ${ran//$'\n'/ })" \
   test "$ran" = "nogg-restricted"
 rm "$pcache"/nogg-*.marshal
-out=$(cd "$tmp/plant" && NOGGING_ROOT="$tmp/plant" "$pnogg" api version 2>&1)
+out=$(cd "$tmp/plant" && NOGGING_ROOT="$tmp/plant" "$pnogg" ceremony 2>&1)
 check "nogg never runs a compiled file from scripts/__pycache__ or scripts/lib/__pycache__" \
-  bash -c '[[ $0 != *PLANTED* && $0 == *api_version* ]]' "$out"
+  bash -c '[[ $0 != *PLANTED* && $0 == *"mode:"* ]]' "$out"
 rm "$pcache"/*.marshal
 out=$(cd "$tmp/plant" && printf '{"tool_input":{"file_path":"%s/README.md"}}' "$tmp/plant" \
   | CLAUDE_PROJECT_DIR="$tmp/plant" "$tmp/plant/scripts/hooks/pre-tool-use-openspec-guard" 2>&1); rc=$?

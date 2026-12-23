@@ -1,4 +1,4 @@
-"""Tests for the one hidden-character rule (TASK-AIN-004) and the owner-facing cleaners that use it."""
+"""Tests for the one hidden-character rule (TASK-AIN-004) and the modules that use it."""
 import ast
 import json
 import re
@@ -17,11 +17,7 @@ NEW = "\u00ad\u180e\u2060\ufeff\ufff9\U000e0041"
 OLD = "\x00\x07\x1b\x7f\x85\x9f\u061c\u200b\u200d\u202e\u2066\u2028\u2029"
 HIDDEN = NEW + OLD
 PLAIN = "Grüße, naïve café — 日本語 ok"
-USERS = ("console_api.py", "console_chat_display.py", "console_api_detail.py", "console_api_diff.py",
-         "console_api_plan.py", "console_api_usage.py", "console_chat_send.py", "console_intervention.py",
-         "console_decision.py", "session_pi_inbox.py",
-         "console_api_tickets.py", "console_roadmap_plan.py", "console_ticket_evidence.py",
-         "console_automation.py")
+USERS = ("session_pi_inbox.py", "bead_context.py")
 
 
 FIXTURE = json.loads((LIB.parent / "fixtures/hidden-chars/cases.json").read_text())
@@ -70,57 +66,6 @@ class SharedFixtureTest(unittest.TestCase):
     def test_cases(self):
         for case in FIXTURE["cases"]:
             self.assertEqual(hidden_chars.clean(case["input"], **case["options"]), case["output"], case)
-
-
-class ModuleCleanersTest(unittest.TestCase):
-    """Each listed module's cleaner drops the newly covered characters and keeps its own shape."""
-
-    def test_api_clean_flattens_and_bounds(self):
-        import console_api
-        self.assertEqual(console_api.clean(f"a{NEW}\nb", same, same), "a b")
-        self.assertEqual(console_api.clean("x" * 50, same, same, limit=10), "x" * 10)
-
-    def test_chat_keeps_lines(self):
-        import console_api_chat
-        self.assertEqual(console_api_chat._safe_text(f"a{NEW}\nb\tc", same, same), "a\nb\tc")
-
-    def test_chat_normalises_carriage_returns_as_before(self):
-        import console_api_chat
-        self.assertEqual(console_api_chat._safe_text("a\r\nb\rc\u2028d", same, same), "a\nb\ncd")
-
-    def test_detail_keeps_lines(self):
-        import console_api_detail
-        self.assertEqual(console_api_detail.plain_text(f"a{NEW}\nb"), "a\nb")
-
-    def test_plan_keeps_lines(self):
-        import console_api_plan
-        src = console_api_plan.PlanSources.__new__(console_api_plan.PlanSources)
-        object.__setattr__(src, "redact", same)
-        object.__setattr__(src, "scrub_secrets", same)
-        self.assertEqual(console_api_plan.clean_text(f"a{NEW}\nb\tc".encode(), src), "a\nb\tc")
-
-    def test_usage_flattens(self):
-        import console_api_usage
-        self.assertEqual(console_api_usage._text(f"a{NEW}b"), "a b")
-
-    def test_refusing_paths_refuse_a_format_character(self):
-        import console_decision
-        import console_intervention  # noqa: F401  (imports cleanly with the shared rule)
-        import console_automation
-        for ch in NEW:
-            with self.assertRaises(console_decision.Refused):
-                console_decision.clean_answer({"kind": "free", "text": f"yes{ch}"}, [])
-            self.assertTrue(console_automation.has_control(f"r{ch}"))
-        self.assertEqual(console_decision.clean_answer({"kind": "free", "text": "a\nb"}, []), ("free", "a\nb"))
-
-    def test_category_modules(self):
-        import console_api_tickets
-        import console_roadmap_plan
-        import console_ticket_evidence
-        self.assertEqual(console_api_tickets._plain(f"a{NEW}\nb", True), "a\nb")
-        self.assertEqual(console_api_tickets._plain(f"a{NEW}\nb", False), "ab")
-        self.assertEqual(console_roadmap_plan.clean_reason(f"a{NEW}\nb"), "a b")
-        self.assertEqual(console_ticket_evidence.display_name(f"/x/f{NEW}.txt"), "f.txt")
 
 
 class OneDefinitionTest(unittest.TestCase):
