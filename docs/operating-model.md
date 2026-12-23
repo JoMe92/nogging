@@ -70,8 +70,8 @@ there. For each Bead the Lead Agent follows this path:
    `./scripts/nogg task-sizing` prints it); every commit carries the `[<ID>]`
    token and the tests for the code it changes. Test in stages
    ([testing policy](testing-policy.md)): `nogg test changed` while working,
-   `nogg test commit` before each commit, `nogg test bead` once per Bead
-   before hand-off. The full suite is CI's job (`nogg test full` only for a
+   `nogg test commit` before each commit. `nogg test bead` runs in CI, or
+   locally only with a reason in the Bead note. The full suite is CI's job (`nogg test full` only for a
    release, the nightly run or an explicit recorded reason), and weakening a
    test takes a `Test-Integrity: <reason>` trailer and a discovery note. Run a long command as one blocking call
    with a timeout that covers it (`./scripts/nogg run-quiet -- <command>`) and
@@ -858,7 +858,8 @@ no-autonomous-claim. Two profiles ship: `restricted` (the default) and
 `shutdown` and `reboot`). Each has a `<level>.codex.toml` sibling for a Codex launch
 (see *The agent is selectable*). `--full-access` is shorthand for `--profile
 trusted --prompt autonomous`, the pairing that authorises a session to execute
-one named change end to end and fast-forward-merge it to `develop`.
+one named change end to end, push its branch and open a pull request into `develop`; it never
+merges that pull request itself.
 
 A short **command floor** — the `rm -rf` spellings, `sudo`, `dd`, `mkfs`/`mkfs.*`,
 `shutdown`, `reboot` — is unioned into `permissions.deny` of

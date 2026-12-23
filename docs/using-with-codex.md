@@ -50,11 +50,10 @@ restricted split:
 | **trusted** | `--profile trusted` or `--full-access` | `workspace-write` / `never` | **on** (`network_access = true`) | **yes** |
 | **restricted** | default or `--profile restricted` (`--read-only` forces the sandbox to `read-only`) | `workspace-write` / `on-request` | **off** (`network_access = false`) | no |
 
-A **trusted** Codex Lead session completes an integration itself, exactly like
-the Claude trusted path: it pushes the feature branch, fast-forward-merges into
-`develop` locally, and pushes `develop` — **no pull request**. A **restricted**
-session has no network, so `git push`, `bd sync`, and `dolt push|pull` all fail;
-it stops and reports instead.
+A **trusted** Codex Lead session delivers its work like the Claude trusted path: it pushes the
+feature branch and opens a pull request into `develop`. It never merges that pull request itself.
+A **restricted** session has no network, so `git push`, `bd sync`, and
+`dolt push|pull` all fail; it commits, stops and reports instead.
 
 `on-request` asks only before a command leaves the sandbox: a command inside the
 sandbox runs without a prompt, and Codex no longer accepts `untrusted`. The

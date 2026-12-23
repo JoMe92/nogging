@@ -69,8 +69,8 @@ means `./scripts/nogg`.
    `nogg worktree implement <bead> <branch>`, commits with a Conventional subject and the `[<id>]`
    token, `bd close <id>` then `nogg task-done <id>`, and an evidence note listing every commit
    SHA and the checks. Tests run in stages: `nogg test changed` while working, `nogg test commit`
-   before each commit, `nogg test bead` once per Bead before closing it, and `nogg test full` in
-   CI, for a release or in the nightly run. A test is never deleted, skipped or weakened to pass.
+   before each commit; `nogg test bead` runs in CI (locally only with a reason in the Bead note), and
+   `nogg test full` runs in CI, for a release or in the nightly run. A test is never deleted, skipped or weakened to pass.
 4. **Review the result** (you decide). Watch with `nogg session list`,
    `nogg session log <name> --follow`, `nogg session watch` or the [Console](console.md). A
    restricted Lead commits and hands the branch back; it cannot push, so you deliver it. A trusted
@@ -91,7 +91,7 @@ means `./scripts/nogg`.
 [Architecture](architecture.md#the-openspec-write-boundary).
 
 - **Product Owner (human).** Decides, approves, accepts and archives.
-- **Orchestration Agent** (optional, Claude Code only). An always-on session that launches, steers
+- **Orchestration Agent** (optional, on Claude Code or Codex). An always-on session that launches, steers
   and stops Planning and Lead sessions. It never signs an acceptance report. Without it, you do
   this yourself.
 - **Planning Agent.** Works in its own worktree with the planning lock held. Writes and validates

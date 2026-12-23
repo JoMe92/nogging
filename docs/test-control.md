@@ -11,7 +11,7 @@ runners a repository already has.
 | --- | --- | --- |
 | `nogg test changed` | while working | tracked changes and untracked files against `HEAD` |
 | `nogg test commit` | before each commit | the same, usually with lint added |
-| `nogg test bead` | once per Bead, before closing it | those plus the branch's diff from its merge-base |
+| `nogg test bead` | CI, or locally only with a reason in the Bead note | those plus the branch's diff from its merge-base |
 | `nogg test full` | CI, a release, the nightly run | everything |
 
 Run them from the root of a checkout. A stage prints the one summary line of
