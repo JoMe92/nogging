@@ -109,6 +109,42 @@ check_claude_notes() {
 }
 
 # check_root <dir>: print one line per violation, naming the file and its size.
+# check_citations <dir>: every section a doc or instruction file cites as `AGENTS.md` § "<name>" or
+# `AGENTS.md` *<name>* is a heading of AGENTS.md, and, for a page shipped under docs/nogging/,
+# also a heading of the shipped block, which is what a consumer's AGENTS.md holds (PR #1407 review).
+check_citations() {
+  python3 - "$1" <<'PY2'
+import re, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+def heads(rel):
+    path = root / rel
+    if not path.is_file():
+        return set()
+    return {re.sub(r"^#+\s*", "", l).strip() for l in path.read_text().splitlines() if l.startswith("#")}
+agents, block = heads("AGENTS.md"), heads("templates/agents-block.md")
+manifest = root / "bin/lib/manifest.js"
+shipped = set(re.findall(r"from: '(docs/[^']+\.md)', to: 'docs/nogging/", manifest.read_text())) if manifest.is_file() else set()
+cite = re.compile(r"AGENTS\.md`?(?:'s)?\s*(?:§\s*\"([^\"]+)\"|§?\s*\*([^*]+)\*)"
+                  r"|(?:§\s*\"([^\"]+)\"|\*([^*]+)\*)\s+(?:section\s+)?(?:in|of)\s+`?AGENTS\.md")
+files = set()
+for pattern in ("*.md", "docs/**/*.md", "templates/**/*.md", ".nogging/launch-prompts/*.md",
+                ".claude/**/*.md", ".codex/**/*.md", ".pi/**/*.md", ".agents/**/*.md"):
+    files.update(p for p in root.glob(pattern) if p.is_file())
+for path in sorted(files):
+    rel = path.relative_to(root).as_posix()
+    if rel == "CHANGELOG.md":
+        continue
+    text = re.sub(r"\s+", " ", path.read_text())
+    for match in cite.finditer(text):
+        name = next(group for group in match.groups() if group).strip()
+        if name not in agents:
+            print(f'{rel}: cites AGENTS.md section "{name}", which AGENTS.md does not have')
+        elif rel in shipped and name not in block:
+            print(f'{rel}: cites AGENTS.md section "{name}", which the shipped block does not have')
+PY2
+}
+
 check_root() {
   local dir=$1 f n b
   # Claude Code reads AGENTS.md only while none of these hides it.
@@ -134,6 +170,7 @@ check_root() {
     ((b <= max_bytes)) || echo "$rel: $b bytes, the limit is $max_bytes bytes"
   done
   check_wording "$dir"
+  check_citations "$dir"
   check_rules "$dir"
   # Every path rule starts with frontmatter that holds a paths: list.
   local rule
@@ -238,6 +275,14 @@ expect_flag "$d" 'AGENTS.md: retired wording "do NOT use MEMORY.md' "A MEMORY.md
 { cat "$work/agents.base"; printf '\n<!-- BEGIN BEADS INTEGRATION v:1 -->\nDo not run git commits, git pushes, or Dolt remote sync unless explicitly asked.\n<!-- END BEADS INTEGRATION -->\n'; } >"$d/AGENTS.md"
 expect_clean "$d" "A conservative line inside a bd-managed block is Beads' own text"
 printf 'ok   - No conservative Git default contradicts the hard rules\n'
+
+d=$(fixture cites); mkdir -p "$d/docs"
+printf 'See `AGENTS.md` § "Resuming a\nrun" and `AGENTS.md` *Tool notes*; see *Planning only*\nin `AGENTS.md`.\n' >"$d/docs/x.md"
+expect_flag "$d" 'docs/x.md: cites AGENTS.md section "Resuming a run", which AGENTS.md does not have' "A cited AGENTS.md section that is gone fails the check"
+expect_flag "$d" 'docs/x.md: cites AGENTS.md section "Planning only", which AGENTS.md does not have' "A section cited as *<name>* in AGENTS.md is checked too"
+[[ -z $(check_citations "$d" | grep 'Tool notes') ]] || fail "A cited AGENTS.md section that exists passes"
+[[ -z $(check_citations "$root") ]] || { check_citations "$root" >&2; fail "Every cited AGENTS.md section exists"; }
+printf 'ok   - Every cited AGENTS.md section exists\n'
 
 expect_clean "$root" "The repository is within budget"
 printf 'ok   - The repository is within budget\n'

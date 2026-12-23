@@ -602,8 +602,8 @@ those needs a decision. The agent then resolves each item with the playbook in
 [`failure-recovery.md`](failure-recovery.md) § "Resuming an interrupted run" —
 in particular, a `LIMBO` / `resumable` Bead has committed work, complete or
 only its first steps: what is missing is finished, the whole is verified and
-closed, and committed work is never re-implemented. `AGENTS.md` § "Resuming a run" states
-the protocol tool-neutrally; `doctor` also prints a one-line `recover` summary.
+closed, and committed work is never re-implemented. [Failure recovery](failure-recovery.md) §
+"Resuming an interrupted run" states the protocol tool-neutrally; `doctor` also prints a one-line `recover` summary.
 
 ## Branches and commits
 
