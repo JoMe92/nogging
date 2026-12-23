@@ -5,7 +5,8 @@
 # Small: whose unit a file is from its working directory, the secret-or-kept classification of
 # every state file (and the same answer from doctor's copy of the table), the Tailscale command
 # from a service record, the retired stub unit. Medium: a temporary HOME and XDG_CONFIG_HOME, a
-# stub `systemctl` that records its calls and a stub `tailscale` that fails the test if it runs;
+# stub `systemctl` that records its calls (SYSTEMCTL_FAIL=bus|notfound|unknown|reload makes one
+# fail) and a stub `tailscale` that fails the test if it runs;
 # no test reaches this host's units, state or secrets.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/test-env.sh"
@@ -17,14 +18,20 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# The stubs. systemctl appends its arguments to $SYSTEMCTL_LOG; with SYSTEMCTL_FAIL set,
-# `disable` fails the way a missing user manager does. tailscale must never run.
+# The stubs. systemctl appends its arguments to $SYSTEMCTL_LOG and fails as SYSTEMCTL_FAIL says.
+# tailscale must never run.
 mkdir -p "$work/bin"
 cat >"$work/bin/systemctl" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$*" >>"${SYSTEMCTL_LOG:?}"
 case "$2" in
-  disable) [ -n "${SYSTEMCTL_FAIL:-}" ] && { echo 'Failed to connect to bus: No medium found' >&2; exit 1; } ;;
+  disable)
+    case "${SYSTEMCTL_FAIL:-}" in
+      bus) echo 'Failed to connect to bus: No medium found' >&2; exit 1 ;;
+      notfound) echo 'Failed to connect to user scope bus via local transport: socket not found' >&2; exit 1 ;;
+      unknown) echo "Failed to disable unit: Unit file $4 does not exist." >&2; exit 1 ;;
+    esac ;;
+  daemon-reload) [ "${SYSTEMCTL_FAIL:-}" = reload ] && { echo 'Failed to reload daemon: Access denied' >&2; exit 1; } ;;
   is-enabled) echo disabled; exit 1 ;;
   is-active) echo inactive; exit 3 ;;
 esac
@@ -74,7 +81,9 @@ const STATE = {
     'service.json': 'record', '.service.json.0123abcd.tmp': 'record', 'served-build.json': 'record',
     '.served-build.json.0123abcd.tmp': 'record', 'pi-search.sock': 'record',
     'audit.jsonl': 'kept', 'chat-images/index.json': 'kept', 'chat-images/0123456789abcdef0123456789abcdef.png': 'kept',
-    'planner/project.json': 'kept', 'planner/owners/o1/push/d1.json': 'kept', 'planner-pi/c1/session.json': 'kept',
+    'planner/devices/ab.json': 'secret', 'planner/pairing/cd.json': 'secret', 'planner/owners/o1/push/d1.json': 'secret',
+    'planner/project.json': 'kept', 'planner/owners/o1/owner.json': 'kept', 'planner/audit.jsonl': 'kept',
+    'planner-pi/c1/session.json': 'kept',
     'planner-claude/c1/session.json': 'kept', 'planner-codex/c1/session.json': 'kept', 'voice.json': 'kept',
     'chat-sends/x.json': 'kept', 'started-sessions/x.json': 'kept', 'notes-of-mine.txt': 'kept',
   },
@@ -220,6 +229,70 @@ check('nothing installed prints nothing and runs nothing', () => {
   assert.deepStrictEqual(h.calls(), []);
 });
 
+check('a linked unit is read to see whose it is: another checkout\'s is left alone, this one\'s is retired', () => {
+  const h = host();
+  const dir = stubRepo();
+  fs.mkdirSync(h.unitDir, { recursive: true });
+  const theirs = path.join(work, `their-unit-${count}`);
+  fs.writeFileSync(theirs, '[Service]\nWorkingDirectory=/elsewhere/consumer\n');
+  fs.symlinkSync(theirs, path.join(h.unitDir, 'nogg-console-consumer.service'));
+  const mine = path.join(dir, 'systemd/nogg-dashboard-consumer.service');
+  fs.writeFileSync(mine, `[Service]\nWorkingDirectory=${dir}\n`);
+  fs.symlinkSync(mine, path.join(h.unitDir, 'nogg-dashboard-consumer.service'));
+  state(dir, 'console', { secret: 's' });
+  const result = retire.retireServices(retireCtx(dir), h.env);
+  assert.deepStrictEqual(h.calls(), ['--user disable --now nogg-dashboard-consumer.service', '--user daemon-reload']);
+  assert.ok(fs.lstatSync(path.join(h.unitDir, 'nogg-console-consumer.service')).isSymbolicLink());
+  assert.ok(!fs.existsSync(path.join(h.unitDir, 'nogg-dashboard-consumer.service')));
+  assert.ok(fs.existsSync(theirs) && fs.existsSync(mine), 'a link target is never deleted');
+  assert.deepStrictEqual(result.failures, []);
+  assert.ok(!there(dir, '.nogging/state/console/secret'));
+});
+
+check('only a refusal naming this very unit as unknown counts as stopped', () => {
+  for (const [mode, stops] of [['unknown', true], ['notfound', false], ['reload', true]]) {
+    const h = host();
+    const dir = stubRepo();
+    const file = unit(h, 'nogg-console-consumer.service', dir);
+    state(dir, 'console', { secret: 's' });
+    const result = retire.retireServices(retireCtx(dir), { ...h.env, SYSTEMCTL_FAIL: mode });
+    assert.strictEqual(!fs.existsSync(file), stops, mode);
+    assert.strictEqual(!there(dir, '.nogging/state/console/secret'), stops, mode);
+    assert.deepStrictEqual(result.failures, mode === 'unknown' ? [] : mode === 'reload'
+      ? ['systemctl --user daemon-reload'] : ['systemctl --user disable --now nogg-console-consumer.service'], mode);
+  }
+});
+
+check('a state directory behind a linked .nogging/state and a link in the Console state are not followed', () => {
+  const h = host();
+  const dir = stubRepo();
+  const elsewhere = path.join(work, `elsewhere-state-${count}`);
+  fs.mkdirSync(path.join(elsewhere, 'console'), { recursive: true });
+  fs.writeFileSync(path.join(elsewhere, 'console/secret'), 'theirs');
+  fs.mkdirSync(path.join(dir, '.nogging'), { recursive: true });
+  fs.symlinkSync(elsewhere, path.join(dir, '.nogging/state'));
+  const result = retire.retireServices(retireCtx(dir), h.env);
+  assert.strictEqual(fs.readFileSync(path.join(elsewhere, 'console/secret'), 'utf8'), 'theirs');
+  assert.ok(result.lines.some((l) => l === 'not followed: .nogging/state/console lies behind a symbolic link; nothing in it was read or deleted'));
+
+  const own = stubRepo();
+  state(own, 'console', { secret: 's' });
+  fs.symlinkSync(path.join(elsewhere, 'console/secret'), path.join(own, '.nogging/state/console/grants'));
+  const linked = retire.retireServices(retireCtx(own), h.env);
+  assert.ok(fs.lstatSync(path.join(own, '.nogging/state/console/grants')).isSymbolicLink());
+  assert.strictEqual(fs.readFileSync(path.join(elsewhere, 'console/secret'), 'utf8'), 'theirs');
+  assert.ok(linked.lines.includes('not followed: .nogging/state/console/grants is a symbolic link; kept'));
+});
+
+check('state that holds only the user\'s files prints nothing on a later update', () => {
+  const h = host();
+  const dir = stubRepo();
+  state(dir, 'console', { 'audit.jsonl': '{}\n', 'chat-images/a.png': 'p' });
+  const result = retire.retireServices(retireCtx(dir), h.env);
+  assert.deepStrictEqual(result.lines, []);
+  assert.ok(there(dir, '.nogging/state/console/chat-images/a.png'));
+});
+
 check('a dry run names the retirement and changes nothing', () => {
   const h = host();
   const dir = stubRepo();
@@ -271,8 +344,9 @@ check('update retires an enabled Console unit, deletes its secrets and keeps the
   }
   for (const rel of ['audit.jsonl', 'chat-images/0123456789abcdef0123456789abcdef.png', 'chat-images/index.json']) {
     assert.ok(there(dir, `.nogging/state/console/${rel}`), rel);
-    assert.match(out.stdout, new RegExp(`kept \\.nogging/state/console/${rel.replace(/\./g, '\\.')}`));
   }
+  assert.match(out.stdout, /^ {2}kept \.nogging\/state\/console\/audit\.jsonl \(yours\)$/m);
+  assert.match(out.stdout, /^ {2}kept \.nogging\/state\/console\/chat-images\/ \(2 files, yours\)$/m);
   assert.match(out.stdout, /stopped, disabled and deleted nogg-console-consumer\.service/);
   assert.match(out.stdout, /tailscale serve --https=8443 --set-path=\/ off/);
   assert.doesNotMatch(out.stdout, /dashboard service disable/);
@@ -299,13 +373,17 @@ check('a unit that cannot be stopped keeps its file and secrets and update exits
   const file = unit(h, 'nogg-console-consumer.service', dir);
   state(dir, 'console', CONSOLE_FILES);
   fs.rmSync(path.join(dir, 'scripts/nogg'));
-  const out = cli(dir, h, 'update', { SYSTEMCTL_FAIL: '1' });
+  // The rendered stub the unit may be linked to stays too.
+  const stubCtx = { targetRoot: dir, repoName: 'consumer', slug: 'consumer' };
+  fs.writeFileSync(path.join(dir, 'systemd/nogg-console-consumer.service'), systemd.render(oldTemplate, stubCtx));
+  const out = cli(dir, h, 'update', { SYSTEMCTL_FAIL: 'bus' });
   assert.notStrictEqual(out.status, 0);
   assert.ok(fs.existsSync(file));
   for (const rel of ['secret', 'login-codes/aa', 'grants/bb.json', 'service.json']) assert.ok(there(dir, `.nogging/state/console/${rel}`), rel);
   assert.match(out.stderr, /`systemctl --user disable --now nogg-console-consumer\.service`/);
   assert.match(out.stdout, /FAILED: `systemctl --user disable --now nogg-console-consumer\.service`/);
-  assert.ok(there(dir, 'scripts/nogg'), 'the payload was not updated');
+  assert.ok(there(dir, 'scripts/nogg'), 'update restores the payload');
+  assert.ok(there(dir, 'systemd/nogg-console-consumer.service'), 'the stub stays while the unit may run');
   assert.deepStrictEqual(stops(h), ['--user disable --now nogg-console-consumer.service']);
 });
 

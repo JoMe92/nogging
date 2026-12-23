@@ -120,9 +120,11 @@ function cmdUpdate(args) {
   if (!fs.existsSync(path.join(ctx.targetRoot, '.nogging/config.json'))) {
     throw Object.assign(new Error('no .nogging/config.json — run `init` first'), { userFacing: true });
   }
+  // Before the payload changes: a unit still running from this checkout is stopped first, and a
+  // failure keeps the rendered stub it may be linked to.
+  retireServices(ctx);
   install.copyVerbatim(ctx);
   install.retireFiles(ctx);
-  retireServices(ctx);
   install.copyDocs(ctx);
   install.writeScaffold(ctx, { updating: true });
   applyMerges(ctx);

@@ -31,6 +31,9 @@ check "--version matches package" \
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+# update and remove retire a Console or dashboard unit they find in the user unit directory: every
+# run here looks in an empty one of its own, never the host's (t3-remove-console, Decision 3).
+export XDG_CONFIG_HOME="$work/xdg-config"
 
 # --- init into a fresh repo -------------------------------------------------
 repo="$work/fresh"

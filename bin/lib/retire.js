@@ -47,8 +47,13 @@ const SERVICES = [
       [/^\.served-build\.json\.[^/]*\.tmp$/, 'record'],
       // pi-search.js: the host broker's socket.
       [/^pi-search\.sock$/, 'record'],
-      // Kept, the user's: audit.jsonl, chat-images/, planner*/, voice.json, chat-sends/,
-      // started-sessions/ and anything else.
+      // planner/owner.js and notifications/subscriptions.js: the device-key and pairing-code
+      // verifiers and the push subscriptions with their keys.
+      [/^planner\/devices\//, 'secret'],
+      [/^planner\/pairing\//, 'secret'],
+      [/^planner\/owners\/[^/]+\/push\//, 'secret'],
+      // Kept, the user's: audit.jsonl, chat-images/, the planning conversations under planner*/,
+      // voice.json, chat-sends/, started-sessions/ and anything else.
     ],
   },
   {
@@ -133,12 +138,15 @@ function systemctl(args, env) {
   return { ok: false, detail, why: (r.stderr || r.stdout || '').trim().split('\n').pop() || `exit ${r.status}` };
 }
 
-// A unit the manager has never loaded cannot be running: `disable --now` refusing it as unknown
-// is not a failure to stop it.
-const UNIT_UNKNOWN = /not-found|not found|does not exist|not loaded/i;
+// A unit the manager has never loaded cannot be running: `disable --now` refusing this very
+// unit as unknown is not a failure to stop it. Any other refusal is.
+function unitUnknown(detail, unitName) {
+  const name = unitName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`unit(?: file)? ${name}\\.? (?:does not exist|not found|not loaded|could not be found)`, 'i').test(detail || '');
+}
 
 // Every file below `abs` (relative, `/`-separated), each symbolic link reported in `links` and
-// never followed.
+// never followed. An entry that vanishes while it is read is skipped.
 function walk(abs, rel, out, links) {
   let entries;
   try {
@@ -149,7 +157,12 @@ function walk(abs, rel, out, links) {
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
     const childAbs = path.join(abs, entry.name);
     const childRel = rel ? `${rel}/${entry.name}` : entry.name;
-    const stat = fs.lstatSync(childAbs);
+    let stat;
+    try {
+      stat = fs.lstatSync(childAbs);
+    } catch {
+      continue;
+    }
     if (stat.isSymbolicLink()) links.push(childRel);
     else if (stat.isDirectory()) walk(childAbs, childRel, out, links);
     else out.push(childRel);
@@ -170,49 +183,78 @@ function removeEmptyDirs(abs, keepRoot) {
   } catch { /* kept */ }
 }
 
-// Retire one service. Appends to `result.lines`, `result.failures` and `result.operatorSteps`.
-function retireService(service, ctx, env, result) {
-  const dry = ctx.dryRun;
+// Kept files, one line per top-level file and one per top-level directory with its count.
+function keptLines(state, kept) {
+  const groups = new Map();
+  for (const rel of kept) {
+    const slash = rel.indexOf('/');
+    const key = slash < 0 ? rel : `${rel.slice(0, slash)}/`;
+    groups.set(key, (groups.get(key) || 0) + 1);
+  }
+  return [...groups].map(([key, n]) => (key.endsWith('/')
+    ? `kept ${state}/${key} (${n} file${n === 1 ? '' : 's'}, yours)`
+    : `kept ${state}/${key} (yours)`));
+}
+
+// Stop, disable and delete this checkout's unit. Returns false while it may still run.
+function retireUnit(service, ctx, env, result) {
   const unitName = service.unit(ctx.slug);
   const unitDir = userUnitDir(env);
   const unitPath = unitDir && path.join(unitDir, unitName);
-  let stopped = true; // false while this checkout's unit may still run
-
-  let unitStat = null;
+  const command = `systemctl --user disable --now ${unitName}`;
+  let stat;
   try {
-    unitStat = unitPath ? fs.lstatSync(unitPath) : null;
+    stat = unitPath ? fs.lstatSync(unitPath) : null;
   } catch {
-    unitStat = null;
+    return true;
   }
-  if (unitStat && unitStat.isSymbolicLink()) {
-    stopped = false;
-    result.lines.push(`not followed: ${unitPath} is a symbolic link; check where it points, then ` +
-      `\`systemctl --user disable --now ${unitName}\``);
-    result.failures.push(`systemctl --user disable --now ${unitName}`);
-  } else if (unitStat && unitStat.isFile()) {
-    const text = fs.readFileSync(unitPath, 'utf8');
-    if (!namesCheckout(text, ctx.targetRoot)) {
-      result.lines.push(`left alone: ${unitPath} names ${unitWorkdir(text) || 'no working directory'}, not this checkout`);
-    } else if (dry) {
-      result.lines.push(`would stop, disable and delete ${unitName} (${unitPath})`);
-    } else {
-      const stop = systemctl(['disable', '--now', unitName], env);
-      if (!stop.ok && !(stop.detail && UNIT_UNKNOWN.test(stop.detail))) {
-        stopped = false;
-        const command = `systemctl --user disable --now ${unitName}`;
-        result.failures.push(command);
-        result.lines.push(`FAILED: \`${command}\` (${stop.why}); ${unitPath} and the ${service.label} secrets are kept`);
-      } else {
-        fs.rmSync(unitPath, { force: true });
-        const reload = systemctl(['daemon-reload'], env);
-        result.lines.push(`stopped, disabled and deleted ${unitName} (${unitPath})`);
-        if (!reload.ok) {
-          result.failures.push('systemctl --user daemon-reload');
-          result.lines.push(`FAILED: \`systemctl --user daemon-reload\` (${reload.why})`);
-        }
-      }
-    }
+  if (!stat || !(stat.isFile() || stat.isSymbolicLink())) return true;
+  const link = stat.isSymbolicLink();
+  let text;
+  try {
+    // A link (as `systemctl --user link` makes) is read to see whose unit it is; it is never
+    // followed to delete or change anything.
+    text = fs.readFileSync(unitPath, 'utf8');
+  } catch (error) {
+    result.failures.push(command);
+    result.lines.push(`FAILED: cannot read ${unitPath}${link ? ', a symbolic link,' : ''} (${error.code || error.message}); ` +
+      `check whose unit it is; this checkout's ${service.label} secrets are kept`);
+    return false;
   }
+  if (!namesCheckout(text, ctx.targetRoot)) {
+    result.lines.push(`left alone: ${unitPath} names ${unitWorkdir(text) || 'no working directory'}, not this checkout`);
+    return true;
+  }
+  if (ctx.dryRun) {
+    result.lines.push(`would stop, disable and delete ${unitName} (${unitPath})`);
+    return true;
+  }
+  const stop = systemctl(['disable', '--now', unitName], env);
+  if (!stop.ok && !unitUnknown(stop.detail, unitName)) {
+    result.failures.push(command);
+    result.lines.push(`FAILED: \`${command}\` (${stop.why}); ${unitPath} and the ${service.label} secrets are kept`);
+    return false;
+  }
+  try {
+    fs.rmSync(unitPath, { force: true });
+  } catch (error) {
+    result.failures.push(`rm -f ${unitPath}`);
+    result.lines.push(`FAILED: ${unitName} is stopped and disabled, but ${unitPath} could not be deleted (${error.code || error.message})`);
+  }
+  const reload = systemctl(['daemon-reload'], env);
+  result.lines.push(`stopped, disabled and deleted ${unitName} (${unitPath})`);
+  if (!reload.ok) {
+    result.failures.push('systemctl --user daemon-reload');
+    result.lines.push(`FAILED: \`systemctl --user daemon-reload\` (${reload.why})`);
+  }
+  return true;
+}
+
+// Retire one service. Appends to `result.lines`, `result.failures` and `result.operatorSteps`.
+function retireService(service, ctx, env, result) {
+  const dry = ctx.dryRun;
+  const before = result.lines.length;
+  const stopped = retireUnit(service, ctx, env, result);
 
   const stateAbs = path.join(ctx.targetRoot, service.state);
   let stateStat = null;
@@ -222,8 +264,11 @@ function retireService(service, ctx, env, result) {
     stateStat = null;
   }
   if (!stateStat) return;
-  if (stateStat.isSymbolicLink() || !stateStat.isDirectory()) {
-    result.lines.push(`not followed: ${service.state} is ${stateStat.isSymbolicLink() ? 'a symbolic link' : 'not a directory'}; nothing in it was read or deleted`);
+  const behindLink = stateStat.isDirectory() &&
+    realOrResolved(stateAbs) !== path.join(realOrResolved(ctx.targetRoot), service.state);
+  if (stateStat.isSymbolicLink() || !stateStat.isDirectory() || behindLink) {
+    const what = stateStat.isSymbolicLink() ? 'is a symbolic link' : behindLink ? 'lies behind a symbolic link' : 'is not a directory';
+    result.lines.push(`not followed: ${service.state} ${what}; nothing in it was read or deleted`);
     return;
   }
   const files = [];
@@ -235,7 +280,7 @@ function retireService(service, ctx, env, result) {
     const kind = classify(service.key, rel);
     const shown = `${service.state}/${rel}`;
     if (kind === 'kept') {
-      kept.push(shown);
+      kept.push(rel);
       continue;
     }
     if (rel === 'service.json') {
@@ -245,17 +290,24 @@ function retireService(service, ctx, env, result) {
       } catch { /* unreadable: names nothing */ }
     }
     if (!stopped) {
-      kept.push(`${shown} (${kind}, kept while the unit may still run)`);
+      result.lines.push(`kept ${shown} (${kind}, while the unit may still run)`);
       continue;
     }
     if (dry) {
       result.lines.push(`would delete ${shown} (${kind})`);
       continue;
     }
-    fs.rmSync(path.join(stateAbs, rel), { force: true });
-    result.lines.push(`deleted ${shown} (${kind})`);
+    try {
+      fs.rmSync(path.join(stateAbs, rel), { force: true });
+      result.lines.push(`deleted ${shown} (${kind})`);
+    } catch (error) {
+      result.failures.push(`rm -f ${path.join(stateAbs, rel)}`);
+      result.lines.push(`FAILED: cannot delete ${shown} (${kind}; ${error.code || error.message})`);
+    }
   }
-  for (const shown of kept) result.lines.push(`kept ${shown}`);
+  // The user's files are listed with what this run did; once nothing is left to retire, a later
+  // run prints nothing (doctor still notes them).
+  if (result.lines.length > before) result.lines.push(...keptLines(service.state, kept));
   if (!dry && stopped) removeEmptyDirs(stateAbs, kept.length > 0 || links.length > 0);
 }
 

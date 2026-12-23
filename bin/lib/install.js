@@ -158,11 +158,17 @@ function retireFiles(ctx) {
 function retireRenderedUnits(ctx) {
   const { unrender } = require('./systemd');
   ctx.log.setClass('units');
+  // A service that could not be retired may run from a link to its rendered stub: keep it.
+  const keep = Boolean(ctx.retirement && ctx.retirement.failures.length);
   for (const unit of manifest.retiredUnits) {
     const rel = unit.path.replace('{slug}', ctx.slug);
     const abs = path.join(ctx.targetRoot, rel);
     let stat;
     try { stat = fs.lstatSync(abs); } catch (_) { continue; }
+    if (keep) {
+      ctx.log.add('keep', rel, 'retired, kept while its service may still run');
+      continue;
+    }
     const canonical = stat.isFile() ? unrender(fs.readFileSync(abs, 'utf8'), ctx) : null;
     if (canonical != null && unit.templates.includes(manifestStore.sha256(canonical))) {
       if (!ctx.dryRun) fs.unlinkSync(abs);
