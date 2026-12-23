@@ -16,7 +16,7 @@ After kickoff:
    tag for one outside the range, e.g. `[~80 loc: security fix]`. Give each task a `Tests:` field naming its scenarios with a size each (`small` in-process under a
    second, `medium` local processes and temporary repositories, `large` a packed install or real
    multi-process flow), or `Tests: none (<reason>)` for documentation, and a `Check:` naming the
-   suites it affects, never the full suite ([testing policy](docs/testing-policy.md)). Write task
+   suites it affects, never the full suite (`docs/testing-policy.md`). Write task
    text as behaviour and how it is checked, never function names or internal identifiers; paths,
    commands, flags and configuration keys are fine.
 4. Validate with `./scripts/nogg validate <change>` and `openspec validate <change> --strict
