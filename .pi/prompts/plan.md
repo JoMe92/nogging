@@ -214,8 +214,5 @@ These are the planning-session rules from `AGENTS.md` and
   creates/reconciles Beads only. It does not implement tasks, edit
   implementation files, run `scripts/test` as acceptance, or close execution
   Beads — that is the Main Worker's role in a separate session.
-- **Architecture questions.** A Pi Planning session has no in-process
-  `architect` subagent. Consult the architecture guidance in
-  `docs/architecture.md` directly, or start a separate advisory session
-  (`scripts/nogg session launch --agent pi --role specialist:architect
-  --bead <id>`); either way the specialist advises only and touches no Bead.
+- **Architecture questions.** Ask them yourself in the design dialogue: read
+  `docs/architecture.md` and work the trade-offs with `planning-interview`.

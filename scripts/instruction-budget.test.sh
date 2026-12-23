@@ -43,6 +43,8 @@ retired_patterns=(
   'Do not run git commits, git pushes'
   'unless explicitly asked'
   'do NOT use MEMORY\.md'
+  # The five specialists only the code reviewer outlived (TASK-LIS-008, design Decision 15).
+  '\b(architect|ui-ux-designer|ux-reviewer|backend-engineer|frontend-engineer|test-runner)\b'
 )
 
 # wording_files <dir>: the instruction files and shipped docs the check reads (those that exist).
@@ -50,7 +52,9 @@ wording_files() {
   local dir=$1 f
   for f in AGENTS.md templates/agents-block.md \
            docs/operating-model.md docs/first-change.md docs/running-work-in-sessions.md \
-           docs/using-with-claude-code.md docs/using-with-codex.md docs/guide-diagrams.md docs/test-control.md; do
+           docs/using-with-claude-code.md docs/using-with-codex.md docs/guide-diagrams.md docs/test-control.md \
+           docs/using-with-pi.md docs/glossary.md docs/configuration.md docs/agent-identities.md \
+           docs/vision-and-architecture.md; do
     [[ -f $dir/$f ]] && printf '%s\n' "$f"
   done
   for f in "$dir"/templates/t3/roles/*.md "$dir"/.nogging/launch-prompts/*.md "$dir"/templates/skills/*/SKILL.md \
@@ -293,6 +297,12 @@ expect_flag "$d" 'templates/skills/m/SKILL.md: retired wording "fast-forward-mer
 d=$(fixture oldorch); printf 'No Codex or Pi orchestrator ships yet: you are Claude Code only.\n' >"$d/.nogging/launch-prompts/orchestrator.md"
 expect_flag "$d" '.nogging/launch-prompts/orchestrator.md: retired wording "No Codex or Pi orchestrator ships' "A Claude-only orchestrator fails the check"
 printf 'ok   - A retired wording fails the check\n'
+d=$(fixture oldspecialist); mkdir -p "$d/templates/skills/d"
+printf -- '---\nname: d\ndescription: A skill.\n---\nDelegate the server side to the\n`backend-engineer` and commit its work.\n' >"$d/templates/skills/d/SKILL.md"
+expect_flag "$d" 'templates/skills/d/SKILL.md: retired wording "backend-engineer"' "A skill that delegates to a removed specialist fails the check"
+printf -- '---\nname: d\ndescription: A skill.\n---\nAsk the `code-reviewer` for a review; follow the architecture guide.\n' >"$d/templates/skills/d/SKILL.md"
+expect_clean "$d" "The code reviewer and the word architecture pass"
+printf 'ok   - No instruction names a removed specialist\n'
 
 expect_clean "$root" "The repository carries no retired wording"
 [[ -z $(check_wording "$root") ]] || fail "The repository carries no retired wording"

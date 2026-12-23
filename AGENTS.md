@@ -53,10 +53,9 @@ fixes only; a task that would add a feature to them is a blocking discovery.
 `./scripts/nogg recover` before selecting work with `bd ready` and resolve what it reports by
 [failure recovery](docs/failure-recovery.md) (a one-Bead session only reports findings on other
 Beads); never re-implement committed work, and leave a Bead marked `owned by session <name>` alone.
-A specialist may take isolated work, but claiming, closing, the evidence note and committing stay
-with the Main Worker; a commit with its work carries
-`Co-authored-by: <specialist persona name> <specialist persona email>` (`personas` in
-`.nogging/config.json`). The Planning Agent works in its own worktree, runs `plan-begin` itself,
+A Lead implements its claimed Bead itself and may hand the diff to the code reviewer with the Bead
+ID and the task and spec excerpts; claiming, closing, committing, the evidence note and reading
+OpenSpec stay with the Lead, for which `openspec/` stays read-only. The Planning Agent works in its own worktree, runs `plan-begin` itself,
 commits before `materialize`, and runs `plan-end` before `worktree cleanup`. The Orchestration Agent
 (Claude Code or Codex) is orchestrate-only by default. With `"multi_machine": true` a `trusted` or
 orchestrator session runs `bd dolt pull` at start and `bd dolt push` after a Bead write.
@@ -71,7 +70,7 @@ lock's owner writes `openspec/`; execution agents never write it, including with
 
 ### Claude Code
 
-- A `PreToolUse` hook (`scripts/hooks/pre-tool-use-openspec-guard`) guards `openspec/`; specialists are `.claude/agents/*.md` through the Task tool; commands are `.claude/commands/`, path rules `.claude/rules/`.
+- A `PreToolUse` hook (`scripts/hooks/pre-tool-use-openspec-guard`) guards `openspec/`; the code reviewer `.claude/agents/code-reviewer.md` runs in process through the Task tool; commands are `.claude/commands/`, path rules `.claude/rules/`.
 - Detail and the 2.1.277 minimum: [Claude Code guide](docs/using-with-claude-code.md).
 - Cloud sessions: the assigned `claude/*` branch is never a PR source; push the branch `nogg worktree implement` / `worktree plan` allocated and open the pull request from it.
 

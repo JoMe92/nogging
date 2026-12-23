@@ -46,8 +46,6 @@ The hard rules in `AGENTS.md` always apply; this is the order of work around the
    with the last work. Never edit or re-stage the row by hand; on a refusal
    follow its reason, and a real mismatch in the plan is a discovery.
 3. The evidence note: `bd update <id> --append-notes "<checks that ran, anything open>"`.
-4. A specialist's work in a commit adds its `Co-authored-by` trailer
-   (`nogging-specialists`).
 
 ## Done
 

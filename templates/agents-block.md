@@ -55,10 +55,10 @@ write it, including with shell commands.
 **Product Owner → Orchestration Agent → {Planning, Lead} → Specialists.** On every session start run
 `./scripts/nogg recover` before selecting work with `bd ready` (a one-Bead session only reports
 findings on other Beads); never re-implement committed work, and leave a Bead marked
-`owned by session <name>` alone. A specialist works one claimed Bead; claiming, closing, the
-evidence note and committing stay with the Main Worker, and a commit with its work carries
-`Co-authored-by: <specialist persona name> <specialist persona email>` (roster: `personas` in
-`.nogging/config.json`). The planner works in its own worktree, runs `plan-begin` itself, commits
+`owned by session <name>` alone. A Lead implements its claimed Bead itself and may hand the diff to
+the code reviewer with the Bead ID and the task and spec excerpts; claiming, closing, committing,
+the evidence note and reading OpenSpec stay with the Lead, for which `openspec/` stays read-only.
+The planner works in its own worktree, runs `plan-begin` itself, commits
 before `materialize` and runs `plan-end` before `worktree cleanup`. The Orchestration Agent is
 orchestrate-only by default. With `"multi_machine": true`, a `trusted` or orchestrator session runs
 `bd dolt pull` at start and `bd dolt push` after a Bead write.
@@ -73,7 +73,7 @@ Update Nogging with `npx github:JoMe92/nogging update`.
 
 ### Tool notes
 
-- **Claude Code.** A `PreToolUse` hook (`scripts/hooks/pre-tool-use-openspec-guard`) guards `openspec/`; specialists are `.claude/agents/*.md` through the Task tool; commands are `.claude/commands/`. Detail: `docs/nogging/using-with-claude-code.md`.
+- **Claude Code.** A `PreToolUse` hook (`scripts/hooks/pre-tool-use-openspec-guard`) guards `openspec/`; the code reviewer `.claude/agents/code-reviewer.md` runs in process through the Task tool; commands are `.claude/commands/`. Detail: `docs/nogging/using-with-claude-code.md`.
 - **Claude Code cloud sessions.** The assigned `claude/*` branch is never a PR source: push the branch `nogg worktree implement` / `worktree plan` allocated and open the pull request from it.
 - **Codex.** Filesystem guard plus `.codex/rules/nogging.rules`; a specialist is a separate session (`scripts/nogg session launch --agent codex --role specialist:<type> --bead <id>`); prompts in `.codex/prompts/`. See `docs/nogging/using-with-codex.md`.
 - **Pi.** The guard extension `.pi/extensions/nogging-guard.ts`; Pi delegates in process (`.pi/extensions/nogging-specialists.ts`); prompts in `.pi/prompts/`. See `docs/nogging/using-with-pi.md`.

@@ -1,43 +1,41 @@
 ---
 name: nogging-specialists
-description: Delegating isolated work to a specialist and running as one - what stays with the Main Worker, the Co-authored-by trailer, and how each runtime dispatches a specialist. Read it when you delegate work to a specialist or run as one.
+description: Asking the code reviewer, the one Nogging specialist, and running as one - what stays with the Lead, the Co-authored-by trailer, and how each runtime dispatches a specialist. Read it when you ask for a review or run as a specialist.
 ---
 
-# Specialists and delegation
+# The code reviewer
 
-## Delegating
+## Asking for a review
 
-Delegate only isolated work: a self-contained slice, a design question, a review
-pass, a test run. Delegation loses context, so it is the exception. Pass the Bead
-ID, the task line and the spec excerpt. Claiming, closing, the evidence note and
-committing stay with the Main Worker, and no delegated context writes `openspec/`.
+The Lead implements, designs and tests its claimed Bead itself. The one
+specialist is the code reviewer: hand it the diff with the Bead ID, the task
+line and the spec excerpt, and it returns findings ranked by severity. Claiming,
+closing, the evidence note and committing stay with the Lead, and no delegated
+context writes `openspec/`.
 
 ## As a specialist
 
 Work exactly one already-claimed Bead and return a structured result. Never
-claim, close, re-status or commit, and never write `openspec/`. The Main Worker
+claim, close, re-status or commit, and never write `openspec/`. The Lead
 records a plan-relevant finding of yours as a discovery.
 
 ## The trailer
 
 A commit that holds a specialist's incorporated work adds
 `Co-authored-by: <specialist persona name> <specialist persona email>` for that
-specialist (roster: `personas` in `.nogging/config.json`), besides the `[<bead-id>]`
-token and the evidence note. Work done inline by the Main Worker adds none.
+specialist (roster: `personas` in `.nogging/config.json`). A review edits
+nothing, so it adds none.
 
 ## Dispatch
 
-- **Claude Code.** The `.claude/agents/*.md` roster (`architect`,
-  `ui-ux-designer`, `backend-engineer`, `frontend-engineer`, `code-reviewer`,
-  `test-runner`) through the Task tool.
+- **Claude Code.** `.claude/agents/code-reviewer.md` through the Task tool.
 - **Pi.** In process, through the `specialist` tool
-  (`.pi/extensions/nogging-specialists.ts`).
+  (`.pi/extensions/nogging-specialists.ts`), which offers only `code-reviewer`.
 - **Codex and Antigravity.** A separate session:
   `scripts/nogg session launch --agent {codex|agy} --role specialist:<type> --bead <id>`,
   under every specialist boundary rule.
 
 ## Done
 
-The specialist's result is back with the Main Worker, nothing was claimed,
-closed or committed by the specialist, and each commit with its work carries the
-trailer.
+The review is back with the Lead, nothing was claimed, closed or committed by
+the specialist, and each commit with a specialist's work carries the trailer.

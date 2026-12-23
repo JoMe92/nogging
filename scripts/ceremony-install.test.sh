@@ -60,7 +60,7 @@ phrases = [
     "only the Product Owner signs an acceptance report", "Never echo a credential",
     "Working without a Nogging session", "`nogg bead return`",
     "`./scripts/nogg recover` before selecting work with `bd ready`", "`owned by session <name>`",
-    "`Co-authored-by: <specialist persona name> <specialist persona email>`",
+    "may hand the diff to the code reviewer",
     "commits before `materialize`", "orchestrate-only by default", "`bd dolt pull`", "`bd dolt push`",
     "Where Beads' own guidance", "`bd remember`",
     "`scripts/hooks/pre-tool-use-openspec-guard`", "The assigned `claude/*` branch is never a PR source",
@@ -90,6 +90,9 @@ homes = [
     ("the orchestrator never signs an acceptance report", "templates/skills/nogging-sessions/SKILL.md", "never signs an acceptance report"),
     ("the orchestrator never signs an acceptance report", ".nogging/launch-prompts/orchestrator.md", "never complete the `Signed-off-by:` line"),
     ("Pi's restricted level has no sandbox", "docs/using-with-pi.md", "the two levels are not a sandbox split"),
+    # The Co-authored-by line left the block for the one skill that delegates (TASK-LIS-008, Question 2).
+    ("a specialist's work carries its Co-authored-by trailer", "templates/skills/nogging-specialists/SKILL.md",
+     "`Co-authored-by: <specialist persona name> <specialist persona email>`"),
 ]
 for rule, rel, phrase in homes:
     if not shipped(rel):
