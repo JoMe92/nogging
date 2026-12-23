@@ -17,6 +17,6 @@ behaviour. Use only temporary directories as link targets in tests.
 
 ## 2. Bench lock
 
-- [ ] TASK-ILS-003 [standard] [security] [~10 loc: security fix below the range on purpose; one lock entry] The bench lock pins `semver` 3.1.3, the release that fixes the ReDoS advisory.
+- [x] TASK-ILS-003 [standard] [security] [~10 loc: security fix below the range on purpose; one lock entry] The bench lock pins `semver` 3.1.3, the release that fixes the ReDoS advisory.
   Follow design Decision 5. Move only the `semver` entry of `bench/uv.lock` (version, source and wheel files with their hashes, taken from the registry) from 3.1.2 to 3.1.3 and change no other entry; `harbor` sets no bound, so none should move. Do not run the benchmark, which waits for the Product Owner.
   Tests: small (a test of the bench suite reads `bench/uv.lock` and fails when `semver` is below 3.1.3; red on 3.1.2, green after the entry moves). Check: uv run --project bench --extra dev pytest bench/tests/test_lock.py (new).
