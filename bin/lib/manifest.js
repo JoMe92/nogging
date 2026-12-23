@@ -210,7 +210,7 @@ module.exports = {
     { from: 'templates/ci', to: '.nogging/templates/ci' },
     { from: '.agents/skills', to: '.agents/skills' },
     { from: 'templates/antigravity/skills', to: '.agents/skills' },
-    // The Claude Code payload: specialist definitions and repository-scoped
+    // The Claude Code payload: the one specialist definition (code-reviewer) and repository-scoped
     // workflow commands. Settings remain under mergeClaudeSettings() so a
     // target repository's unrelated Claude configuration is preserved.
     { from: '.claude/agents', to: '.claude/agents' },
@@ -350,6 +350,14 @@ module.exports = {
     { path: '.agents/skills/beads/' },
     { path: '.agents/skills/planner-handoff/' },
     { path: '.claude/skills/planner-handoff/' },
+    // The specialist definitions Nogging no longer ships (lean-instruction-set TASK-LIS-008,
+    // design Decision 15): only `.claude/agents/code-reviewer.md` stays. An edited copy is kept
+    // and named; no Nogging tool offers it any more.
+    { path: '.claude/agents/architect.md' },
+    { path: '.claude/agents/backend-engineer.md' },
+    { path: '.claude/agents/frontend-engineer.md' },
+    { path: '.claude/agents/test-runner.md' },
+    { path: '.claude/agents/ui-ux-designer.md' },
   ],
 
   // Marker block maintained inside AGENTS.md, and the import-only block in a CLAUDE.md

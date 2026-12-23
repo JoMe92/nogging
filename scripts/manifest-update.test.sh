@@ -624,6 +624,63 @@ try {
     assert.deepStrictEqual(removed(ctx), []);
   });
 
+  // --- TASK-LIS-008: update retires the specialist definitions Nogging no longer ships -------
+  const AGENT = (type) => `.claude/agents/${type}.md`;
+  const REVIEWER = AGENT('code-reviewer');
+  const shippedReviewer = fs.readFileSync(path.join(root, REVIEWER), 'utf8');
+
+  check('An unmodified removed specialist is retired', () => {
+    const dir = skillRepo({ [AGENT('backend-engineer')]: 'backend engineer\n', [REVIEWER]: 'an older reviewer\n' });
+    const ctx = updateSkills(dir);
+    assert.ok(!exists(dir, AGENT('backend-engineer')), 'the file is gone');
+    const files = store.readManifest(dir).files;
+    assert.ok(!(AGENT('backend-engineer') in files), 'the manifest no longer lists it');
+    assert.strictEqual(fs.readFileSync(path.join(dir, REVIEWER), 'utf8'), shippedReviewer, 'code-reviewer.md is refreshed');
+    assert.strictEqual(files[REVIEWER], store.sha256(shippedReviewer));
+    assert.ok(removed(ctx).includes(AGENT('backend-engineer')));
+    assert.deepStrictEqual(reviewed(ctx), []);
+  });
+
+  check('An edited removed specialist is kept', () => {
+    const dir = skillRepo({ [AGENT('architect')]: 'my own architect\n' }, { [AGENT('architect')]: 'architect\n' });
+    const ctx = updateSkills(dir);
+    assert.strictEqual(fs.readFileSync(path.join(dir, AGENT('architect')), 'utf8'), 'my own architect\n');
+    assert.deepStrictEqual(reviewed(ctx), [AGENT('architect')]);
+    assert.match(require(path.join(root, 'bin/lib/report')).render(ctx),
+      /\.claude\/agents\/architect\.md — retired upstream; kept because it is locally modified/);
+  });
+
+  check('A removed specialist Nogging did not install is left alone', () => {
+    const dir = skillRepo({ [AGENT('test-runner')]: 'a runner of the owner\n' }, {});
+    const ctx = updateSkills(dir);
+    assert.strictEqual(fs.readFileSync(path.join(dir, AGENT('test-runner')), 'utf8'), 'a runner of the owner\n');
+    assert.ok(!ctx.log.entries.some(e => e.path === AGENT('test-runner')), 'it is not named at all');
+  });
+
+  check('A fresh install has one specialist', () => {
+    const dir = path.join(work, `fresh-agents-${++count}`);
+    fs.mkdirSync(path.join(dir, '.git'), { recursive: true });
+    const ctx = install.makeContext({ targetRoot: dir });
+    install.copyVerbatim(ctx);
+    install.retireFiles(ctx);
+    install.recordVersion(ctx);
+    assert.deepStrictEqual(fs.readdirSync(path.join(dir, '.claude/agents')), ['code-reviewer.md']);
+  });
+
+  check('Persona entries of an install stay', () => {
+    const config = '{"name":"consumer","personas":{"backend-engineer":{"name":"Nogging Backend Engineer","email":"backend@nogging.bot"}}}\n';
+    const dir = skillRepo({ [AGENT('backend-engineer')]: 'backend engineer\n' });
+    fs.writeFileSync(path.join(dir, '.nogging/config.json'), config);
+    const ctx = install.makeContext({ targetRoot: dir });
+    install.copyVerbatim(ctx);
+    install.retireFiles(ctx);
+    install.writeScaffold(ctx, { updating: true });
+    install.recordVersion(ctx);
+    assert.ok(!exists(dir, AGENT('backend-engineer')));
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(dir, '.nogging/config.json'), 'utf8')).personas,
+      JSON.parse(config).personas, 'the entry is unchanged');
+  });
+
   check('A 3.x install updated to this tree loses an unmodified Console file and keeps and reports a changed one', () => {
     const dir = path.join(work, `retired-console-${++count}`);
     fs.mkdirSync(path.join(dir, '.git'), { recursive: true });
