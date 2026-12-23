@@ -29,6 +29,8 @@ The hard rules in `AGENTS.md` always apply; this is the order of work around the
   before each commit. `./scripts/nogg test bead` runs in CI, or locally only with a
   reason in the Bead note; `nogg test full` only for a release, the nightly run
   or a recorded reason (`docs/nogging/testing-policy.md`).
+- UI work: `nogging-ui`, then `nogging-design-review`. A failure with an unclear cause:
+  `nogging-debugging`, which stops after three failed fixes.
 - Weakening a test takes a `Test-Integrity: <reason>` trailer and a discovery note.
 - Run a long command once, blocking: `./scripts/nogg run-quiet -- <command>`.
 - Before an expensive step or ending a turn `in_progress`:

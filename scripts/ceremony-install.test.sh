@@ -182,6 +182,16 @@ named_skills_exist() { # <repo>: every skill the installed block's Skills paragr
     [ -f "$1/.agents/skills/$name/SKILL.md" ] && [ -f "$1/.claude/skills/$name/SKILL.md" ] || return 1
   done
 }
+lead_skills_installed() { # <repo>: the three Lead skills, with front matter and at most 60 lines, under both roots
+  local name root_dir f
+  for name in nogging-ui nogging-design-review nogging-debugging; do
+    for root_dir in .claude/skills .agents/skills; do
+      f=$1/$root_dir/$name/SKILL.md
+      [ -f "$f" ] && [ "$(wc -l <"$f")" -le 60 ] && [ "$(sed -n 2p "$f")" = "name: $name" ] \
+        && grep -q '^description: [^[:space:]]' "$f" || return 1
+    done
+  done
+}
 block_lines() { sed -n '/<!-- nogging:begin -->/,/<!-- nogging:end -->/p' "$1/AGENTS.md" | wc -l; }
 one_block() { block_is "$1" AGENTS.md templates/agents-block.md && skills_installed "$1"; }
 mismatch='Nogging block, but ceremony.mode is'
@@ -192,6 +202,7 @@ run "$plain" init "${flags[@]}"
 check "default init: exits 0" test "$status" -eq 0
 check "default init: the agents block equals the one template" block_is "$plain" AGENTS.md templates/agents-block.md
 check "default init: the skills are installed under both roots" skills_installed "$plain"
+check "default init: the three Lead skills are installed under both roots" lead_skills_installed "$plain"
 check "default init: no CLAUDE.md" test ! -e "$plain/CLAUDE.md"
 before=$(tree "$plain")
 run "$plain" update "${flags[@]}"
@@ -209,6 +220,7 @@ check "adaptive init: the block is the default install's, byte for byte" \
          <(sed -n '/<!-- nogging:begin -->/,/<!-- nogging:end -->/p' "$repo/AGENTS.md")
 check "adaptive init: the block has at most 80 lines between the markers" test "$(block_lines "$repo")" -le 82
 check "adaptive init: every skill the block names is installed" named_skills_exist "$repo"
+check "adaptive init: the three Lead skills are installed under both roots" lead_skills_installed "$repo"
 check "adaptive init: no CLAUDE.md" test ! -e "$repo/CLAUDE.md"
 check "adaptive init: the repository's own instructions are kept" grep -Fxq 'Own instructions.' "$repo/AGENTS.md"
 

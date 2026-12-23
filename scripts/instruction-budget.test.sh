@@ -343,6 +343,13 @@ for skill_root in templates/skills templates/antigravity/skills .agents/skills; 
   expect_flag "$d" "$skill_root/s/SKILL.md: 61 lines, the limit is 60 lines" "An oversize skill under $skill_root fails the check"
 done
 printf 'ok   - An oversize skill fails the check\n'
+# The Lead's debugging skill (TASK-LIS-009): a 61-line fixture is named with its limit, 60 lines pass.
+d=$(fixture debugskill); mkdir -p "$d/templates/skills/nogging-debugging"
+{ printf -- '---\nname: nogging-debugging\ndescription: Debug.\n---\n'; lines 56; } >"$d/templates/skills/nogging-debugging/SKILL.md"
+expect_clean "$d" "A 60-line nogging-debugging passes"
+printf 'line\n' >>"$d/templates/skills/nogging-debugging/SKILL.md"
+expect_flag "$d" "templates/skills/nogging-debugging/SKILL.md: 61 lines, the limit is 60 lines" "A 61-line nogging-debugging fails the check"
+printf 'ok   - A 61-line nogging-debugging fails the check\n'
 d=$(fixture skillfront); mkdir -p "$d/templates/skills/s" "$d/.agents/skills/t" "$d/templates/antigravity/skills/u"
 printf -- '---\nname: other\ndescription: A skill.\n---\n' >"$d/templates/skills/s/SKILL.md"
 printf -- '---\nname: t\n---\nbody\n' >"$d/.agents/skills/t/SKILL.md"
