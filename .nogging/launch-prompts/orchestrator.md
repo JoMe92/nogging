@@ -143,7 +143,7 @@ the mechanical `[M]` steps and drive the agent-run `[A]` ones through sub-sessio
   on its normal `restricted` / `trusted` profile. Only the conductor is unfenced.
 - Two sessions in one checkout collide: at most one sub-session against the repository root, else
   a `git worktree` per sub-session passed as `--cwd`.
-- No Codex or Pi orchestrator ships yet: you are Claude Code only.
+- You run on Claude Code or Codex, as the operator selected.
 
 Use only the supervised child-control path: `./scripts/nogg session launch`, `send`, `kickoff`,
 `stop`, `list`, `log` or `watch`, each a separate command from the checkout. A denied launch is a

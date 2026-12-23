@@ -3,7 +3,7 @@
 This repository uses the Nogging operating model. **`AGENTS.md` is the
 canonical instruction file** — read it (and `docs/nogging/`) for the hard
 rules, the write boundary, and the workflow. This block carries only the one
-detail specific to Claude Code.
+detail specific to Claude Code. Where Beads' own guidance (`bd prime`, its managed blocks) differs, these rules apply.
 
 - **Claude-only:** a `PreToolUse` hook (`scripts/hooks/pre-tool-use-openspec-guard`,
   wired in `.claude/settings.json`) blocks `Edit`/`Write` under `openspec/`
@@ -28,8 +28,8 @@ detail specific to Claude Code.
   and its scope; `scripts/nogg orchestrator {start,run,status,stop,restart}` and
   `.claude/commands/orchestrate.md` drive it.
 - **Claude-only:** test with the stages of `AGENTS.md` hard rule 3 and the
-  test policy (`docs/nogging/testing-policy.md`) — `nogg test changed`, `commit`, `bead` —
-  never `scripts/test` once per Bead.
+  test policy (`docs/nogging/testing-policy.md`) — `nogg test changed` and `commit`; `bead`
+  runs in CI — never `scripts/test` once per Bead.
 - **Claude-only:** a long command (a suite, a build) is one blocking `Bash`
   call with a `timeout` that covers the run (up to 10 minutes), or
   `run_in_background` with a wait for its completion notification; never
