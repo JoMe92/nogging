@@ -236,7 +236,7 @@ PY
 # lacks a floor spelling or a secret deny, or that carries a rule Claude Code reports as dead or a
 # deny of T3's worktrees, fails and names the rule.
 cat >"$work/tracked-denies.py" <<'PY'
-import json, sys
+import json, re, sys
 from importlib.machinery import SourceFileLoader
 m = SourceFileLoader("parity_tracked", sys.argv[1]).load_module()
 deny = json.load(open(sys.argv[2])).get("permissions", {}).get("deny", [])
@@ -247,7 +247,7 @@ for tool in ("Read", "Edit"):
         if f"{tool}({path})" not in deny:
             problems.append(f"tracked settings lack {tool}({path})")
 problems += [f"tracked settings carry a dead rule {e}" for e in deny
-             if e.startswith(("Write(", "MultiEdit(")) or (e.startswith("Bash(") and e.endswith("*:*)") and not e.endswith(":*)"))]
+             if e.startswith(("Write(", "MultiEdit(")) or (e.startswith("Bash(") and re.search(r"\*:\*\)$", e))]
 problems += [f"tracked settings deny T3 worktrees: {e}" for e in deny if ".t3/worktrees" in e]
 # The installer's list is the tracked list: one source.
 problems += [f"installer list lacks {e}" for e in deny if e not in installer]
@@ -264,11 +264,18 @@ import json, sys
 s = json.load(open(sys.argv[1]))
 s["permissions"]["deny"] = [e for e in s["permissions"]["deny"] if e not in ("Bash(sudo:*)", "Read(~/.t3/userdata/**)")]
 json.dump(s, open(sys.argv[2], "w"))
+# A copy that carries the dead spellings Claude Code reports as never matching.
+s["permissions"]["deny"] += ["Bash(mkfs.*:*)", "Write(**/.nogging/state/console/**)", "MultiEdit(openspec/**)"]
+json.dump(s, open(sys.argv[2] + ".dead", "w"))
 PY
 rc=0; python3 "$work/tracked-denies.py" "$nogg" "$work/drifted-settings.json" "$installer_rules" >"$work/tracked.out" 2>&1 || rc=$?
 [[ $rc -ne 0 ]] && grep -qF "Bash(sudo:*)" "$work/tracked.out" && grep -qF "Read(~/.t3/userdata/**)" "$work/tracked.out" \
   && ok "a floor spelling or secret deny missing from the tracked settings fails, naming it" \
   || bad "a drifted tracked settings file passed: $(cat "$work/tracked.out")"
+rc=0; python3 "$work/tracked-denies.py" "$nogg" "$work/drifted-settings.json.dead" "$installer_rules" >"$work/tracked.out" 2>&1 || rc=$?
+[[ $rc -ne 0 ]] && grep -qF "dead rule Bash(mkfs.*:*)" "$work/tracked.out" && grep -qF "dead rule Write(" "$work/tracked.out" && grep -qF "dead rule MultiEdit(" "$work/tracked.out" \
+  && ok "a dead deny spelling in the tracked settings fails, naming it" \
+  || bad "a tracked settings file with dead rules passed: $(cat "$work/tracked.out")"
 
 # --- The orchestrator exception is unchanged -----------------------------------
 "$nogg" session launch --role orchestrator --profile orchestrator >/dev/null 2>&1 \
