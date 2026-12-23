@@ -1541,7 +1541,9 @@ export function touchesConsoleState(toolName: string, input: Record<string, unkn
 	return values.some((value) => typeof value === "string" && value !== "" && pathInConsoleState(value, cwd));
 }
 
-// The Pi public search key (pi-planner-research TASK-PLR-001) is closed to agents like the
+// The Pi public search key (the removed `web_search`, t3-remove-console Decision 4) stays closed to
+// agents: it is the owner's own provider credential and nothing reads it any more. The guard stays
+// so that the key file the owner may still hold is never read through a tool. It is closed like the
 // Console state: the persistent key file (`~/.config/nogging/pi-search.key`, or the file
 // NOGG_PI_SEARCH_KEY_FILE names, a path the launcher passes for this check only), its setting,
 // and the per-launch runtime directory beside NOGG_PI_RESEARCH_SOCKET where the broker's one-read
@@ -1554,7 +1556,7 @@ export function touchesConsoleState(toolName: string, input: Record<string, unkn
 // is no boundary against another process of the same user; it keeps the model from reading the
 // key through its own tools.
 const SEARCH_KEY_TEXT = /pi-search\.key|\bNOGG_PI_SEARCH_KEY_FILE\b|nogg-pi-search\.|\.config[\\/]+(nogging(?![\w.-])|[^\s\\/]*[*?[{])/;
-const SEARCH_KEY_REASON = "the Pi search key, its setting and the broker's runtime directory are closed to agents (Nogging guard); allowed instead: web_search, which asks the Console owner";
+const SEARCH_KEY_REASON = "the Pi search key and its setting are the owner's provider credential and are closed to agents (Nogging guard); no Nogging tool uses them any more";
 
 /** The physical paths a session's search key may have: the configured file and its link target. */
 export function searchKeyPaths(env: Record<string, string | undefined> = process.env): string[] {

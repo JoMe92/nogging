@@ -43,4 +43,4 @@ offline (no Pi, network or build step).
 | Extension | Entry | Purpose |
 | --- | --- | --- |
 | `glm-usage` | `extensions/glm-usage/index.ts` | Z.ai GLM coding-plan quota: footer `nogging-glm-usage`, `/glm-usage`, shared snapshot `pi-zai.json`. The key comes only from `ctx.modelRegistry.getApiKeyForProvider("zai")`. |
-| `web-fetch` | `extensions/web-fetch/index.ts` | Trusted sessions get `web_fetch`; trusted writable planning sessions also get consented `web_search` and `github_repo_read`. Search uses a host-side broker and returns bounded snippets; fetch and repository text are bounded and marked untrusted. |
+| `web-fetch` | `extensions/web-fetch/index.ts` | Trusted sessions get `web_fetch`; trusted writable planning sessions also get consented `github_repo_read`. Fetch and repository text are bounded and marked untrusted. There is no `web_search`. |
