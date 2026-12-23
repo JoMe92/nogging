@@ -7,7 +7,9 @@ the contradictions in the rules, simplify the rules, and cut the skills to fewer
 whole set is clearly smaller. A breaking change is fine. On the same day the Product Owner
 ordered a second step (second brief on SPEC-mphzn): `CLAUDE.md` goes away completely, and
 `AGENTS.md` is the one instruction file for every runtime, plus only the files a supported runtime
-really needs.
+really needs. A third brief followed the same day (SPEC-1w216, the Product Owner choosing the
+recommended variant 1): of the six specialists only the code reviewer stays, and three short skills
+for UI work, a screenshot-based design review and systematic debugging take the place of the rest.
 
 Read in the source on 2026-12-23:
 
@@ -74,6 +76,15 @@ Read in the source on 2026-12-23:
 - **Specialist definitions and commands shortened the same way**: each specialist is at most 45
   lines, and each command and its Codex and Pi copies at most 60 lines (`orchestrate` at most
   100).
+- **One specialist** (TASK-LIS-008): `architect`, `ui-ux-designer`, `backend-engineer`,
+  `frontend-engineer` and `test-runner` are deleted for every runtime that ships them: the
+  definitions, Pi's stock roster, the personas and every line that names them. `update` retires an
+  unmodified installed copy and keeps an edited one. The code reviewer, its test-value checklist and
+  its boundary rules stay, and so does the independent review before a merge. Session-based
+  specialist launches stay until stage 4 of the rebuild (design Decision 17).
+- **Three skills** (TASK-LIS-009): `nogging-ui`, `nogging-design-review` and `nogging-debugging`,
+  at most 60 lines each, in Nogging's own words and with no new runtime dependency. The design
+  review says so when no browser is available and never describes a screen it did not see.
 - `scripts/instruction-budget.test.sh` enforces every limit and fails when the repository holds a
   `CLAUDE.md` again. Files that still hold Console text get an interim limit until TASK-T3R-010
   removes it, and a last small task then sets the final limits.
@@ -91,16 +102,21 @@ lists each removed rule with its reason or the check that replaces it.
 The `ceremony.mode` default, the Console text (`t3-remove-console` TASK-T3R-010, SPEC-3b6we, owns
 it), and the code that stages 3 to 5 of the 4.0 rebuild delete. The LIS tasks do not wait for the
 Console removal: TASK-T3R-010 waits for them instead, and they leave its Console lines alone. The
-bench is unchanged: its review packs still strip a target's own `CLAUDE.md`.
+bench is unchanged: its review packs still strip a target's own `CLAUDE.md`. Dispatch, loop and
+wake features and everything of stages 3 and 4 are out of scope, the session-based specialist
+launches included.
 
 ## Impact
 
 - Breaking for installed repositories (4.0): Nogging no longer writes `CLAUDE.md` and removes its
   block from one, Claude Code 2.1.277 or later is needed, the lean block and its marker line are
-  gone, the Nogging skills are installed in every mode, and seven skills leave the payload. `CHANGELOG.md`
+  gone, the Nogging skills are installed in every mode, seven skills leave the payload, five
+  specialist definitions are retired, and three skills are new. `CHANGELOG.md`
   carries the migration note (`design.md` Decision 9).
 - Specs: `agent-instructions`, `test-policy`, `codex-onboarding`, `installer`,
   `specialist-agents` and `branch-discipline` change. The `agent-instructions` requirement on the
-  `CLAUDE.md` import and the two lean-install requirements of `adaptive-ceremony` are removed. This change archives after
-  `adaptive-ceremony` and `t3-foundation` (Decision 10).
-- Expected size: from 39,750 words to at most about 14,900 (Decision 8).
+  `CLAUDE.md` import and the two lean-install requirements of `adaptive-ceremony` are removed, and
+  so is the `specialist-agents` requirement on six specialists. Three `specialist-agents`
+  requirements of `pi-harness-parity` are modified. This change archives after
+  `adaptive-ceremony`, `t3-foundation` and `pi-harness-parity` (Decision 10).
+- Expected size: from 39,750 words to at most about 14,650 (Decision 8).

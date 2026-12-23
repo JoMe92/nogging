@@ -164,3 +164,36 @@ file Nogging did not record, and remove a directory only when it is left empty.
 
 - **WHEN** `.agents/skills/openspec-explore/SKILL.md` exists but the manifest has no entry for it and no release baseline matches it
 - **THEN** `update` leaves it in place and does not name it as removed
+
+### Requirement: Update retires the specialist definitions Nogging no longer ships
+
+`update` SHALL remove `.claude/agents/architect.md`, `ui-ux-designer.md`, `backend-engineer.md`,
+`frontend-engineer.md` and `test-runner.md` only when Nogging recorded the file and it is
+unmodified, by its manifest digest or, without a manifest, a release baseline. It SHALL keep and
+name an edited copy and leave alone a file Nogging did not record. `init` SHALL install
+`code-reviewer.md` as the only specialist definition.
+
+#### Scenario: An unmodified removed specialist is retired
+
+- **WHEN** `update` runs in an install whose manifest records an unmodified `.claude/agents/backend-engineer.md`
+- **THEN** the file is gone, the manifest no longer lists it, and `.claude/agents/code-reviewer.md` is refreshed
+
+#### Scenario: An edited removed specialist is kept
+
+- **WHEN** the installed `.claude/agents/architect.md` differs from its recorded digest
+- **THEN** `update` keeps it and names it in its report as locally modified
+
+#### Scenario: A legacy install loses its unmodified specialists
+
+- **WHEN** `update` runs in an install without a manifest whose `.claude/agents/test-runner.md` matches a release baseline
+- **THEN** the file is gone, and a same-named file that matches no baseline is left in place
+
+#### Scenario: A fresh install has one specialist
+
+- **WHEN** `init` runs in a fresh repository
+- **THEN** `.claude/agents/` holds only `code-reviewer.md`
+
+#### Scenario: Persona entries of an install stay
+
+- **WHEN** `update` runs in an install whose `.nogging/config.json` has a `backend-engineer` persona
+- **THEN** the entry is unchanged

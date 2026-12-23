@@ -131,7 +131,7 @@ SHALL fail and name such a file when the repository carries one.
 #### Scenario: Claude Code finds its notes in AGENTS.md
 
 - **WHEN** the Claude Code subsection of `AGENTS.md` *Tool notes* is read
-- **THEN** it names the `PreToolUse` write guard, the Task-tool specialists under `.claude/agents/` and the commands under `.claude/commands/` in at most three lines
+- **THEN** it names the `PreToolUse` write guard, the code reviewer under `.claude/agents/` through the Task tool and the commands under `.claude/commands/` in at most three lines
 
 #### Scenario: A path rule is scoped
 
@@ -143,6 +143,63 @@ SHALL fail and name such a file when the repository carries one.
 - **WHEN** `docs/using-with-claude-code.md` is read
 - **THEN** it names Claude Code 2.1.277 as the lowest version that reads `AGENTS.md`
 - **AND** it says what was verified for headless sessions and Task-tool subagents, and that cloud sessions are not verified
+
+### Requirement: The Lead has short skills for UI work, design review and debugging
+
+Nogging SHALL ship `nogging-ui`, `nogging-design-review` and `nogging-debugging` under
+`templates/skills/`, installed in every `ceremony.mode`, each at or under 60 lines with front
+matter, exact commands and a definition of done. They SHALL add no runtime dependency. A sentence
+copied from another project SHALL carry its notice in `THIRD_PARTY_NOTICES.md`. `AGENTS.md`, the
+shipped block and `nogging-lead-workflow` SHALL name them.
+
+#### Scenario: The three skills are installed
+
+- **WHEN** `init` runs in a fresh repository
+- **THEN** `nogging-ui`, `nogging-design-review` and `nogging-debugging` are present under `.claude/skills/` and `.agents/skills/`, each with name and description front matter and at most 60 lines
+
+#### Scenario: The skills are named where a Lead looks
+
+- **WHEN** `AGENTS.md`, `templates/agents-block.md` and the `nogging-lead-workflow` skill are read
+- **THEN** each names `nogging-ui`, `nogging-design-review` and `nogging-debugging`
+
+### Requirement: The UI skill builds on what the project has
+
+`nogging-ui` SHALL tell a Lead to read the existing components, styles and tokens before changing a
+user interface and reuse them, to cover the empty, loading, error and long-content states and a
+narrow and a wide viewport, to keep keyboard use and labels working, to add no dependency the task
+does not name, and to finish with `nogging-design-review`.
+
+#### Scenario: The UI skill sends the Lead to the design review
+
+- **WHEN** `nogging-ui` is read
+- **THEN** it names the four states and the two viewports, and its definition of done includes a `nogging-design-review` report
+
+### Requirement: The design review never describes a screen it did not see
+
+`nogging-design-review` SHALL start the app the way the project documents, take screenshots with
+a browser or screenshot tool the session already has, and report findings by severity with the
+screenshot each comes from. Without such a tool, or when the app does not start, its report SHALL
+say so first, review from the code only and list the visual checks not made. Screenshots SHALL
+stay outside the commit.
+
+#### Scenario: A design review without a browser says so
+
+- **WHEN** `nogging-design-review` is read
+- **THEN** it says what the agent does when no browser or screenshot tool is available: state it first, review from the code, list the checks not made
+- **AND** it forbids describing a screen the agent did not see
+
+### Requirement: The debugging skill reproduces first and stops after three failed fixes
+
+`nogging-debugging` SHALL tell a Lead to reproduce a failure before fixing it, read the whole
+error, test one hypothesis at a time with the smallest change, fix the cause rather than the
+symptom and keep the reproducing test in the commit. After three failed fixes it SHALL stop, leave
+a `progress:` breadcrumb and record a discovery.
+
+#### Scenario: Debugging stops after three failed fixes
+
+- **WHEN** `nogging-debugging` is read
+- **THEN** it requires a reproduction before a fix and a reproducing test in the commit
+- **AND** it says to stop after three failed fixes with a breadcrumb and a discovery
 
 ## REMOVED Requirements
 
