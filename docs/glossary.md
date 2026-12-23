@@ -27,7 +27,7 @@ command and want the short answer first. Terms are in the order you meet them.
 - **release (of a plan)**: handing an approved plan's tasks to Leads from a ticket, with `nogg ticket release`; unrelated to a published Nogging release; see [Console](console.md#releasing-a-plan).
 - **claim**: taking a Bead for yourself with `bd update <id> --claim` before you start; see [Your first change](first-change.md).
 - **discovery**: a finding that matters to the plan, recorded on the Bead with the `discovery` label and a prose note; see [Operating model](operating-model.md#discoveries).
-- **evidence note**: the Bead note that lists every commit SHA of the Bead and the validation output before the Bead is closed; see [Operating model](operating-model.md).
+- **evidence note**: the Bead note that records the checks that ran and anything left open when the Bead is closed; the `[<id>]` token links its commits; see [Operating model](operating-model.md).
 - **materialize**: creating the Beads of a change from its `tasks.md`; see [`materialize`](commands.md#materialize).
 - **sync**: the mechanical pass that mirrors Bead state back into `tasks.md` and reconciles closed Beads; see [`sync`](commands.md#sync).
 - **acceptance report**: the written record of an acceptance run that the Product Owner signs; see [Acceptance](acceptance.md).

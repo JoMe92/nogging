@@ -145,8 +145,8 @@ no network. That subset also runs in the `checks` CI job.
 - **Prerequisite:** step 9; a convention-named branch (`<type>/<change-slug>`).
 - **Do:** claim `TASK-ACCEPTX-001`'s Bead, delegate an isolated slice to one
   specialist, validate, then commit in one or more coherent steps, each with a
-  Conventional subject carrying the `[<bead-id>]` token; add a Bead note
-  listing every commit SHA and the evidence.
+  Conventional subject carrying the `[<bead-id>]` token; add a Bead evidence
+  note: the checks that ran and anything open.
 - **Expected:** one or more commits on the convention branch whose subjects
   match the commit-message rule and name the Bead; the Bead has an evidence
   note that lists them.
