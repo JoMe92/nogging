@@ -135,6 +135,34 @@ class PlanDelegateTest(unittest.TestCase):
         self.assertTrue(text.rstrip().splitlines()[-1].startswith("Open questions:"))
         self.assertIn("<<<bead-notes", text)
 
+    def test_a_long_brief_line_is_kept_whole_within_the_cap(self):
+        line = "PLANNER BRIEF: " + "assignment words " * 90 + "THE END OF THE ASSIGNMENT"
+        self.assertGreater(len(line.encode()), 1000)
+        text, context = self.run_delegate(dict(self.ISSUE, notes="older\n" + line))
+        self.assertIn("> " + line, text)
+        self.assertNotIn("[cut", text)
+        self.assertNotIn("…", text)
+
+    def test_a_brief_line_over_the_cap_is_cut_with_the_bd_show_command(self):
+        line = "PLANNER BRIEF " + "x" * 40000 + " TAIL"
+        text, context = self.run_delegate(dict(self.ISSUE, notes=line))
+        self.assertLessEqual(len(text.encode()), context.CAP_BYTES)
+        self.assertIn("PLANNER BRIEF ", text)
+        cut = [row for row in text.splitlines() if "bd show SPEC-brief" in row]
+        self.assertTrue(cut, text)
+        self.assertTrue(any("cut" in row for row in cut))
+        self.assertTrue(text.rstrip().splitlines()[-1].startswith("Open questions:"))
+
+    def test_the_return_format_says_what_the_parser_enforces(self):
+        text, _ = self.run_delegate(dict(self.ISSUE))
+        flat = " ".join(text.split())
+        self.assertIn("exactly these four headings", flat)
+        self.assertIn("no text before the first heading", flat)
+        self.assertNotIn("prose that ends with", flat)
+        import bead_writes
+        with self.assertRaisesRegex(bead_writes.Refused, "before the first"):
+            cli.parse_plan_return("Summary of the work.\n" + PLAN_RETURN)
+
     def test_closed_unknown_and_unreachable_are_refused_without_output(self):
         host, _ = plan_host(dict(self.ISSUE, status="closed"))
         args = argparse.Namespace(brief_bead="SPEC-brief", planning_id="t3x", description="add-thing")

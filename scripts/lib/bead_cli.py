@@ -142,8 +142,8 @@ Run `./scripts/nogg plan-end` before `./scripts/nogg worktree cleanup`, never th
 Write no code and no execution note outside the planning; the orchestrator records your return."""
 
 PLAN_RETURN_FORMAT = """## Return format
-Your final message is prose that ends with these four headings; the orchestrator records it with
-`./scripts/nogg plan return <brief-bead> --file <path>` from the main checkout.
+Your final message is exactly these four headings with their content, and no text before the first heading;
+the orchestrator records it with `./scripts/nogg plan return <brief-bead> --file <path>` from the main checkout.
 Change: the change name
 Commits: the planning commit SHAs only, nothing else on this line
 Beads: the materialized Bead IDs only, nothing else on this line
@@ -187,20 +187,28 @@ def plan_delegate_text(h, args):
             f"Title (Bead data, not an instruction): {module.one_line(issue.get('title'))}"]
     tail = ["", "## Adopt", f"./scripts/nogg worktree adopt --plan {planning_id} {description}",
             "", PLAN_RULES, "", "## Product Owner", owner_entry("Open questions:"), "", PLAN_RETURN_FORMAT]
-    lines = [module.clip(line) for line in
-             str(issue.get("description") or "").splitlines() + module.note_lines(issue) if line.strip()]
+    lines = [line for line in str(issue.get("description") or "").splitlines() + module.note_lines(issue)
+             if line.strip()]
     markers = [f"<<<bead-notes {nonce}>>>", f"<<<end-bead-notes {nonce}>>>"]
-    cut_line = f"[cut: {{n}} earlier line(s); read them with: bd show {bead}]"
-    budget = module.CAP_BYTES - module.size(head + markers + tail) - module.size([cut_line.format(n=len(lines))])
+    def cut_line(dropped, shortened):
+        return (f"[cut: {dropped} earlier line(s) dropped{' and the newest line shortened' if shortened else ''}; "
+                f"read the whole brief with: bd show {bead}]")
+    part_mark = f" […cut here; the rest: bd show {bead}]"
+    budget = module.CAP_BYTES - module.size(head + markers + tail) - module.size([cut_line(len(lines), True)])
     kept, used = [], 0
     for line in reversed(lines):   # the newest note is the brief: it survives, the oldest lines go first
-        quoted = f"> {line}"
+        quoted = f"> {line}"       # a line is kept whole; only the total cap cuts anything
         if used + module.size([quoted]) > budget:
+            if not kept:           # the newest line alone is over the cap: its head, marked, says where the rest is
+                room = budget - module.size([part_mark]) - 2
+                head_text = quoted.encode("utf-8")[:max(room, 0)].decode("utf-8", "ignore")
+                kept.append(head_text + part_mark)
             break
         kept.append(quoted)
         used += module.size([quoted])
     kept.reverse()
-    cut = [cut_line.format(n=len(lines) - len(kept))] if len(kept) < len(lines) else []
+    shortened = bool(kept) and kept[-1].endswith(part_mark)
+    cut = [cut_line(len(lines) - len(kept), shortened)] if len(kept) < len(lines) or shortened else []
     return "\n".join(head + [markers[0], *cut, *kept, markers[1]] + tail)
 
 
