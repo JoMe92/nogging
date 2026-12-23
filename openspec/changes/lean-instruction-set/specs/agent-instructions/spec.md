@@ -1,54 +1,20 @@
 ## MODIFIED Requirements
 
-### Requirement: Claude Code loads the canonical instructions through one import
-
-`AGENTS.md` SHALL be the single canonical instruction file for every runtime.
-The repository's `CLAUDE.md` SHALL import it with an `@AGENTS.md` line and
-SHALL NOT repeat a section `AGENTS.md` holds. Besides the import, `CLAUDE.md`
-SHALL hold only Claude-specific guidance and, where bd keeps one there, the
-bd-managed Beads block between its markers. Text outside the managed block SHALL
-NOT tell an agent not to commit or push its own branch, and SHALL NOT forbid the
-runtime's own memory. It SHALL NOT hold an empty placeholder section.
-Claude-only guidance that applies to particular paths SHALL live in
-`.claude/rules/*.md` files with `paths:` frontmatter.
-
-#### Scenario: The import is present
-
-- **WHEN** the repository's `CLAUDE.md` is read
-- **THEN** it contains an `@AGENTS.md` import line outside the managed Beads block
-
-#### Scenario: No placeholder remains
-
-- **WHEN** `CLAUDE.md` is read
-- **THEN** it has no section whose body is only a template placeholder
-
-#### Scenario: A path rule is scoped
-
-- **WHEN** a file under `.claude/rules/` is read
-- **THEN** it starts with frontmatter that has a `paths:` list
-
-#### Scenario: No conservative Git default contradicts the hard rules
-
-- **WHEN** `CLAUDE.md` is read
-- **THEN** no text outside a bd-managed block says not to commit or push unless asked, and none bans `MEMORY.md`
-
 ### Requirement: Instruction files stay within a size budget
 
 `AGENTS.md` and `templates/agents-block.md` SHALL each stay at or under 80 lines
-and 7 000 bytes. `CLAUDE.md` and `templates/claude-block.md` SHALL each stay at
-or under 40 lines, managed block included. The launch prompts
-`autonomous.md`, `planning.md`, `no-autonomous-claim.md` and `loop.md` under
-`.nogging/launch-prompts/` SHALL each stay at or under 40 lines, and
-`orchestrator.md` at or under 100 lines and 6 500 bytes. Every `SKILL.md` under
-`templates/skills/`, `templates/antigravity/skills/` and `.agents/skills/` SHALL
-stay at or under 60 lines. Every `.claude/agents/*.md` SHALL stay at or under
-45 lines. Every command under `.claude/commands/`, `.codex/prompts/` and
-`.pi/prompts/` SHALL stay at or under 60 lines, `orchestrate.md` at or under 100.
-A check run by the test runner SHALL fail and name the file, its size and the
-limit when a budget is exceeded or the import is missing. Every hard rule SHALL
-remain in `AGENTS.md` under `## Hard rules` as a numbered list. Per-runtime detail
-lives in that runtime's guide under `docs/`, and `AGENTS.md` keeps a short
-labelled pointer to it.
+and 7 000 bytes. The launch prompts `autonomous.md`, `planning.md`,
+`no-autonomous-claim.md` and `loop.md` under `.nogging/launch-prompts/` SHALL
+each stay at or under 40 lines, and `orchestrator.md` at or under 100 lines and
+6 500 bytes. Every `SKILL.md` under `templates/skills/`,
+`templates/antigravity/skills/` and `.agents/skills/` SHALL stay at or under 60
+lines. Every `.claude/agents/*.md` SHALL stay at or under 45 lines. Every
+command under `.claude/commands/`, `.codex/prompts/` and `.pi/prompts/` SHALL
+stay at or under 60 lines, `orchestrate.md` at or under 100. A check run by the
+test runner SHALL fail and name the file, its size and the limit when a budget
+is exceeded. Every hard rule SHALL remain in `AGENTS.md` under `## Hard rules`
+as a numbered list. Per-runtime detail lives in that runtime's guide under
+`docs/`, and `AGENTS.md` keeps a short labelled pointer to it.
 
 #### Scenario: An oversize file fails the check
 
@@ -85,9 +51,9 @@ and `progress:` breadcrumbs stay; that only the planning lock's owner writes
 
 No instruction file or shipped reference doc SHALL tell a Lead to run
 `nogg test bead` once per Bead, say that a refused step means signal blocked even
-when the refusal names an alternative, or call the Orchestration Agent Claude Code
-only. A check run by the test runner SHALL fail and name the file and the phrase
-when a file carries such a wording.
+when the refusal names an alternative, call the Orchestration Agent Claude Code
+only, or tell an agent outside a bd-managed block not to commit or push unless
+asked. A check run by the test runner SHALL fail and name the file and the phrase.
 
 #### Scenario: A retired wording fails the check
 
@@ -98,6 +64,11 @@ when a file carries such a wording.
 
 - **WHEN** the check runs on the repository after this change
 - **THEN** it passes
+
+#### Scenario: No conservative Git default contradicts the hard rules
+
+- **WHEN** a fixture `CLAUDE.md` says, outside a bd-managed block, not to commit or push unless asked, or bans `MEMORY.md`
+- **THEN** the check fails naming that file and the phrase
 
 ### Requirement: A Lead pushes its own branch and never merges it itself
 
@@ -129,11 +100,58 @@ fixed Bead SHALL move to the next independent ready Bead in its scope.
 
 ### Requirement: Nogging's rules apply where Beads' own guidance differs
 
-`AGENTS.md` and the shipped Claude block SHALL state in one line that the Nogging
-rules apply where Beads' own guidance (`bd prime`, a bd-managed block) differs.
-Project facts for other sessions SHALL go to `bd remember`.
+`AGENTS.md` and `templates/agents-block.md` SHALL state in one line that the
+Nogging rules apply where Beads' own guidance (`bd prime`, a bd-managed block)
+differs. Project facts for other sessions SHALL go to `bd remember`.
 
 #### Scenario: The precedence line is present
 
-- **WHEN** `AGENTS.md` and `templates/claude-block.md` are read
+- **WHEN** `AGENTS.md` and `templates/agents-block.md` are read
 - **THEN** each says that the Nogging rules apply where Beads' own guidance differs
+
+### Requirement: Claude Code reads AGENTS.md without a CLAUDE.md
+
+`AGENTS.md` SHALL be the single instruction file for every runtime, Claude Code
+included. The repository SHALL carry no `CLAUDE.md`, `.claude/CLAUDE.md` or
+`CLAUDE.local.md`, so that Claude Code 2.1.277 or later loads `AGENTS.md`.
+Claude-only guidance SHALL live in the Claude Code *Tool notes* (at most three
+lines), a skill, `.claude/rules/` or `docs/using-with-claude-code.md`. A check
+SHALL fail and name such a file when the repository carries one.
+
+#### Scenario: The repository carries no CLAUDE.md
+
+- **WHEN** the check runs on the repository after this change
+- **THEN** it finds no `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md` and passes
+
+#### Scenario: A CLAUDE.md brought back fails the check
+
+- **WHEN** a fixture repository holds a `CLAUDE.md`, as `bd setup` or `bd init` could write one
+- **THEN** the check fails naming `CLAUDE.md`
+
+#### Scenario: Claude Code finds its notes in AGENTS.md
+
+- **WHEN** the Claude Code subsection of `AGENTS.md` *Tool notes* is read
+- **THEN** it names the `PreToolUse` write guard, the Task-tool specialists under `.claude/agents/` and the commands under `.claude/commands/` in at most three lines
+
+#### Scenario: A path rule is scoped
+
+- **WHEN** a file under `.claude/rules/` is read
+- **THEN** it starts with frontmatter that has a `paths:` list
+
+#### Scenario: The guide names what was verified
+
+- **WHEN** `docs/using-with-claude-code.md` is read
+- **THEN** it names Claude Code 2.1.277 as the lowest version that reads `AGENTS.md`
+- **AND** it says what was verified for headless sessions and Task-tool subagents, and that cloud sessions are not verified
+
+## REMOVED Requirements
+
+### Requirement: Claude Code loads the canonical instructions through one import
+
+**Reason**: The Product Owner decided on 2026-12-23 (SPEC-mphzn, second brief) that `CLAUDE.md`
+goes away completely. Claude Code from 2.1.277 on reads `AGENTS.md` itself when no `CLAUDE.md`
+exists, so an import is no longer needed.
+
+**Migration**: The `agent-instructions` requirement "Claude Code reads AGENTS.md without a
+CLAUDE.md" replaces it. Its path-rule scenario moves there unchanged. The check that the
+`@AGENTS.md` import is present becomes the check that no `CLAUDE.md` is present.

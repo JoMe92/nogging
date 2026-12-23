@@ -1,8 +1,11 @@
 # Design: a lean instruction set
 
 The brief is on SPEC-mphzn. Its five decisions were made by the Orchestration Agent on the Product
-Owner's mandate, and this design does not reopen them. Every count and quotation below was read
-from the files on 2026-12-23 at `develop` `db3ad559`. A Lead re-reads the file before editing,
+Owner's mandate, and this design does not reopen them. The second brief on the same Bead (Product
+Owner order of 2026-12-23: `CLAUDE.md` goes away completely, and `AGENTS.md` is the one
+instruction file) is Decisions 11 to 14, and it changes Decisions 3 to 10 where they named
+`CLAUDE.md` or a Claude block. Every count and quotation below was read from the files on
+2026-12-23 at `develop` `db3ad559`, the second brief's at `01fe3ca8`. A Lead re-reads the file before editing,
 because `t3-remove-console` keeps changing some of them.
 
 ## Decision 1: Seven contradictions, one wording each
@@ -41,7 +44,9 @@ TASK-LIS-001 therefore:
    protocol in a few lines and no "do not commit or push" default. Otherwise there is no file.
 3. Adds one precedence line to the shipped Claude block and to `AGENTS.md`: "Where Beads' own
    guidance (`bd prime`, its managed blocks) differs, these rules apply." An installed repository
-   keeps its own bd-managed block, which Nogging never edits.
+   keeps its own bd-managed block, which Nogging never edits. TASK-LIS-001 is already running and
+   keeps this step. TASK-LIS-006 then moves the line from the Claude block, which it deletes, to
+   `templates/agents-block.md` (Decision 11).
 
 ## Decision 3: One block in every mode, and the skills in every mode
 
@@ -50,11 +55,12 @@ Today `bin/lib/ceremony.js` picks `templates/agents-block.md` + `templates/claud
 `doctor` warns when the marker line `<!-- nogging:instructions lean -->` does not match the mode
 (`scripts/lib/doctor_cli.py`, `CEREMONY_LEAN_SIGNATURE`).
 
-From now on there is one agents block (at most 80 lines) and one Claude block (at most 40) in every
-mode, and the skills are installed under `.claude/skills/` and `.agents/skills/` in every mode.
+From now on there is one agents block (at most 80 lines) in every mode, and no Claude block at all
+(Decision 11). The skills are installed under `.claude/skills/` and `.agents/skills/` in every
+mode.
 `ceremony.mode` keeps governing triage and lanes and no longer chooses instruction text. Its
-default stays `always-full`. `templates/agents-block-lean.md`, `templates/claude-block-lean.md`,
-the marker line and the mismatch warning are deleted. `update` replaces whatever stands between
+default stays `always-full`. TASK-LIS-006 deletes `templates/claude-block.md` and `templates/claude-block-lean.md`.
+TASK-LIS-002 deletes `templates/agents-block-lean.md`, the marker line and the mismatch warning. `update` replaces whatever stands between
 the `nogging:begin`/`nogging:end` markers, so an installed full or lean block becomes the one
 block.
 
@@ -71,7 +77,9 @@ the `develop` commit that integrated CER-001 to CER-006, and arms A to C pin the
 | Resume (`recover` before `bd ready`, never re-implement, `owned by session`) | `templates/skills/nogging-recovery/SKILL.md`, with one line in `AGENTS.md` (`run-recovery` "A resumption protocol precedes work selection") | `docs/failure-recovery.md` |
 | Supervised sessions, multi-machine mode, Orchestration Agent | `templates/skills/nogging-sessions/SKILL.md` and `.nogging/launch-prompts/orchestrator.md`, with one line each in `AGENTS.md` | operating model |
 | Per-runtime detail (write-boundary mechanism, specialist path, entry points, long commands) | the runtime's guide `docs/using-with-*.md`. `AGENTS.md` *Tool notes* keeps one labelled subsection per runtime of one to three lines, which still meets `codex-onboarding`, `pi-onboarding` and `branch-discipline` | — |
-| Claude-only (Task-tool specialists, `Co-authored-by` trailer, `Bash` timeout, cloud `claude/*` branch) | `CLAUDE.md` and the shipped Claude block | — |
+| Claude-only (write guard hook, Task-tool specialists, commands, cloud `claude/*` branch) | the Claude Code subsection of `AGENTS.md` *Tool notes*, at most three lines, mirrored by the shipped block | `docs/using-with-claude-code.md` holds the rest (the `Bash` timeout, the version, what was verified) |
+| `Co-authored-by` trailer for a specialist's work | one line in `AGENTS.md` *Specialist delegation* | `templates/skills/nogging-specialists/SKILL.md` |
+| Claude path rules | `.claude/rules/*.md` with `paths:` frontmatter, unchanged | — |
 | A session's own scope (what it may claim, when it stops, rebase via `nogg worktree rebase`, `cd` into the worktree, restricted ending) | its launch prompt only | — |
 | Feature freeze (this repository) | one line in `AGENTS.md` | — |
 
@@ -88,8 +96,9 @@ rule, because `nogg bead context` quotes the first sentence of each rule from th
 | "Commit a Bead in several coherent steps, not as one commit at the end" | removed | Nothing reads it. `recover` finds a Bead's commits by the `[<id>]` token in `git log` (`scripts/lib/recover_cli.py`), however many there are. |
 | Evidence note "listing every commit SHA" | shortened to "close with an evidence note: the checks that ran and anything open" | No code parses the SHA list (`bead_checks.py`: "a note's text is never read for proof"). The `[<id>]` token links the commits. The evidence note itself stays: `t3-foundation` and the orchestration takeover requirement keep it. |
 | `progress:` breadcrumb | kept as one line | `nogg bead context` reads the newest `progress:` line (`scripts/lib/bead_context.py`, `newest_progress`). |
-| `Co-authored-by` trailer for a specialist's work | moved to the Claude block and the specialists skill, one line each | `commit-identity` "A specialist's contribution is credited via Co-authored-by" requires it. Only a runtime with in-process specialists needs it. |
+| `Co-authored-by` trailer for a specialist's work | one line in `AGENTS.md` *Specialist delegation* and in the specialists skill | `commit-identity` "A specialist's contribution is credited via Co-authored-by" requires it. There is no Claude block left to hold it (Decision 11). |
 | `CLAUDE.md` "do not commit or push unless asked" and the `MEMORY.md` ban | removed | Decisions 1 and 2 |
+| The whole of `CLAUDE.md` (the import, *Lead Agent delegation*, *Claude commands and path rules*, *Build & Test*, *Architecture Overview*, *Conventions & Patterns*) | removed with the file | Decision 11 table |
 | "Standalone and follow-ups have none. Invalid mappings and oversized fast work fail." (hard rule 3) | removed | `nogg task-done` prints its own refusal and reason. |
 | Direct `bd` claim timeout paragraph (`autonomous.md`, `no-autonomous-claim.md`) | moved to the operating model, which already holds it | It describes a slow tracker, not a session's scope. |
 | Antigravity paragraph, multi-machine section, Orchestration Agent section of the shipped block | one line each in the block. Detail in `docs/using-with-antigravity.md`, the sessions skill and the orchestrator prompt | Only that runtime or role needs it. |
@@ -101,13 +110,15 @@ Product Owner's sign-off, the claimed-Bead scope and the feature freeze.
 
 ## Decision 6: The limits and their check
 
-`scripts/instruction-budget.test.sh` already checks `CLAUDE.md` (under 200 lines), `AGENTS.md`
-(under 220 lines and 13,000 bytes) and `orchestrator.md` (under 9,000 bytes). It grows to:
+`scripts/instruction-budget.test.sh` already checks `CLAUDE.md` (under 200 lines and the
+`@AGENTS.md` import), `AGENTS.md` (under 220 lines and 13,000 bytes) and `orchestrator.md` (under
+9,000 bytes). TASK-LIS-006 replaces the two `CLAUDE.md` checks with one that fails when the
+repository holds a `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md` (Decision 11). The rest
+grows to:
 
 | Files | Limit |
 | --- | --- |
 | `AGENTS.md`, `templates/agents-block.md` | at most 80 lines and 7,000 bytes each |
-| `CLAUDE.md`, `templates/claude-block.md` | at most 40 lines each |
 | `.nogging/launch-prompts/autonomous.md` | at most 40 lines |
 | `planning.md`, `no-autonomous-claim.md`, `loop.md` | at most 40 lines each |
 | `.nogging/launch-prompts/orchestrator.md` | at most 100 lines and 6,500 bytes |
@@ -115,7 +126,12 @@ Product Owner's sign-off, the claimed-Bead scope and the feature freeze.
 | `.claude/agents/*.md` | at most 45 lines (the code reviewer's ten-item test-value checklist from `test-policy` needs room) |
 | `.claude/commands/*.md`, `.codex/prompts/*.md`, `.pi/prompts/*.md` | at most 60 lines, `orchestrate.md` at most 100 |
 
-Each task adds the rows for the files it shrinks, so `develop` stays green. A violation names the
+Each task adds the rows for the files it shrinks, so `develop` stays green. A file that still holds
+Console text that TASK-T3R-010 removes (`autonomous.md`, `planning.md`, `no-autonomous-claim.md`,
+`orchestrator.md`, `.claude/commands/orchestrate.md`, `.codex/prompts/orchestrate.md`) gets an
+interim row: its final limit plus the Console lines still in it, counted and named in the row with
+"until TASK-T3R-010". The LIS tasks do not edit those Console lines. TASK-LIS-007, which runs after
+TASK-T3R-010, sets every row to its final limit (Decision 14). A violation names the
 file, its size and the limit. A second check in the same file (TASK-LIS-001) keeps the retired
 wording of Decision 1 out of every instruction file and the shipped docs of Decision 1 row 1. Where
 wording is the contract, this is the exception that `docs/testing-policy.md` allows.
@@ -170,8 +186,8 @@ do printf '%-45s %s\n' "$g" "$(cat $g | wc -w)"; done
 | Group | Task | Lines before | Words before | Words after (at most) |
 | --- | --- | --- | --- | --- |
 | `AGENTS.md` | LIS-002 | 196 | 1,719 | 850 |
-| `CLAUDE.md` | LIS-002 | 116 | 862 | 300 |
-| shipped blocks (4 files, then 2) | LIS-002 | 368 | 3,199 | 1,000 |
+| `CLAUDE.md` | LIS-006 | 116 | 862 | 0 (deleted) |
+| shipped blocks (4 files, then 1) | LIS-006, LIS-002 | 368 | 3,199 | 850 |
 | launch prompts (5) | LIS-003 | 431 | 4,216 | 2,400 |
 | `templates/skills` (7, then 6) | LIS-004 | 547 | 4,302 | 2,700 |
 | Antigravity skills (3) | LIS-004 | 250 | 1,801 | 900 |
@@ -181,18 +197,24 @@ do printf '%-45s %s\n' "$g" "$(cat $g | wc -w)"; done
 | `.codex/prompts` (4) | LIS-005 | 393 | 2,968 | 1,500 |
 | `.pi/prompts` (3) | LIS-005 | 306 | 2,267 | 1,000 |
 | `.claude/rules` (2) | — | 42 | 311 | 311 |
-| **Total** | | **4,837** | **39,750** | **about 15,400 (−61 %)** |
+| **Total** | | **4,837** | **39,750** | **about 14,900 (−62 %)** |
 
-TASK-LIS-001 adds at most 150 words in total. Each later task records the before and after counts
+TASK-LIS-001 adds at most 150 words in total. The launch prompts and the two `orchestrate.md`
+commands reach their "after" column only once TASK-T3R-010 removed their Console text: TASK-LIS-003
+and TASK-LIS-005 measure them without those lines, and TASK-LIS-007 measures the real total. Each later task records the before and after counts
 of its groups in its evidence note. Its acceptance is that every group it owns is at or under the
 "after" column.
 
 ## Decision 9: Migration note for installed repositories
 
-TASK-LIS-002 and TASK-LIS-004 each add their part under the 4.0 heading of `CHANGELOG.md`, and
+TASK-LIS-006, TASK-LIS-002 and TASK-LIS-004 each add their part under the 4.0 heading of `CHANGELOG.md`, and
 `docs/installation.md` carries the same text:
 
-- `update` replaces the Nogging block in `AGENTS.md` and `CLAUDE.md` with the one block, in every
+- Nogging no longer writes `CLAUDE.md`. `update` takes the Nogging block out of it and deletes the
+  file when nothing else is left. A `CLAUDE.md` with your own text stays, and Nogging makes Claude
+  Code load `AGENTS.md` beside it (Decision 12). Claude Code 2.1.277 or later is needed, and
+  `doctor` warns about an older one and about a `CLAUDE.md` that hides `AGENTS.md`.
+- `update` replaces the Nogging block in `AGENTS.md` with the one block, in every
   `ceremony.mode`. A local edit inside the markers is replaced as before. Edits belong outside the
   markers.
 - The Nogging skills are now installed under `.claude/skills/` and `.agents/skills/` in every mode.
@@ -206,18 +228,114 @@ TASK-LIS-002 and TASK-LIS-004 each add their part under the 4.0 heading of `CHAN
 
 ## Decision 10: Order, overlap and archive
 
-- TASK-LIS-001 has no dependency. TASK-LIS-002 depends on TASK-LIS-001 and on TASK-T3R-010
-  (SPEC-3b6we), because both rewrite `CLAUDE.md` and `docs/operating-model.md`. TASK-LIS-003 and
-  TASK-LIS-004 depend on TASK-LIS-002, which settles the home of each rule and installs the skills
-  in every mode. They can run in parallel, and both add rows to the budget table, so the second
-  rebases with `nogg worktree rebase`. TASK-LIS-005 depends on TASK-LIS-003 and TASK-LIS-004: the
-  `/plan` commands point to the shortened planning skill and share pinned phrases with
-  `planning.md`. TASK-LIS-003's prompt files (`autonomous.md`, `no-autonomous-claim.md`,
-  `planning.md`, `orchestrator.md`) and TASK-LIS-005's `orchestrate.md` are TASK-T3R-010's files
-  too, which the chain through TASK-LIS-002 covers.
+The second brief turns the dependency on `t3-remove-console` round: the LIS work does not wait for
+the Console removal, which waits for a Product Owner answer.
+
+- TASK-LIS-001 has no dependency and is already running.
+- TASK-LIS-006 depends on TASK-LIS-001: both edit `CLAUDE.md`, `templates/claude-block.md` and
+  `scripts/instruction-budget.test.sh`, and TASK-LIS-006 deletes the first two.
+- TASK-LIS-002 depends on TASK-LIS-006: it rewrites `AGENTS.md` and the agents block after the
+  Claude-only lines have landed there, and it collapses the block pair that TASK-LIS-006 left as
+  agents-only. It no longer depends on TASK-T3R-010.
+- TASK-LIS-003 and TASK-LIS-004 depend on TASK-LIS-002, which settles the home of each rule and
+  installs the skills in every mode. They can run in parallel, and both add rows to the budget
+  table, so the second rebases with `nogg worktree rebase`.
+- TASK-LIS-005 depends on TASK-LIS-003 and TASK-LIS-004: the `/plan` commands point to the
+  shortened planning skill and share pinned phrases with `planning.md`.
+- TASK-T3R-010 (SPEC-3b6we) now depends on TASK-LIS-005, the end of the chain, because it edits
+  files that every LIS task after TASK-LIS-001 also edits: the launch prompts, both
+  `orchestrate.md` commands, `docs/operating-model.md`, `docs/configuration.md`,
+  `docs/agent-capabilities.md`, `README.md` and `CHANGELOG.md`. Its own item "remove the Console
+  text from `CLAUDE.md`" finds no file and is void. A note on SPEC-3b6we says so.
+- TASK-LIS-007 depends on TASK-T3R-010 and sets the final limits (Decision 14).
+- Until TASK-T3R-010 runs, the LIS tasks leave every line about the Console, the dashboard, the
+  Roadmap, the chat images or the Console-started Planner as it is.
 - Archive order: this change removes two requirements that `adaptive-ceremony` adds, and it
   modifies one that `t3-foundation` adds. It is archived only after both of them. `t3-foundation`
   is ready to archive today. `adaptive-ceremony` waits for TASK-CER-007.
+
+## Decision 11: No CLAUDE.md, and AGENTS.md for Claude Code too
+
+Facts, from the Claude Code memory documentation (read 2026-12-23, noted on SPEC-mphzn) and the
+files:
+
+- Claude Code 2.1.277 and later reads `AGENTS.md` itself, with its `@` imports, but by default only
+  when there is no `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md` in the working directory
+  or a directory above it. `.claude/rules/*.md` load either way. The "Project instructions" setting
+  (value `claude-md-and-agents-md`, stored in `pluginConfigs` under
+  `cc-plugin-agents-md@builtin`) reads both. This host runs 2.1.357. Not documented: headless and
+  cloud sessions, and which subagents start without project instructions.
+- This repository's `CLAUDE.md` (116 lines) holds the bd-managed Beads block, the `@AGENTS.md`
+  import, *Lead Agent delegation*, *Claude commands and path rules*, *Build & Test*,
+  *Architecture Overview* and *Conventions & Patterns*. No directory above the checkouts holds a
+  `CLAUDE.md`.
+- The shipped `templates/claude-block.md` (44 lines) holds no `@AGENTS.md` import: an installed
+  `CLAUDE.md` tells Claude to read `AGENTS.md` but does not load it.
+- No script under `scripts/` and no launch prompt reads `CLAUDE.md`. The installer writes it
+  (`bin/lib/merge.js`, the marker merge, and `bin/lib/manifest.js`, the block pair), `remove`
+  takes the block out (`bin/lib/remove.js`), and five tests pin it: `scripts/instruction-budget.test.sh`,
+  `scripts/ceremony-install.test.sh`, `scripts/cli.test.sh`, `scripts/public-tree.test.sh` and
+  `scripts/runtime-guidance-docs.test.sh`.
+
+Where each part of `CLAUDE.md` goes:
+
+| Part | New home |
+| --- | --- |
+| bd-managed Beads block | gone. TASK-LIS-001 removes it (Decision 2). `bd prime --hook-json` in `.claude/settings.json` still primes every session |
+| `@AGENTS.md` import | not needed: Claude Code reads `AGENTS.md` itself |
+| *Lead Agent delegation* | `AGENTS.md` *Specialist delegation* (tool-neutral, already there) and one Claude Code *Tool notes* line: Task tool, `.claude/agents/` |
+| *Claude commands and path rules* | the same Claude Code *Tool notes* lines. `.claude/rules/` stays |
+| *Build & Test* | `AGENTS.md` hard rule 3 holds it already |
+| *Architecture Overview* | `README.md` and `docs/architecture.md`, linked from `AGENTS.md` |
+| *Conventions & Patterns* | the commit hook enforces the Bead token, *Planning only* holds the writer trailer |
+| `Bash` timeout, the version, the verification | `docs/using-with-claude-code.md` |
+
+TASK-LIS-006 first checks the undocumented cases in a scratch repository outside this checkout,
+and only then deletes the file. The scratch repository holds only an `AGENTS.md` with a sentinel
+sentence. A headless `claude -p` asks for the sentinel. The same is asked once with a `CLAUDE.md`
+beside it, once with that plus the setting in the project `.claude/settings.json`, and once through
+a Task-tool subagent. The check writes nothing under the user's home directory and starts no
+service. If a headless session does not read `AGENTS.md` without a `CLAUDE.md`, the task records a
+blocking discovery and deletes nothing. A cloud session cannot be checked from this host, so it is
+an open risk, named in the guide. A subagent that does not get `AGENTS.md` is no regression: each
+`.claude/agents/*.md` carries its own boundary rules (Decision 5).
+
+## Decision 12: A target that keeps its own CLAUDE.md
+
+A target repository with its own `CLAUDE.md` would silently lose `AGENTS.md`, and with it the hard
+rules. The guards still hold, because they are hooks and not text. The fix is chosen by the check
+of Decision 11:
+
+1. If Claude Code honours the "Project instructions" setting in the project `.claude/settings.json`,
+   `init` and `update` merge it there in every install, because `.claude/settings.json` is already
+   a foreign file Nogging merges. It covers a root `CLAUDE.md`, `.claude/CLAUDE.md`,
+   `CLAUDE.local.md` and a file in a parent directory alike, and it does no harm when there is no
+   `CLAUDE.md`.
+2. Otherwise, when the target keeps a root `CLAUDE.md` or `.claude/CLAUDE.md`, the Nogging block in
+   that file holds only one `@AGENTS.md` line. Nogging never writes `CLAUDE.local.md` (personal and
+   untracked) or a file above the repository. For those, `doctor` warns and names the fix.
+
+`doctor` warns (never fails) when a `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md` in the
+repository root or above would hide `AGENTS.md` and the selected fix is not in place, and when the
+`claude` on `PATH` is older than 2.1.277. It says nothing about the version when `claude` is not
+installed. The minimum version goes into `docs/compatibility.md`.
+
+## Decision 13: bd writing CLAUDE.md again
+
+Nogging's `init` runs `bd init --init-if-missing --non-interactive` (`bin/lib/install.js`). `bd
+init --help` says `--skip-agents` would "Skip AGENTS.md and Claude/Codex setup generation", which
+also drops the `bd prime` hooks that bd writes for Claude and Codex. `bd setup claude` writes only
+hooks. Nogging therefore keeps the `bd init` call as it is. When the target had no `CLAUDE.md`
+before `bd init` and holds one afterwards with nothing but bd's managed Beads block, `init` deletes
+it and says so. A `CLAUDE.md` that bd writes later is caught twice: `doctor` warns that it hides
+`AGENTS.md` (Decision 12), and in this repository the check of Decision 6 fails.
+
+## Decision 14: The final limits after TASK-T3R-010
+
+TASK-LIS-007 is small on purpose. It runs after TASK-T3R-010 has removed the Console text,
+replaces every interim row of Decision 6 with its final limit, and records the word counts of
+Decision 8 for every group. If a file is still over its final limit, the task shortens the lines
+that TASK-T3R-010 left. It adds no other rule.
 
 ## Recorded deviations from the brief
 
@@ -226,7 +344,8 @@ TASK-LIS-002 and TASK-LIS-004 each add their part under the 4.0 heading of `CHAN
    once. Both cannot hold for `CLAUDE.md`, `autonomous.md`, `orchestrator.md`,
    `docs/operating-model.md` and `docs/first-change.md`. TASK-LIS-001 edits only lines that
    TASK-T3R-010 does not touch, and whichever lands second rebases with `nogg worktree rebase`.
-   Every later task depends on TASK-T3R-010.
+   After the second brief the later tasks no longer wait for TASK-T3R-010. It waits for them
+   instead, and they leave its Console lines alone (Decision 10).
 2. **Specialist limit 45, not 40 or 60.** The brief says "shorten the same way" without a number.
    45 fits the five boundary rules, the return format and the code reviewer's required checklist.
 3. **`commit_lines` stays as an optional key.** The instructions drop it, and removing the key is
@@ -235,3 +354,22 @@ TASK-LIS-002 and TASK-LIS-004 each add their part under the 4.0 heading of `CHAN
    says "the lean agents block SHALL describe this discovery". This change does not modify it, to
    avoid a second archive-order dependency. The one block describes skill discovery, so the intent
    holds. A later planning session aligns the wording when `pi-harness-parity` archives.
+5. **One new task, TASK-LIS-006, rather than folding the second brief into TASK-LIS-002.** The
+   brief allows a new task. The installer migration, the shadowing fix, the bd rule and the check
+   of the undocumented cases would push TASK-LIS-002 well above its estimate, and the check must
+   come before the file is deleted. TASK-LIS-006 runs between TASK-LIS-001 and TASK-LIS-002.
+6. **One more task, TASK-LIS-007, after TASK-T3R-010.** The brief says a limit that cannot be met
+   before the Console removal is set by TASK-T3R-010 or a last LIS task. This change does not edit
+   `t3-remove-console`, so a last LIS task sets it. It is below the Bead range on purpose.
+7. **The shadowing fix is chosen by a check, not fixed here.** The brief prefers the setting in the
+   project `.claude/settings.json` if Claude Code honours it there, which the documentation does
+   not say. Decision 12 states both outcomes, and the installer requirement names the one rule.
+8. **The bench is not changed.** The brief lists it under updates. `bench/src/nogg_bench/blind.py`
+   strips `AGENTS.md` and `CLAUDE.md` from a review pack, and a target repository can still hold
+   its own `CLAUDE.md`, so the rule stays right. The arms pin their Nogging refs (Decision 3).
+9. **`bd init` keeps writing its hooks.** The brief says "prevent it or have doctor report it".
+   Passing `--skip-agents` would also drop the `bd prime` hooks, so `init` deletes only a
+   `CLAUDE.md` that bd created in the same run, and `doctor` reports the rest (Decision 13).
+10. **TASK-LIS-001 is not changed.** It still adds the precedence line to `templates/claude-block.md`
+    and keeps its `CLAUDE.md` scenario as a fixture test. TASK-LIS-006 moves the line to the agents
+    block. The fixture test stays valid, because the check reads any `CLAUDE.md` it is given.

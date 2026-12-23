@@ -4,7 +4,10 @@
 
 On 2026-12-23 the Product Owner ordered three things for Nogging 4.0 (brief on SPEC-mphzn): resolve
 the contradictions in the rules, simplify the rules, and cut the skills to fewer lines, so that the
-whole set is clearly smaller. A breaking change is fine.
+whole set is clearly smaller. A breaking change is fine. On the same day the Product Owner
+ordered a second step (second brief on SPEC-mphzn): `CLAUDE.md` goes away completely, and
+`AGENTS.md` is the one instruction file for every runtime, plus only the files a supported runtime
+really needs.
 
 Read in the source on 2026-12-23:
 
@@ -29,6 +32,10 @@ Read in the source on 2026-12-23:
   `AGENTS.md`, both shipped blocks, `autonomous.md`, the Lead workflow skill and
   `docs/operating-model.md`. Each copy drifted on its own: discovery SPEC-0aig found that the test
   stage change of 2026-12-11 reached only `AGENTS.md`.
+- Claude Code 2.1.277 and later reads `AGENTS.md` itself, but only when there is no `CLAUDE.md`,
+  `.claude/CLAUDE.md` or `CLAUDE.local.md` in the working directory or above it. Today Nogging
+  writes a `CLAUDE.md` into every target, and the shipped Claude block does not even import
+  `AGENTS.md`. `init` also runs `bd init`, which can write a `CLAUDE.md` of its own.
 - Several rules cost text, and nothing depends on them. No code enforces `task_sizing.commit_lines`
   (the commit hook checks the Bead token, the writer trailer and the fast-lane limits). No code
   reads the SHA list in the evidence note: `recover` finds commits by their `[<id>]` token in
@@ -44,10 +51,18 @@ Read in the source on 2026-12-23:
   launched for one Bead signals blocked on a blocking discovery and stops. Only a session without
   a fixed Bead takes the next one. Project facts go to `bd remember`, and the runtime's own memory
   is not banned. A new small check keeps the old wording out of every instruction file.
-- **One shipped block, smaller**: `init` and `update` write one agents block and one Claude block
-  in every `ceremony.mode`, and install the Nogging skills in every mode. The lean pair and the
-  doctor warning about a mismatch between block and mode go away. `AGENTS.md` and the shipped
-  agents block are at most 80 lines each, `CLAUDE.md` and the shipped Claude block at most 40.
+- **No `CLAUDE.md`** (one new task, before the block rewrite): a check in a scratch repository
+  first confirms that headless sessions and Task-tool subagents get `AGENTS.md`. Then this
+  repository's `CLAUDE.md` and both shipped Claude blocks are deleted, and their Claude-only lines
+  move to the Claude Code *Tool notes* of `AGENTS.md`, `.claude/rules/` or
+  `docs/using-with-claude-code.md`. `init` writes no `CLAUDE.md`. `update` takes the Nogging block
+  out of one and deletes the file only when nothing else is left. A target that keeps its own
+  `CLAUDE.md` still gets `AGENTS.md` loaded, and `doctor` warns when Claude would not load it or is
+  older than 2.1.277.
+- **One shipped block, smaller**: `init` and `update` write one agents block in every
+  `ceremony.mode`, and install the Nogging skills in every mode. The lean pair and the doctor
+  warning about a mismatch between block and mode go away. `AGENTS.md` and the shipped agents
+  block are at most 80 lines each.
   Every rule has one home. Hard rules stay in the block, detail moves to the skill or runtime guide
   that only its reader loads, and there is no duty to read `README.md` or the operating model
   before work.
@@ -59,7 +74,9 @@ Read in the source on 2026-12-23:
 - **Specialist definitions and commands shortened the same way**: each specialist is at most 45
   lines, and each command and its Codex and Pi copies at most 60 lines (`orchestrate` at most
   100).
-- `scripts/instruction-budget.test.sh` enforces every limit.
+- `scripts/instruction-budget.test.sh` enforces every limit and fails when the repository holds a
+  `CLAUDE.md` again. Files that still hold Console text get an interim limit until TASK-T3R-010
+  removes it, and a last small task then sets the final limits.
 
 ## What stays
 
@@ -72,16 +89,18 @@ lists each removed rule with its reason or the check that replaces it.
 ## Out of scope
 
 The `ceremony.mode` default, the Console text (`t3-remove-console` TASK-T3R-010, SPEC-3b6we, owns
-it), and the code that stages 3 to 5 of the 4.0 rebuild delete. Tasks that rewrite a file
-TASK-T3R-010 also edits depend on it. The contradiction task only edits lines that TASK-T3R-010
-leaves alone.
+it), and the code that stages 3 to 5 of the 4.0 rebuild delete. The LIS tasks do not wait for the
+Console removal: TASK-T3R-010 waits for them instead, and they leave its Console lines alone. The
+bench is unchanged: its review packs still strip a target's own `CLAUDE.md`.
 
 ## Impact
 
-- Breaking for installed repositories (4.0): the lean block and its marker line are gone, the
-  Nogging skills are installed in every mode, and seven skills leave the payload. `CHANGELOG.md`
+- Breaking for installed repositories (4.0): Nogging no longer writes `CLAUDE.md` and removes its
+  block from one, Claude Code 2.1.277 or later is needed, the lean block and its marker line are
+  gone, the Nogging skills are installed in every mode, and seven skills leave the payload. `CHANGELOG.md`
   carries the migration note (`design.md` Decision 9).
-- Specs: `agent-instructions`, `test-policy`, `codex-onboarding` and `installer` change, and the
-  two lean-install requirements of `adaptive-ceremony` are removed. This change archives after
+- Specs: `agent-instructions`, `test-policy`, `codex-onboarding`, `installer`,
+  `specialist-agents` and `branch-discipline` change. The `agent-instructions` requirement on the
+  `CLAUDE.md` import and the two lean-install requirements of `adaptive-ceremony` are removed. This change archives after
   `adaptive-ceremony` and `t3-foundation` (Decision 10).
-- Expected size: from 39,750 words to at most about 15,400 (Decision 8).
+- Expected size: from 39,750 words to at most about 14,900 (Decision 8).

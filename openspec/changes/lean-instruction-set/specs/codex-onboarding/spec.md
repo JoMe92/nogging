@@ -7,9 +7,9 @@ supervised-session rules and links to the operating model and the skills for the
 rest, in tool-neutral terms, plus a *Tool notes* section with a labelled
 subsection for Claude Code and one for Codex that names each tool's write-boundary
 mechanism, specialist model and operator entry points in one to three lines, with
-the detail in that tool's guide under `docs/`. The `CLAUDE.md` Nogging block SHALL
-be a pointer to `AGENTS.md` plus only the detail that is genuinely
-Claude-Code-specific, and SHALL NOT restate the hard rules.
+the detail in that tool's guide under `docs/`. Nogging SHALL ship no `CLAUDE.md`
+block: the Claude Code subsection of *Tool notes* holds the Claude-only detail,
+and Claude Code reads `AGENTS.md` itself.
 
 #### Scenario: A non-Claude tool has everything it needs from AGENTS.md
 
@@ -18,6 +18,6 @@ Claude-Code-specific, and SHALL NOT restate the hard rules.
 
 #### Scenario: CLAUDE.md does not duplicate the model
 
-- **WHEN** `CLAUDE.md` is inspected
-- **THEN** its Nogging block points to `AGENTS.md` and carries only the Claude-only detail (the `PreToolUse` hook, Task-tool specialists)
-- **AND** it does not restate the numbered hard rules
+- **WHEN** the package and the repository are inspected for a `CLAUDE.md` block
+- **THEN** there is none: no `templates/claude-block.md` and no `CLAUDE.md`
+- **AND** the Claude Code subsection of `AGENTS.md` *Tool notes* names the `PreToolUse` hook and the Task-tool specialists and links `docs/using-with-claude-code.md`

@@ -2,11 +2,10 @@
 
 ### Requirement: Agents receive the policy and the stages, not the full suite
 
-`templates/agents-block.md`, `templates/claude-block.md`, `AGENTS.md`, `CLAUDE.md`,
-the launch prompts, the Lead skills and the specialist definitions SHALL reference
-the test policy and SHALL direct execution agents to run `nogg test changed` while
-working and `nogg test commit` before each commit, in place of running
-`scripts/test`. They SHALL state that `nogg test bead` runs in CI, or locally only
+`templates/agents-block.md`, `AGENTS.md`, the launch prompts, the Lead skills and
+the specialist definitions SHALL reference the test policy and SHALL direct
+execution agents to run `nogg test changed` while working and `nogg test commit`
+before each commit, in place of running `scripts/test`. They SHALL state that `nogg test bead` runs in CI, or locally only
 with a reason recorded in the Bead note, and that `nogg test full` is reserved for
 releases, the nightly run and explicit, recorded exceptions.
 
