@@ -442,11 +442,11 @@ and its bundled system skills).
 
 Nogging already ships its skills under `.agents/skills/` — the same directory
 Claude Code reads — so **nothing extra is installed for Codex and no
-`.codex/skills/` mirror is needed**. The OpenSpec helper skills
-(`openspec-propose`, `openspec-apply-change`, `openspec-explore`,
-`openspec-archive-change`, `openspec-sync-specs`, `openspec-update-change`) and
-the `beads` skill are available in a Codex session exactly as in Claude Code,
-discovered automatically or invoked by name (`$openspec-propose`).
+`.codex/skills/` mirror is needed**. The Nogging skills are available in a
+Codex session exactly as in Claude Code, discovered automatically or invoked by
+name (`$nogging-planning`). Nogging no longer ships OpenSpec's workflow skills or
+the `beads` skill: `openspec init` or `bd setup codex` installs them, and
+`bd prime` already gives every session the Beads context.
 
 ## The Codex orchestrator
 
