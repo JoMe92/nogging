@@ -172,11 +172,12 @@ function nextStepItems(ctx, command, gaps = [], env = process.env) {
   // retire.js: a retired service that could not be stopped, and a Tailscale mapping that is the
   // operator's own host configuration, come first.
   const retirementSteps = () => {
-    const done = ctx.retirement || { failures: [], operatorSteps: [] };
+    const done = { failures: [], operatorSteps: [], checkSteps: [], ...(ctx.retirement || {}) };
     for (const failed of done.failures) {
       required.push(`Finish retiring the old service: run \`${failed}\` yourself, then run \`${command}\` again ` +
         'to delete its unit file and secrets.');
     }
+    for (const step of done.checkSteps) required.push(step);
     for (const command of done.operatorSteps) {
       required.push(`End the retired Console's Tailscale Serve mapping yourself (Nogging never runs tailscale): \`${command}\``);
     }

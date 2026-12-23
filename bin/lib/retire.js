@@ -133,9 +133,18 @@ function systemctl(args, env) {
     encoding: 'utf8', env, timeout: SYSTEMCTL_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'pipe'],
   });
   if (r.error) return { ok: false, why: r.error.code === 'ENOENT' ? 'systemctl is not installed' : r.error.message };
-  if (r.status === 0) return { ok: true };
+  if (r.status === 0) return { ok: true, stdout: r.stdout || '' };
   const detail = `${r.stdout || ''}\n${r.stderr || ''}`;
-  return { ok: false, detail, why: (r.stderr || r.stdout || '').trim().split('\n').pop() || `exit ${r.status}` };
+  return { ok: false, detail, stdout: r.stdout || '', why: (r.stderr || r.stdout || '').trim().split('\n').pop() || `exit ${r.status}` };
+}
+
+// `systemctl --user is-active` after `disable --now`: only an answer that the unit runs no more
+// counts as stopped. `active`, `activating`, `deactivating`, `reloading` or no answer do not.
+const STOPPED_STATES = new Set(['inactive', 'failed', 'unknown']);
+function confirmStopped(unitName, env) {
+  const r = systemctl(['is-active', unitName], env);
+  const answer = (r.stdout || '').trim().split('\n').pop() || '';
+  return { stopped: STOPPED_STATES.has(answer), answer: answer || r.why || 'no answer' };
 }
 
 // A unit the manager has never loaded cannot be running: `disable --now` refusing this very
@@ -169,18 +178,22 @@ function walk(abs, rel, out, links) {
   }
 }
 
-function removeEmptyDirs(abs, keepRoot) {
-  let entries;
-  try {
-    entries = fs.readdirSync(abs, { withFileTypes: true });
-  } catch {
-    return;
+// Remove the directories the retirement emptied: each one on the way from a deleted file up to
+// and including the state directory, while it is empty. A directory of the user's that held no
+// deleted file is never touched, even when it is empty.
+function removeEmptiedDirs(stateAbs, deletedRels) {
+  const dirs = new Set();
+  for (const rel of deletedRels) {
+    for (let dir = path.dirname(rel); dir !== '.'; dir = path.dirname(dir)) dirs.add(dir);
   }
-  for (const entry of entries) if (entry.isDirectory()) removeEmptyDirs(path.join(abs, entry.name), false);
-  if (keepRoot) return;
-  try {
-    if (fs.readdirSync(abs).length === 0) fs.rmdirSync(abs);
-  } catch { /* kept */ }
+  const ordered = [...dirs].sort((x, y) => y.split('/').length - x.split('/').length);
+  for (const dir of [...ordered, '.']) {
+    if (dir === '.' && !deletedRels.length) break;
+    const abs = dir === '.' ? stateAbs : path.join(stateAbs, dir);
+    try {
+      if (fs.readdirSync(abs).length === 0) fs.rmdirSync(abs);
+    } catch { /* kept */ }
+  }
 }
 
 // Kept files, one line per top-level file and one per top-level directory with its count.
@@ -196,19 +209,25 @@ function keptLines(state, kept) {
     : `kept ${state}/${key} (yours)`));
 }
 
-// Stop, disable and delete this checkout's unit. Returns false while it may still run.
+// Stop, disable and delete this checkout's unit. Returns false while a unit that may use this
+// checkout's state may still run: then the secrets and records stay.
 function retireUnit(service, ctx, env, result) {
   const unitName = service.unit(ctx.slug);
   const unitDir = userUnitDir(env);
   const unitPath = unitDir && path.join(unitDir, unitName);
   const command = `systemctl --user disable --now ${unitName}`;
+  if (!unitPath) return true;
   let stat;
   try {
-    stat = unitPath ? fs.lstatSync(unitPath) : null;
-  } catch {
-    return true;
+    stat = fs.lstatSync(unitPath);
+  } catch (error) {
+    // Only a missing file or a missing directory on the way means there is no unit.
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return true;
+    result.failures.push(command);
+    result.lines.push(`FAILED: cannot look at ${unitPath} (${error.code || error.message}); this checkout's ${service.label} secrets are kept`);
+    return false;
   }
-  if (!stat || !(stat.isFile() || stat.isSymbolicLink())) return true;
+  if (!(stat.isFile() || stat.isSymbolicLink())) return true;
   const link = stat.isSymbolicLink();
   let text;
   try {
@@ -216,14 +235,27 @@ function retireUnit(service, ctx, env, result) {
     // followed to delete or change anything.
     text = fs.readFileSync(unitPath, 'utf8');
   } catch (error) {
+    if (link && error.code === 'ENOENT') {
+      // systemctl disable does not remove a link whose target is gone; removing it does.
+      result.failures.push(`rm ${unitPath}`);
+      result.lines.push(`FAILED: ${unitPath} is a dangling symbolic link; check that ${unitName} no longer runs, then remove the link with \`rm ${unitPath}\`; this checkout's ${service.label} secrets are kept`);
+      return false;
+    }
     result.failures.push(command);
     result.lines.push(`FAILED: cannot read ${unitPath}${link ? ', a symbolic link,' : ''} (${error.code || error.message}); ` +
       `check whose unit it is; this checkout's ${service.label} secrets are kept`);
     return false;
   }
   if (!namesCheckout(text, ctx.targetRoot)) {
-    result.lines.push(`left alone: ${unitPath} names ${unitWorkdir(text) || 'no working directory'}, not this checkout`);
-    return true;
+    // Not this checkout's unit: no systemctl call, the file stays. It may still be this checkout's
+    // service started from where the checkout was before it moved, so the secrets stay too.
+    const workdir = unitWorkdir(text);
+    result.lines.push(`left alone: ${unitPath} names ${workdir || 'no working directory'}, not this checkout`);
+    if (workdir && path.isAbsolute(workdir) && !fs.existsSync(workdir)) {
+      result.checkSteps.push(`${unitPath} names ${workdir}, which no longer exists: the checkout may have been moved. ` +
+        `Check it, then run \`${command}\`, delete ${unitPath} and run \`${ctx.command || 'update'}\` again.`);
+    }
+    return false;
   }
   if (ctx.dryRun) {
     result.lines.push(`would stop, disable and delete ${unitName} (${unitPath})`);
@@ -235,14 +267,23 @@ function retireUnit(service, ctx, env, result) {
     result.lines.push(`FAILED: \`${command}\` (${stop.why}); ${unitPath} and the ${service.label} secrets are kept`);
     return false;
   }
+  const state = confirmStopped(unitName, env);
+  if (!state.stopped) {
+    result.failures.push(command);
+    result.lines.push(`FAILED: ${unitName} is not confirmed stopped (\`systemctl --user is-active ${unitName}\`: ${state.answer}); ` +
+      `${unitPath} and the ${service.label} secrets are kept`);
+    return false;
+  }
+  let deleted = true;
   try {
     fs.rmSync(unitPath, { force: true });
   } catch (error) {
+    deleted = false;
     result.failures.push(`rm -f ${unitPath}`);
     result.lines.push(`FAILED: ${unitName} is stopped and disabled, but ${unitPath} could not be deleted (${error.code || error.message})`);
   }
   const reload = systemctl(['daemon-reload'], env);
-  result.lines.push(`stopped, disabled and deleted ${unitName} (${unitPath})`);
+  if (deleted) result.lines.push(`stopped, disabled and deleted ${unitName} (${unitPath})`);
   if (!reload.ok) {
     result.failures.push('systemctl --user daemon-reload');
     result.lines.push(`FAILED: \`systemctl --user daemon-reload\` (${reload.why})`);
@@ -276,6 +317,7 @@ function retireService(service, ctx, env, result) {
   walk(stateAbs, '', files, links);
   for (const rel of links) result.lines.push(`not followed: ${service.state}/${rel} is a symbolic link; kept`);
   const kept = [];
+  const deleted = [];
   for (const rel of files) {
     const kind = classify(service.key, rel);
     const shown = `${service.state}/${rel}`;
@@ -299,6 +341,7 @@ function retireService(service, ctx, env, result) {
     }
     try {
       fs.rmSync(path.join(stateAbs, rel), { force: true });
+      deleted.push(rel);
       result.lines.push(`deleted ${shown} (${kind})`);
     } catch (error) {
       result.failures.push(`rm -f ${path.join(stateAbs, rel)}`);
@@ -308,14 +351,16 @@ function retireService(service, ctx, env, result) {
   // The user's files are listed with what this run did; once nothing is left to retire, a later
   // run prints nothing (doctor still notes them).
   if (result.lines.length > before) result.lines.push(...keptLines(service.state, kept));
-  if (!dry && stopped) removeEmptyDirs(stateAbs, kept.length > 0 || links.length > 0);
+  if (!dry) removeEmptiedDirs(stateAbs, deleted);
 }
 
-// Retire both services for ctx.targetRoot. Sets ctx.retirement = { lines, failures,
-// operatorSteps }; prints nothing itself (report.js renders it).
+// Retire both services for ctx.targetRoot. Sets ctx.retirement = { lines, failures (commands
+// whose failure fails the run), operatorSteps (Tailscale commands), checkSteps (operator steps
+// that do not fail it) }; prints nothing itself (report.js renders it).
 function retireServices(ctx, env = process.env) {
-  const result = { lines: [], failures: [], operatorSteps: [] };
+  const result = { lines: [], failures: [], operatorSteps: [], checkSteps: [] };
   for (const service of SERVICES) retireService(service, ctx, env, result);
+  for (const step of result.checkSteps) result.lines.push(`operator step: ${step}`);
   for (const command of result.operatorSteps) {
     result.lines.push(`operator step: the Console's Tailscale Serve mapping stays until you run \`${command}\``);
   }

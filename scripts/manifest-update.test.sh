@@ -364,13 +364,14 @@ try {
   check('Update and remove put an unfinished service retirement and the Tailscale step first', () => {
     const nextsteps = require(path.join(root, 'bin/lib/nextsteps'));
     const retirement = { lines: [], failures: ['systemctl --user disable --now nogg-console-consumer.service'],
-      operatorSteps: ['tailscale serve --https=8443 --set-path=/ off'] };
+      operatorSteps: ['tailscale serve --https=8443 --set-path=/ off'], checkSteps: ['check the moved checkout'] };
     const ctx = { slug: 'consumer', units: [], version: 'next', review: [], nightlyWorktree: null, retirement };
     for (const command of ['update', 'remove']) {
       const items = nextsteps.nextStepItems(ctx, command, [], process.env);
       assert.match(items[0].text, /run `systemctl --user disable --now nogg-console-consumer\.service` yourself, then run `/);
       assert.ok(items[0].text.includes(`\`${command}\` again`));
-      assert.match(items[1].text, /never runs tailscale\): `tailscale serve --https=8443 --set-path=\/ off`/);
+      assert.strictEqual(items[1].text, 'check the moved checkout');
+      assert.match(items[2].text, /never runs tailscale\): `tailscale serve --https=8443 --set-path=\/ off`/);
       assert.doesNotMatch(items.map((i) => i.text).join('\n'), /dashboard service disable/);
     }
   });

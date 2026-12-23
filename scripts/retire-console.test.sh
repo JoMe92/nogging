@@ -6,7 +6,7 @@
 # every state file (and the same answer from doctor's copy of the table), the Tailscale command
 # from a service record, the retired stub unit. Medium: a temporary HOME and XDG_CONFIG_HOME, a
 # stub `systemctl` that records its calls (SYSTEMCTL_FAIL=bus|notfound|unknown|reload makes one
-# fail) and a stub `tailscale` that fails the test if it runs;
+# fail, SYSTEMCTL_ACTIVE is what `is-active` answers, `none` for no answer) and a stub `tailscale` that fails the test if it runs;
 # no test reaches this host's units, state or secrets.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/test-env.sh"
@@ -33,7 +33,12 @@ case "$2" in
     esac ;;
   daemon-reload) [ "${SYSTEMCTL_FAIL:-}" = reload ] && { echo 'Failed to reload daemon: Access denied' >&2; exit 1; } ;;
   is-enabled) echo disabled; exit 1 ;;
-  is-active) echo inactive; exit 3 ;;
+  is-active)
+    case "${SYSTEMCTL_ACTIVE:-inactive}" in
+      none) exit 1 ;;
+      active) echo active; exit 0 ;;
+      *) echo "${SYSTEMCTL_ACTIVE:-inactive}"; exit 3 ;;
+    esac ;;
 esac
 exit 0
 STUB
@@ -189,18 +194,125 @@ const CONSOLE_FILES = {
 };
 const there = (dir, rel) => fs.existsSync(path.join(dir, rel));
 
-check('another checkout\'s unit with the same slug is left alone and named', () => {
+check('another checkout\'s unit is left alone and this checkout\'s secrets are kept while it may run', () => {
   const h = host();
   const dir = stubRepo();
-  const other = path.join(work, 'elsewhere', 'consumer');
+  const other = path.join(work, `other-${count}`, 'consumer');
+  fs.mkdirSync(other, { recursive: true });
   const file = unit(h, 'nogg-console-consumer.service', other);
   const before = fs.readFileSync(file, 'utf8');
-  const ctx = retireCtx(dir);
-  const result = retire.retireServices(ctx, h.env);
+  state(dir, 'console', { secret: 's', 'service.json': '{}' });
+  const result = retire.retireServices(retireCtx(dir), h.env);
   assert.deepStrictEqual(h.calls(), []);
   assert.strictEqual(fs.readFileSync(file, 'utf8'), before);
   assert.ok(result.lines.some((l) => l.startsWith('left alone:') && l.includes(other)), result.lines.join('\n'));
+  assert.ok(there(dir, '.nogging/state/console/secret') && there(dir, '.nogging/state/console/service.json'));
+  assert.ok(result.lines.includes('kept .nogging/state/console/secret (secret, while the unit may still run)'), result.lines.join('\n'));
   assert.deepStrictEqual(result.failures, []);
+  assert.deepStrictEqual(result.checkSteps, []);
+});
+
+check('a unit naming a directory that is gone is an operator step: the checkout may have been moved', () => {
+  const h = host();
+  const dir = stubRepo();
+  const gone = path.join(work, `moved-${count}`, 'consumer');
+  const file = unit(h, 'nogg-console-consumer.service', gone);
+  state(dir, 'console', { secret: 's' });
+  const result = retire.retireServices(retireCtx(dir), h.env);
+  assert.deepStrictEqual(h.calls(), []);
+  assert.ok(fs.existsSync(file) && there(dir, '.nogging/state/console/secret'));
+  assert.deepStrictEqual(result.failures, []);
+  assert.strictEqual(result.checkSteps.length, 1);
+  assert.match(result.checkSteps[0], /may have been moved/);
+  assert.ok(result.checkSteps[0].includes(gone) && result.checkSteps[0].includes(file));
+  assert.ok(result.checkSteps[0].includes('`systemctl --user disable --now nogg-console-consumer.service`'));
+});
+
+check('a unit that cannot be looked at is a failure; a unit directory that is a file means no unit', () => {
+  const h = host();
+  const dir = stubRepo();
+  unit(h, 'nogg-console-consumer.service', dir);
+  state(dir, 'console', { secret: 's' });
+  fs.chmodSync(h.unitDir, 0o000);
+  let result;
+  try {
+    result = retire.retireServices(retireCtx(dir), h.env);
+  } finally {
+    fs.chmodSync(h.unitDir, 0o755);
+  }
+  assert.deepStrictEqual(result.failures, ['systemctl --user disable --now nogg-console-consumer.service',
+    'systemctl --user disable --now nogg-dashboard-consumer.service']);
+  assert.ok(there(dir, '.nogging/state/console/secret'));
+
+  const g = host();
+  const other = stubRepo();
+  fs.mkdirSync(path.dirname(g.unitDir), { recursive: true });
+  fs.writeFileSync(g.unitDir, 'not a directory');
+  state(other, 'console', { secret: 's' });
+  const none = retire.retireServices(retireCtx(other), g.env);
+  assert.deepStrictEqual(none.failures, []);
+  assert.ok(!there(other, '.nogging/state/console/secret'));
+});
+
+check('the unit counts as stopped only when is-active says so after disable', () => {
+  for (const [answer, stopped] of [['inactive', true], ['failed', true], ['unknown', true], ['active', false],
+    ['activating', false], ['deactivating', false], ['none', false]]) {
+    const h = host();
+    const dir = stubRepo();
+    const file = unit(h, 'nogg-console-consumer.service', dir);
+    state(dir, 'console', { secret: 's' });
+    const result = retire.retireServices(retireCtx(dir), { ...h.env, SYSTEMCTL_ACTIVE: answer });
+    assert.ok(h.calls().includes('--user is-active nogg-console-consumer.service'), answer);
+    assert.strictEqual(!fs.existsSync(file), stopped, answer);
+    assert.strictEqual(!there(dir, '.nogging/state/console/secret'), stopped, answer);
+    assert.strictEqual(result.failures.length === 0, stopped, answer);
+  }
+});
+
+check('the retirement removes only the directories it emptied', () => {
+  const h = host();
+  const dir = stubRepo();
+  unit(h, 'nogg-console-consumer.service', dir);
+  state(dir, 'console', { secret: 's', 'grants/bb.json': 'g' });
+  fs.mkdirSync(path.join(dir, '.nogging/state/console/chat-images'));
+  retire.retireServices(retireCtx(dir), h.env);
+  assert.ok(!there(dir, '.nogging/state/console/grants'));
+  assert.ok(there(dir, '.nogging/state/console/chat-images'), 'the user\'s empty directory stays');
+
+  const only = stubRepo();
+  state(only, 'dashboard', { secret: 's', 'consent.json': '{}' });
+  retire.retireServices(retireCtx(only), h.env);
+  assert.ok(!there(only, '.nogging/state/dashboard'), 'a state directory the retirement emptied goes');
+});
+
+check('a dangling unit link names removing the link as the step', () => {
+  const h = host();
+  const dir = stubRepo();
+  fs.mkdirSync(h.unitDir, { recursive: true });
+  const link = path.join(h.unitDir, 'nogg-console-consumer.service');
+  fs.symlinkSync(path.join(work, 'no-such-unit'), link);
+  state(dir, 'console', { secret: 's' });
+  const result = retire.retireServices(retireCtx(dir), h.env);
+  assert.deepStrictEqual(result.failures, [`rm ${link}`]);
+  assert.ok(result.lines.some((l) => l.includes('dangling') && l.includes(`rm ${link}`)), result.lines.join('\n'));
+  assert.ok(there(dir, '.nogging/state/console/secret'));
+});
+
+check('a unit file that cannot be deleted is never reported as deleted', () => {
+  const h = host();
+  const dir = stubRepo();
+  const file = unit(h, 'nogg-console-consumer.service', dir);
+  fs.chmodSync(h.unitDir, 0o555);
+  let result;
+  try {
+    result = retire.retireServices(retireCtx(dir), h.env);
+  } finally {
+    fs.chmodSync(h.unitDir, 0o755);
+  }
+  assert.ok(fs.existsSync(file));
+  assert.ok(!result.lines.some((l) => l.startsWith('stopped, disabled and deleted')), result.lines.join('\n'));
+  assert.ok(result.lines.some((l) => l.startsWith('FAILED:') && l.includes('could not be deleted')));
+  assert.deepStrictEqual(result.failures, [`rm -f ${file}`]);
 });
 
 check('a linked state directory is reported and not followed', () => {
@@ -225,7 +337,7 @@ check('a linked state directory is reported and not followed', () => {
 check('nothing installed prints nothing and runs nothing', () => {
   const h = host();
   const result = retire.retireServices(retireCtx(stubRepo()), h.env);
-  assert.deepStrictEqual(result, { lines: [], failures: [], operatorSteps: [] });
+  assert.deepStrictEqual(result, { lines: [], failures: [], operatorSteps: [], checkSteps: [] });
   assert.deepStrictEqual(h.calls(), []);
 });
 
@@ -241,12 +353,14 @@ check('a linked unit is read to see whose it is: another checkout\'s is left alo
   fs.symlinkSync(mine, path.join(h.unitDir, 'nogg-dashboard-consumer.service'));
   state(dir, 'console', { secret: 's' });
   const result = retire.retireServices(retireCtx(dir), h.env);
-  assert.deepStrictEqual(h.calls(), ['--user disable --now nogg-dashboard-consumer.service', '--user daemon-reload']);
+  assert.deepStrictEqual(h.calls(), ['--user disable --now nogg-dashboard-consumer.service',
+    '--user is-active nogg-dashboard-consumer.service', '--user daemon-reload']);
   assert.ok(fs.lstatSync(path.join(h.unitDir, 'nogg-console-consumer.service')).isSymbolicLink());
   assert.ok(!fs.existsSync(path.join(h.unitDir, 'nogg-dashboard-consumer.service')));
   assert.ok(fs.existsSync(theirs) && fs.existsSync(mine), 'a link target is never deleted');
   assert.deepStrictEqual(result.failures, []);
-  assert.ok(!there(dir, '.nogging/state/console/secret'));
+  // The other checkout's unit may still run, so this checkout's Console secret stays.
+  assert.ok(there(dir, '.nogging/state/console/secret'));
 });
 
 check('only a refusal naming this very unit as unknown counts as stopped', () => {
@@ -385,6 +499,17 @@ check('a unit that cannot be stopped keeps its file and secrets and update exits
   assert.ok(there(dir, 'scripts/nogg'), 'update restores the payload');
   assert.ok(there(dir, 'systemd/nogg-console-consumer.service'), 'the stub stays while the unit may run');
   assert.deepStrictEqual(stops(h), ['--user disable --now nogg-console-consumer.service']);
+});
+
+check('a dry run never exits non-zero, even for a unit it could not retire', () => {
+  const h = host();
+  const dir = copy();
+  fs.mkdirSync(h.unitDir, { recursive: true });
+  fs.symlinkSync(path.join(work, 'no-such-unit'), path.join(h.unitDir, 'nogg-console-consumer.service'));
+  const out = spawnSync('node', [path.join(root, 'bin/cli.js'), 'update', '--dry-run', '--no-hooks'],
+    { cwd: dir, env: h.env, encoding: 'utf8', timeout: 300000 });
+  assert.strictEqual(out.status, 0, out.stderr + out.stdout);
+  assert.match(out.stdout, /dangling/);
 });
 
 check('doctor warns about a leftover unit and kept files without changing anything', () => {

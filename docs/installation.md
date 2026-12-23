@@ -401,8 +401,12 @@ or `nogg-dashboard-<slug>.service` of this checkout themselves:
 1. A unit in the user unit directory (`$XDG_CONFIG_HOME/systemd/user`, else
    `~/.config/systemd/user`) is retired only when its `WorkingDirectory=` names this checkout.
    A checkout with the same directory name elsewhere has the same slug: its unit is left
-   untouched and named in the output.
-2. The unit is stopped and disabled (`systemctl --user disable --now <unit>`), its file is
+   untouched and named in the output, and this checkout's secrets and records stay while it may
+   run. When the directory it names no longer exists, the checkout may have been moved: the next
+   steps name the `systemctl --user disable --now` command and the unit file to delete, and the
+   run still succeeds. `doctor` warns of the same case.
+2. The unit is stopped and disabled (`systemctl --user disable --now <unit>`), and only when
+   `systemctl --user is-active <unit>` then answers `inactive`, `failed` or `unknown` is its file
    deleted and the user manager reloaded (`systemctl --user daemon-reload`).
 3. Only then are the secrets and service records deleted: under `.nogging/state/console/` the
    `secret`, `login-codes/`, `grants/`, `notifications/vapid.json`, `service.json`,
@@ -414,7 +418,9 @@ or `nogg-dashboard-<slug>.service` of this checkout themselves:
 
 A unit that cannot be stopped (no `systemctl`, no user manager, a failing call) keeps its file and
 the secrets: the command finishes its other work, prints the exact `systemctl` command and exits
-non-zero. Run that command yourself, then run `update` again. A symbolic link, as the unit file,
+non-zero (a `--dry-run` never does). Run that command yourself, then run `update` again. A unit
+link whose target is gone is named with the `rm` that removes it, since `systemctl disable` does
+not. Only directories the retirement emptied are removed; an empty one of yours stays. A symbolic link, as the unit file,
 the state directory or an entry in it, is reported and never followed or deleted. With nothing
 installed the retirement prints nothing.
 

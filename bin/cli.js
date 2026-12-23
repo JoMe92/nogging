@@ -80,7 +80,8 @@ function printNextSteps(ctx, command, gaps) {
 // naming the exact command (retire.js keeps the unit file and the secrets).
 function failOnRetirement(ctx) {
   const failures = ctx.retirement ? ctx.retirement.failures : [];
-  if (!failures.length) return;
+  // A dry run changed nothing, so it fails nothing: its report names what a real run would meet.
+  if (!failures.length || ctx.dryRun) return;
   for (const command of failures) process.stderr.write(`nogg: could not retire a service: run \`${command}\`, then run this command again\n`);
   process.exitCode = 1;
 }
@@ -122,6 +123,7 @@ function cmdUpdate(args) {
   }
   // Before the payload changes: a unit still running from this checkout is stopped first, and a
   // failure keeps the rendered stub it may be linked to.
+  ctx.command = 'update';
   retireServices(ctx);
   install.copyVerbatim(ctx);
   install.retireFiles(ctx);
@@ -144,6 +146,7 @@ function cmdUpdate(args) {
 function cmdRemove(args) {
   const ctx = install.makeContext(args);
   process.stdout.write(`${reporter.header(ctx, 'remove')}\n\n`);
+  ctx.command = 'remove';
   retireServices(ctx);
   removeInstallation(ctx);
   process.stdout.write(reporter.render(ctx));
