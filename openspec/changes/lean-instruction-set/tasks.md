@@ -60,7 +60,7 @@ removed rule is updated in a commit with a `Test-Integrity:` trailer naming the 
 
 ## 6. Final limits
 
-- [ ] TASK-LIS-007 [standard] [~40 loc: budget rows and a word count only, below the range on purpose because it waits for TASK-T3R-010] After TASK-T3R-010 has removed the Console text, every interim budget row is gone, each launch prompt and `orchestrate.md` meets its final limit, and the evidence note records the word count of every group against design Decision 8.
+- [x] TASK-LIS-007 [standard] [~40 loc: budget rows and a word count only, below the range on purpose because it waits for TASK-T3R-010] After TASK-T3R-010 has removed the Console text, every interim budget row is gone, each launch prompt and `orchestrate.md` meets its final limit, and the evidence note records the word count of every group against design Decision 8.
   Follow design Decisions 6, 8 and 14 and the `agent-instructions` requirement "Instruction files stay within a size budget". Replace each row named "until TASK-T3R-010" with its final limit. If a file is still over it, shorten what TASK-T3R-010 left, keeping every rule a requirement pins in that file. Add no rule.
   Tests: small a fixture `autonomous.md` of 41 lines and a fixture `orchestrator.md` of 101 lines fail with their final limits, small "The repository is within budget". Check: scripts/instruction-budget.test.sh, scripts/commands.test.sh, scripts/runtime-guidance-docs.test.sh.
 
