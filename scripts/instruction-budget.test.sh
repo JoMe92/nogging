@@ -14,26 +14,25 @@ skills_group_max_words=3900
 
 # Budget rows (lean-instruction-set design Decision 6): file, at most this many lines, at most
 # this many bytes ("-" is no byte limit), then an optional note. Each task adds the rows of the
-# files it shrinks. TASK-T3R-010 removed the Console lines, so the interim rows of the files that held
-# them are at their final limit and named "until TASK-LIS-007", which sets the final limit.
+# files it shrinks; these are the final limits.
 budget_rows=(
   "AGENTS.md 80 7000"
   "templates/agents-block.md 80 7000"
-  ".nogging/launch-prompts/autonomous.md 40 - until TASK-LIS-007: the final limit, 38 lines now"
-  ".nogging/launch-prompts/planning.md 40 - until TASK-LIS-007: the final limit, 40 lines now"
-  ".nogging/launch-prompts/no-autonomous-claim.md 40 - until TASK-LIS-007: the final limit, 24 lines now"
+  ".nogging/launch-prompts/autonomous.md 40 -"
+  ".nogging/launch-prompts/planning.md 40 -"
+  ".nogging/launch-prompts/no-autonomous-claim.md 40 -"
   ".nogging/launch-prompts/loop.md 40 -"
   "templates/t3/roles/orchestrator.md 60 -"
   "templates/skills/nogging-ui/SKILL.md 60 -"
   "templates/skills/nogging-design-review/SKILL.md 60 -"
   "templates/skills/nogging-debugging/SKILL.md 60 -"
-  ".nogging/launch-prompts/orchestrator.md 100 6500 until TASK-LIS-007: the final limit, 97 lines and 6182 bytes now"
-  ".claude/commands/orchestrate.md 100 - until TASK-LIS-007: the final limit, 96 lines now"
-  ".codex/prompts/orchestrate.md 100 - until TASK-LIS-007: the final limit, 61 lines now"
+  ".nogging/launch-prompts/orchestrator.md 100 6500"
+  ".claude/commands/orchestrate.md 100 -"
+  ".codex/prompts/orchestrate.md 100 -"
 )
 
 # Glob rows (lean-instruction-set TASK-LIS-005, design Decision 6): every file the pattern matches
-# stays within its line limit. The two orchestrate.md files have the interim rows above.
+# stays within its line limit. The two orchestrate.md files have the 100-line rows above.
 glob_rows=(
   ".claude/agents/*.md 45"
   ".claude/commands/*.md 60"
@@ -185,7 +184,7 @@ check_limits() {
     for f in "$dir"/$g; do
       [[ -f $f ]] || continue
       rel=${f#"$dir"/}
-      [[ ${rel##*/} == orchestrate.md ]] && continue # its interim row above
+      [[ ${rel##*/} == orchestrate.md ]] && continue # its own row above
       n=$(wc -l <"$f")
       ((n <= limit)) || echo "$rel: $n lines, the limit is $limit lines"
     done
@@ -341,7 +340,7 @@ expect_clean "$d" "A 60-line T3 orchestrator role passes"
 d=$(fixture "no-t3-role"); rm "$d/templates/t3/roles/orchestrator.md"
 expect_flag "$d" "templates/t3/roles/orchestrator.md: missing" "A missing T3 orchestrator role is named"
 # The reviewer definition and the commands (TASK-LIS-005): the 45th and 60th line pass, the next one
-# fails naming the file, its size and the limit; each orchestrate.md has its interim row.
+# fails naming the file, its size and the limit; each orchestrate.md has its 100-line row.
 for row in ".claude/agents/code-reviewer.md 45" ".claude/commands/plan.md 60" ".codex/prompts/plan.md 60" \
            ".pi/prompts/plan.md 60" ".claude/commands/sync-now.md 60" ".pi/prompts/discovery-review.md 60" \
            ".claude/commands/orchestrate.md 100" ".codex/prompts/orchestrate.md 100"; do
@@ -351,8 +350,6 @@ for row in ".claude/agents/code-reviewer.md 45" ".claude/commands/plan.md 60" ".
   d=$(fixture "at-${rel//\//-}"); lines "$limit" >"$d/$rel"
   [[ -z $(check_limits "$d" | grep -F 'lines, the limit') ]] || fail "A file at its limit passes: $rel"
 done
-d=$(fixture orchestrate-interim); lines 101 >"$d/.claude/commands/orchestrate.md"
-grep -Fq "until TASK-LIS-007" <<<"$(check_limits "$d")" || fail "An orchestrate.md interim row is named until TASK-LIS-007"
 printf 'ok   - A 46-line code reviewer and a 61-line plan.md fail the check, naming the limit\n'
 d=$(fixture reviewer); cp "$root/.claude/agents/code-reviewer.md" "$d/.claude/agents/code-reviewer.md"
 [[ -z $(check_limits "$d") ]] || fail "The shipped code reviewer keeps its checklist"
@@ -362,8 +359,10 @@ for item in "${reviewer_items[@]}"; do
 done
 printf 'ok   - The code reviewer keeps every item of the test-value checklist\n'
 
-d=$(fixture interim); lines 41 >"$d/.nogging/launch-prompts/autonomous.md"
-grep -Fq "until TASK-LIS-007" <<<"$(check_root "$d")" || fail "An interim row is named until TASK-LIS-007"
+d=$(fixture final-autonomous); lines 41 >"$d/.nogging/launch-prompts/autonomous.md"
+grep -Fq "autonomous.md: 41 lines, the limit is 40 lines" <<<"$(check_root "$d")" || fail "A 41-line autonomous.md fails its final limit"
+d=$(fixture final-orchestrator); lines 101 >"$d/.nogging/launch-prompts/orchestrator.md"
+grep -Fq "orchestrator.md: 101 lines, the limit is 100 lines" <<<"$(check_root "$d")" || fail "A 101-line orchestrator.md fails its final limit"
 d=$(fixture longblock); for _ in $(seq $((81 - $(wc -l <"$work/good/templates/agents-block.md")))); do printf 'line\n' >>"$d/templates/agents-block.md"; done
 expect_flag "$d" "templates/agents-block.md: 81 lines, the limit is 80 lines" "An 81-line agents block fails the check"
 d=$(fixture fatblock); head -c 7001 /dev/zero | tr '\0' 'a' >"$d/templates/agents-block.md"
