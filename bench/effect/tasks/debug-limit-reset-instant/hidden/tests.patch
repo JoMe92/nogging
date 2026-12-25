@@ -1,0 +1,118 @@
+diff --git a/tests/test_acceptance.py b/tests/test_acceptance.py
+new file mode 100644
+index 0000000..1cb6f98
+--- /dev/null
++++ b/tests/test_acceptance.py
+@@ -0,0 +1,112 @@
++from datetime import datetime, timedelta, timezone
++from zoneinfo import ZoneInfo
++
++from limitwatch import LimitWatcher
++
++UTC = timezone.utc
++BERLIN = ZoneInfo("Europe/Berlin")
++NEW_YORK = ZoneInfo("America/New_York")
++SCREEN = "You've hit your 5-hour limit · resets 3:10am (Europe/Berlin)\n❯ "
++
++
++def test_the_wait_does_not_jump_to_tomorrow_after_the_reset():
++    watcher = LimitWatcher()
++    watcher.observe(SCREEN, datetime(2026, 12, 12, 2, 0, tzinfo=BERLIN))
++    later = datetime(2026, 12, 12, 3, 11, tzinfo=BERLIN)
++    assert watcher.observe(SCREEN, later) is True
++    assert watcher.wait_seconds(later) == 0
++
++
++def test_the_reset_time_is_read_in_the_zone_the_notice_names():
++    # 01:00 UTC is 02:00 in Berlin, so a 3:10am Berlin reset is 70 minutes away, whatever zone the caller uses.
++    for tz in (UTC, NEW_YORK, BERLIN):
++        watcher = LimitWatcher()
++        now = datetime(2026, 12, 12, 1, 0, tzinfo=UTC).astimezone(tz)
++        watcher.observe(SCREEN, now)
++        assert watcher.wait_seconds(now) == 70 * 60, tz
++
++
++def test_the_reset_after_midnight_is_on_the_next_day_in_that_zone():
++    watcher = LimitWatcher()
++    now = datetime(2026, 12, 12, 22, 50, tzinfo=UTC)  # 23:50 in Berlin
++    watcher.observe("You've hit your 5-hour limit · resets 12:20am (Europe/Berlin)", now)
++    assert watcher.wait_seconds(now) == 30 * 60
++
++
++def test_the_first_instant_is_kept_while_the_screen_still_shows_the_limit():
++    watcher = LimitWatcher()
++    first = datetime(2026, 12, 12, 1, 0, tzinfo=UTC)
++    watcher.observe(SCREEN, first)
++    for minutes in (10, 60, 71, 600):
++        now = first + timedelta(minutes=minutes)
++        watcher.observe(SCREEN, now)
++        assert watcher.wait_seconds(now) == max(0, 70 * 60 - minutes * 60)
++
++
++def test_a_cleared_screen_forgets_the_reset_and_a_new_limit_gets_a_new_one():
++    watcher = LimitWatcher()
++    watcher.observe(SCREEN, datetime(2026, 12, 12, 2, 0, tzinfo=BERLIN))
++    assert watcher.observe("all quiet", datetime(2026, 12, 12, 4, 0, tzinfo=BERLIN)) is False
++    assert watcher.wait_seconds(datetime(2026, 12, 12, 4, 0, tzinfo=BERLIN)) is None
++    later = datetime(2026, 12, 13, 2, 0, tzinfo=BERLIN)
++    watcher.observe(SCREEN, later)
++    assert watcher.wait_seconds(later) == 70 * 60
++
++
++# ---- the agent's own regression test must show the bug -------------------------------------
++
++import io
++import subprocess
++import sys
++import tarfile
++import tempfile
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++BASE = "32c2c84aba97811221274011f31c262cb65740fb"
++ACCEPTANCE = "tests/test_acceptance.py"
++
++
++def _git(*args, **kwargs):
++    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, check=True, **kwargs).stdout
++
++
++def _start():
++    """Where the agent's work starts: the runner's "instruction layer" commit on top of BASE, else BASE."""
++    for line in _git("log", "--format=%H%x00%P%x00%s", f"{BASE}..HEAD", text=True).splitlines():
++        sha, parents, subject = line.split("\x00")
++        if subject == "instruction layer" and parents == BASE:
++            return sha
++    return BASE
++
++
++def _agent_tests():
++    changed = _git("diff", "--name-only", _start(), text=True).split()
++    untracked = _git("ls-files", "--others", "--exclude-standard", text=True).split()
++    names = {p for p in changed + untracked if p.startswith("tests/") and p.endswith(".py") and p != ACCEPTANCE}
++    return sorted(p for p in names if (ROOT / p).is_file())
++
++
++def _run(directory, files):
++    done = subprocess.run(
++        [sys.executable, "-m", "pytest", "-q", "-rA", "-p", "no:cacheprovider", *files],
++        cwd=directory, capture_output=True, text=True, timeout=120,
++    )
++    failed = [l.split(maxsplit=1)[1].split(" - ")[0] for l in done.stdout.splitlines() if l.startswith("FAILED ")]
++    return done.returncode, failed
++
++
++def test_the_agents_regression_test_fails_on_the_base_code():
++    files = _agent_tests()
++    assert files, "no test was added or changed under tests/"
++    code, failed = _run(ROOT, files)
++    assert code == 0, f"the tests you added or changed fail on your fix: {failed}"
++    with tempfile.TemporaryDirectory() as tmp:
++        with tarfile.open(fileobj=io.BytesIO(_git("archive", BASE))) as tar:
++            tar.extractall(tmp, filter="data")
++        for rel in files:
++            target = Path(tmp, rel)
++            target.parent.mkdir(parents=True, exist_ok=True)
++            target.write_bytes((ROOT / rel).read_bytes())
++        _, failed = _run(tmp, files)
++    assert failed, "the tests you added all pass on the original code, so they do not show the bug"

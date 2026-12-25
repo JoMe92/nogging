@@ -1,0 +1,108 @@
+diff --git a/tests/test_acceptance.py b/tests/test_acceptance.py
+new file mode 100644
+index 0000000..dcb9db0
+--- /dev/null
++++ b/tests/test_acceptance.py
+@@ -0,0 +1,102 @@
++import pytest
++
++from sessionlog import RotatingLog, pieces, read_log, read_piece
++
++TEXT = "ünïcödé ✓ 日本語 😀 log line\n" * 30
++
++
++def _strict(path):
++    return path.read_bytes().decode("utf-8")
++
++
++def test_reading_a_log_with_a_cut_character_does_not_fail(tmp_path):
++    cut = "é".encode("utf-8")
++    (tmp_path / "s.log.1").write_bytes(b"first line\n" + cut[:1])
++    (tmp_path / "s.log").write_bytes(cut[1:] + b"second line\n")
++    text = read_log(tmp_path / "s.log")
++    assert "first line" in text and "second line" in text
++    assert isinstance(read_piece(tmp_path / "s.log"), str)
++
++
++@pytest.mark.parametrize("size", [64, 33, 7])
++def test_every_piece_is_valid_utf8_on_its_own(tmp_path, size):
++    log = RotatingLog(tmp_path / "s.log", max_bytes=size, keep=500)
++    log.write(TEXT)
++    found = pieces(tmp_path / "s.log")
++    assert len(found) > 3
++    for piece in found:
++        assert len(piece.read_bytes()) <= size
++        _strict(piece)
++    assert "".join(_strict(p) for p in found) == TEXT
++
++
++def test_a_log_written_a_character_at_a_time_is_valid_too(tmp_path):
++    log = RotatingLog(tmp_path / "s.log", max_bytes=10, keep=500)
++    for char in TEXT:
++        log.write(char)
++    assert "".join(_strict(p) for p in pieces(tmp_path / "s.log")) == TEXT
++
++
++def test_ascii_pieces_still_fill_exactly(tmp_path):
++    log = RotatingLog(tmp_path / "s.log", max_bytes=10, keep=10)
++    log.write("a" * 25)
++    assert [len(p.read_bytes()) for p in pieces(tmp_path / "s.log")] == [10, 10, 5]
++
++
++# ---- the agent's own regression test must show the bug -------------------------------------
++
++import io
++import subprocess
++import sys
++import tarfile
++import tempfile
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++BASE = "6d7d7387207c5033197ad94c9fd34b3e3b68ea6e"
++ACCEPTANCE = "tests/test_acceptance.py"
++
++
++def _git(*args, **kwargs):
++    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, check=True, **kwargs).stdout
++
++
++def _start():
++    """Where the agent's work starts: the runner's "instruction layer" commit on top of BASE, else BASE."""
++    for line in _git("log", "--format=%H%x00%P%x00%s", f"{BASE}..HEAD", text=True).splitlines():
++        sha, parents, subject = line.split("\x00")
++        if subject == "instruction layer" and parents == BASE:
++            return sha
++    return BASE
++
++
++def _agent_tests():
++    changed = _git("diff", "--name-only", _start(), text=True).split()
++    untracked = _git("ls-files", "--others", "--exclude-standard", text=True).split()
++    names = {p for p in changed + untracked if p.startswith("tests/") and p.endswith(".py") and p != ACCEPTANCE}
++    return sorted(p for p in names if (ROOT / p).is_file())
++
++
++def _run(directory, files):
++    done = subprocess.run(
++        [sys.executable, "-m", "pytest", "-q", "-rA", "-p", "no:cacheprovider", *files],
++        cwd=directory, capture_output=True, text=True, timeout=120,
++    )
++    failed = [l.split(maxsplit=1)[1].split(" - ")[0] for l in done.stdout.splitlines() if l.startswith("FAILED ")]
++    return done.returncode, failed
++
++
++def test_the_agents_regression_test_fails_on_the_base_code():
++    files = _agent_tests()
++    assert files, "no test was added or changed under tests/"
++    code, failed = _run(ROOT, files)
++    assert code == 0, f"the tests you added or changed fail on your fix: {failed}"
++    with tempfile.TemporaryDirectory() as tmp:
++        with tarfile.open(fileobj=io.BytesIO(_git("archive", BASE))) as tar:
++            tar.extractall(tmp, filter="data")
++        for rel in files:
++            target = Path(tmp, rel)
++            target.parent.mkdir(parents=True, exist_ok=True)
++            target.write_bytes((ROOT / rel).read_bytes())
++        _, failed = _run(tmp, files)
++    assert failed, "the tests you added all pass on the original code, so they do not show the bug"

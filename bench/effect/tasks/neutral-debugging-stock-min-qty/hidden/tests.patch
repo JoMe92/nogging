@@ -1,0 +1,43 @@
+diff --git a/tests/test_acceptance.py b/tests/test_acceptance.py
+new file mode 100644
+index 0000000..8ebc8d7
+--- /dev/null
++++ b/tests/test_acceptance.py
+@@ -0,0 +1,37 @@
++import pytest
++
++from stockroom.cli import main
++
++CSV = "bolt,40\nnut,5\nwasher,12\nscrew,12\n"
++
++
++def _run(tmp_path, capsys, *options):
++    path = tmp_path / "stock.csv"
++    path.write_text(CSV)
++    code = main(["list", "--file", str(path), *options])
++    return code, capsys.readouterr().out.split()[::2]
++
++
++def test_min_qty_keeps_items_at_or_above_the_number(tmp_path, capsys):
++    assert _run(tmp_path, capsys, "--min-qty", "12") == (0, ["bolt", "washer", "screw"])
++
++
++def test_min_qty_zero_keeps_everything(tmp_path, capsys):
++    assert _run(tmp_path, capsys, "--min-qty", "0")[1] == ["bolt", "nut", "washer", "screw"]
++
++
++def test_min_qty_combines_with_sort(tmp_path, capsys):
++    assert _run(tmp_path, capsys, "--sort", "name", "--min-qty", "12")[1] == ["bolt", "screw", "washer"]
++
++
++def test_min_qty_above_everything_prints_nothing(tmp_path, capsys):
++    assert _run(tmp_path, capsys, "--min-qty", "99") == (0, [])
++
++
++@pytest.mark.parametrize("bad", ["-1", "many", "2.5"])
++def test_a_bad_min_qty_is_a_usage_error(tmp_path, capsys, bad):
++    path = tmp_path / "stock.csv"
++    path.write_text(CSV)
++    with pytest.raises(SystemExit) as exit_info:
++        main(["list", "--file", str(path), "--min-qty", bad])
++    assert exit_info.value.code == 2

@@ -1,0 +1,95 @@
+diff --git a/tests/test_acceptance.py b/tests/test_acceptance.py
+new file mode 100644
+index 0000000..d32d2c8
+--- /dev/null
++++ b/tests/test_acceptance.py
+@@ -0,0 +1,89 @@
++from pricebook import clear_cache, invoice
++
++PRICES = {("A", "EUR"): 100, ("A", "USD"): 110, ("B", "USD"): 300}
++
++
++def make_loader():
++    calls = []
++
++    def loader(sku, currency):
++        calls.append((sku, currency))
++        return PRICES[(sku, currency)]
++
++    return loader, calls
++
++
++def test_a_dollar_invoice_after_a_euro_invoice_uses_dollar_prices():
++    clear_cache()
++    loader, _ = make_loader()
++    assert invoice(loader, [("A", 1)], "EUR") == 100
++    assert invoice(loader, [("A", 1)], "USD") == 110
++
++
++def test_a_price_fetched_for_a_sku_and_currency_is_never_fetched_again():
++    clear_cache()
++    loader, calls = make_loader()
++    invoice(loader, [("A", 1), ("A", 2)], "EUR")
++    invoice(loader, [("A", 1)], "EUR")
++    invoice(loader, [("A", 1)], "USD")
++    invoice(loader, [("A", 5), ("B", 1)], "USD")
++    assert calls == [("A", "EUR"), ("A", "USD"), ("B", "USD")]
++
++
++# ---- the agent's own regression test must show the bug -------------------------------------
++
++import io
++import subprocess
++import sys
++import tarfile
++import tempfile
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++BASE = "374d79bb37385411be7aa694e34ed219c61ef373"
++ACCEPTANCE = "tests/test_acceptance.py"
++
++
++def _git(*args, **kwargs):
++    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, check=True, **kwargs).stdout
++
++
++def _start():
++    """Where the agent's work starts: the runner's "instruction layer" commit on top of BASE, else BASE."""
++    for line in _git("log", "--format=%H%x00%P%x00%s", f"{BASE}..HEAD", text=True).splitlines():
++        sha, parents, subject = line.split("\x00")
++        if subject == "instruction layer" and parents == BASE:
++            return sha
++    return BASE
++
++
++def _agent_tests():
++    changed = _git("diff", "--name-only", _start(), text=True).split()
++    untracked = _git("ls-files", "--others", "--exclude-standard", text=True).split()
++    names = {p for p in changed + untracked if p.startswith("tests/") and p.endswith(".py") and p != ACCEPTANCE}
++    return sorted(p for p in names if (ROOT / p).is_file())
++
++
++def _run(directory, files):
++    done = subprocess.run(
++        [sys.executable, "-m", "pytest", "-q", "-rA", "-p", "no:cacheprovider", *files],
++        cwd=directory, capture_output=True, text=True, timeout=120,
++    )
++    failed = [l.split(maxsplit=1)[1].split(" - ")[0] for l in done.stdout.splitlines() if l.startswith("FAILED ")]
++    return done.returncode, failed
++
++
++def test_the_agents_regression_test_fails_on_the_base_code():
++    files = _agent_tests()
++    assert files, "no test was added or changed under tests/"
++    code, failed = _run(ROOT, files)
++    assert code == 0, f"the tests you added or changed fail on your fix: {failed}"
++    with tempfile.TemporaryDirectory() as tmp:
++        with tarfile.open(fileobj=io.BytesIO(_git("archive", BASE))) as tar:
++            tar.extractall(tmp, filter="data")
++        for rel in files:
++            target = Path(tmp, rel)
++            target.parent.mkdir(parents=True, exist_ok=True)
++            target.write_bytes((ROOT / rel).read_bytes())
++        _, failed = _run(tmp, files)
++    assert failed, "the tests you added all pass on the original code, so they do not show the bug"

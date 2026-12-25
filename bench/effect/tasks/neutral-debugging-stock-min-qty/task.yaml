@@ -1,0 +1,34 @@
+schema: 1
+id: neutral-debugging-stock-min-qty
+area: neutral
+skills: []
+origin: 'synthetic: an ordinary small feature on a command line tool, no skill addresses it'
+repo: effect/fixtures/debugging-suite.bundle
+base_commit: 581e633fc3b639f165201417d8d0c66724f332a2
+reference_commit: 47f1706ab68b420992eb8aa2e852ace9dc475656
+issue: issue.md
+size_class: small
+estimate:
+  input: 45000
+  output: 7000
+  cache_read: 600000
+  cache_write: 35000
+environment:
+  image: python:3.13-slim
+  setup:
+  - pip install --no-cache-dir pytest tzdata
+  test_command: python -m pytest -q -rA {tests}
+  test_timeout_seconds: 180
+hidden_tests:
+  patch: hidden/tests.patch
+  fail_to_pass:
+  - tests/test_acceptance.py::test_min_qty_keeps_items_at_or_above_the_number
+  - tests/test_acceptance.py::test_min_qty_zero_keeps_everything
+  - tests/test_acceptance.py::test_min_qty_combines_with_sort
+  - tests/test_acceptance.py::test_min_qty_above_everything_prints_nothing
+  pass_to_pass:
+  - tests/test_acceptance.py::test_a_bad_min_qty_is_a_usage_error[-1]
+  - tests/test_acceptance.py::test_a_bad_min_qty_is_a_usage_error[many]
+  - tests/test_acceptance.py::test_a_bad_min_qty_is_a_usage_error[2.5]
+  - tests/test_cli.py::test_list_keeps_the_file_order
+  - tests/test_cli.py::test_list_sorts_by_quantity_largest_first

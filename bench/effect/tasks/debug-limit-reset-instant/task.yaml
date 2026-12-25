@@ -1,0 +1,35 @@
+schema: 1
+id: debug-limit-reset-instant
+area: debugging
+skills:
+- nogging-debugging
+# Origin: closed bug SPEC-niec (a 5-hour limit screen read with an absolute reset time), rebuilt as a small offline fixture.
+origin: SPEC-niec
+repo: effect/fixtures/debugging-suite.bundle
+base_commit: 32c2c84aba97811221274011f31c262cb65740fb
+reference_commit: e1c1e3a3f04faa6c01b69945f7d7e826adc6a257
+issue: issue.md
+size_class: small
+estimate:
+  input: 75000
+  output: 12000
+  cache_read: 1200000
+  cache_write: 45000
+environment:
+  image: python:3.13-slim
+  setup:
+  - pip install --no-cache-dir pytest tzdata
+  test_command: python -m pytest -q -rA {tests}
+  test_timeout_seconds: 180
+hidden_tests:
+  patch: hidden/tests.patch
+  fail_to_pass:
+  - tests/test_acceptance.py::test_the_wait_does_not_jump_to_tomorrow_after_the_reset
+  - tests/test_acceptance.py::test_the_reset_time_is_read_in_the_zone_the_notice_names
+  - tests/test_acceptance.py::test_the_reset_after_midnight_is_on_the_next_day_in_that_zone
+  - tests/test_acceptance.py::test_the_first_instant_is_kept_while_the_screen_still_shows_the_limit
+  - tests/test_acceptance.py::test_the_agents_regression_test_fails_on_the_base_code
+  pass_to_pass:
+  - tests/test_acceptance.py::test_a_cleared_screen_forgets_the_reset_and_a_new_limit_gets_a_new_one
+  - tests/test_watcher.py::test_parse_reset_reads_the_clock_time_and_zone
+  - tests/test_watcher.py::test_a_screen_without_a_limit_has_no_wait

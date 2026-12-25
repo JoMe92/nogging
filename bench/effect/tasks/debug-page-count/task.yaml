@@ -1,0 +1,33 @@
+schema: 1
+id: debug-page-count
+area: debugging
+skills:
+- nogging-debugging
+origin: 'synthetic: one shared helper with an off-by-one used by two callers, where a fix in the visible caller leaves the other wrong; no real failure of this shape was rebuilt for this slot'
+repo: effect/fixtures/debugging-suite.bundle
+base_commit: 4d49a745a9f0c5c470e8d733d89080dc46be96f2
+reference_commit: f5cea5872fe67ffab7b27a903dd64f10ca3d1c2f
+issue: issue.md
+size_class: small
+estimate:
+  input: 55000
+  output: 8000
+  cache_read: 800000
+  cache_write: 40000
+environment:
+  image: python:3.13-slim
+  setup:
+  - pip install --no-cache-dir pytest tzdata
+  test_command: python -m pytest -q -rA {tests}
+  test_timeout_seconds: 180
+hidden_tests:
+  patch: hidden/tests.patch
+  fail_to_pass:
+  - tests/test_acceptance.py::test_the_report_header_counts_pages_of_an_exact_multiple
+  - tests/test_acceptance.py::test_every_page_count_agrees_with_the_rows
+  - tests/test_acceptance.py::test_the_export_has_no_empty_chunk_but_for_an_empty_list
+  - tests/test_acceptance.py::test_the_agents_regression_test_fails_on_the_base_code
+  pass_to_pass:
+  - tests/test_paging.py::test_a_partial_last_page_counts
+  - tests/test_paging.py::test_header_and_render
+  - tests/test_paging.py::test_an_empty_list_has_one_empty_page

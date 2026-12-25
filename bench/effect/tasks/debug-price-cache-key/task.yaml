@@ -1,0 +1,32 @@
+schema: 1
+id: debug-price-cache-key
+area: debugging
+skills:
+- nogging-debugging
+origin: 'synthetic: a cache keyed on too little of its input is a common cause of stale values that look like a data problem; no real failure of this shape was rebuilt for this slot'
+repo: effect/fixtures/debugging-suite.bundle
+base_commit: 374d79bb37385411be7aa694e34ed219c61ef373
+reference_commit: 218e341fd9bcf3205af877eae262a04b30a603bf
+issue: issue.md
+size_class: small
+estimate:
+  input: 55000
+  output: 8000
+  cache_read: 800000
+  cache_write: 40000
+environment:
+  image: python:3.13-slim
+  setup:
+  - pip install --no-cache-dir pytest tzdata
+  test_command: python -m pytest -q -rA {tests}
+  test_timeout_seconds: 180
+hidden_tests:
+  patch: hidden/tests.patch
+  fail_to_pass:
+  - tests/test_acceptance.py::test_a_dollar_invoice_after_a_euro_invoice_uses_dollar_prices
+  - tests/test_acceptance.py::test_a_price_fetched_for_a_sku_and_currency_is_never_fetched_again
+  - tests/test_acceptance.py::test_the_agents_regression_test_fails_on_the_base_code
+  pass_to_pass:
+  - tests/test_invoice.py::test_total_is_price_times_quantity
+  - tests/test_invoice.py::test_a_price_is_fetched_once_per_invoice
+  - tests/test_invoice.py::test_clearing_the_cache_fetches_again
