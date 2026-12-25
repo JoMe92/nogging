@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from nogg_bench.effect_schema import check_effect_task, check_record, with_defaults
+from nogg_bench.effect_text import show
 from nogg_bench.records import RecordError, load_yaml
 from nogg_bench.schema import Problem
 
@@ -50,7 +51,7 @@ def load_record(files: RecordFiles, bench: Path) -> dict:
     if not problems and isinstance(data, dict):
         problems = reference_problems(files.path, data, bench)
     if problems:
-        raise RefusedError("\n".join(str(p) for p in problems))
+        raise RefusedError("\n".join(show(str(p)) for p in problems))
     return with_defaults(data)
 
 
@@ -88,14 +89,14 @@ def load_tasks(bench: Path, ids: list[str]) -> dict[str, dict]:
     for task_id in ids:
         path = bench / TASKS_DIR / task_id / "task.yaml"
         if not path.is_file():
-            raise RefusedError(f"no task {task_id} under {TASKS_DIR}/ ({path})")
+            raise RefusedError(f"no task {show(task_id)} under {TASKS_DIR}/ ({path})")
         try:
             data = load_yaml(path)
         except RecordError as exc:
             raise RefusedError(str(exc.problem)) from exc
         problems = check_effect_task(data, dir_name=task_id)
         if problems:
-            raise RefusedError("\n".join(str(p.at(str(path))) for p in problems))
+            raise RefusedError("\n".join(show(str(p.at(str(path)))) for p in problems))
         tasks[task_id] = data
     return tasks
 
@@ -163,13 +164,13 @@ def check_commits(root: Path, record: dict, *, committed: bool) -> list[str]:
         block: dict[str, Any] = record[side]
         commit, ref = block["commit"], block["ref"]
         if not is_commit(root, commit):
-            raise RefusedError(f"{side}.commit {commit} is not a commit of this repository")
+            raise RefusedError(f"{side}.commit {show(commit)} is not a commit of this repository")
         now = resolve_ref(root, ref)
         if now == commit:
             continue
         if not committed:
             seen = f"resolves to {now}" if now else "does not resolve"
-            raise RefusedError(f"{side}.commit {commit} does not match {side}.ref {ref}, which {seen}")
+            raise RefusedError(f"{side}.commit {show(commit)} does not match {side}.ref {show(ref)}, which {seen}")
         notes.append(f"{side}.ref {ref} has moved since the record was made; the recorded commit {commit} is used"
                      if now else f"{side}.ref {ref} no longer resolves; the recorded commit {commit} is used")
     return notes

@@ -21,6 +21,7 @@ from typing import Any, Mapping, Sequence
 
 from nogg_bench import effect_record as er
 from nogg_bench.effect_schema import ARMS, check_calibration
+from nogg_bench.effect_text import show
 from nogg_bench.prices import Price, load_prices, run_cost
 from nogg_bench.records import RecordError, load_yaml, read_jsonl
 from nogg_bench.validate import find_bench_dir
@@ -99,12 +100,12 @@ def estimate(record: Mapping[str, Any], tasks: Mapping[str, dict], prices: Mappi
     """
     model = record["agent"]["model"]
     if model not in prices:
-        raise PlanError(f"model {model} has no price in bench/prices.yaml: add its row before planning")
+        raise PlanError(f"model {show(model)} has no price in bench/prices.yaml: add its row before planning")
     ids = [*record["tasks"]["primary"], *record["tasks"].get("overhead", [])]
     per_task: dict[str, TaskEstimate] = {}
     for task_id in ids:
         if task_id not in tasks:
-            raise PlanError(f"task {task_id} is not under bench/effect/tasks/")
+            raise PlanError(f"task {show(task_id)} is not under bench/effect/tasks/")
         costs = [
             line["cost_usd"] for line in earlier
             if line.get("task") == task_id and not line.get("stub") and line.get("status") != "infra_error"
@@ -165,7 +166,7 @@ def calibrated_spread(bench: Path) -> float | None:
         raise PlanError(str(exc.problem)) from exc
     problems = check_calibration(data)
     if problems:
-        raise PlanError("\n".join(str(p.at(str(path))) for p in problems))
+        raise PlanError("\n".join(show(str(p.at(str(path)))) for p in problems))
     return float(data["log_token_spread"])
 
 
@@ -241,12 +242,14 @@ def _command(args: argparse.Namespace) -> int:
     try:
         lines = _plan(bench, args.change, args.draft)
     except er.RefusedError as exc:
-        print(f"effect plan: refused: {exc}", file=sys.stderr)
+        print(f"effect plan: refused: {show(exc, keep_newlines=True)}", file=sys.stderr)
         return 1
     except RecordError as exc:
-        print(f"effect plan: refused: {exc.problem}", file=sys.stderr)
+        print(f"effect plan: refused: {show(exc.problem, keep_newlines=True)}", file=sys.stderr)
         return 1
-    print("\n".join(lines))
+    # Every entry of ``lines`` is one line built from record fields: a control character in a value, a
+    # newline included, is shown as an escape, never acted on or taken for a second line.
+    print("\n".join(show(line) for line in lines))
     return 0
 
 

@@ -22,6 +22,10 @@ SECRET = "sk-ant-oat-THIS-MUST-NOT-LEAK-0123456789"
 TASK = "demo-task"
 RECORD = "demo-record"
 MODEL = "claude-opus-5-5"
+# Bytes an agent or its container could print to forge a line or drive the terminal: an escape
+# sequence, an operating-system command ended by a bell and one ended by a string terminator, a
+# carriage return, a newline, a C1 control, DEL and a Unicode line separator.
+FORGED = "x\x1b[2J\x1b]0;pwned\x07\x1b]8;;http://e.invalid\x1b\\\r\nforged line\x85\x9b31m\x7f\u2028end"
 
 INSTALLER = r"""#!/usr/bin/env node
 'use strict';
@@ -137,12 +141,13 @@ try:
 except OSError:
     pass
 output = 2_000_000 if mode == "expensive" else 200
+model = os.environ.get("STUB_AGENT_MODEL", "claude-opus-5-5")
 content = [{"type": "text", "text": "fixing"}]
 if mode == "skill":
     content.append({"type": "tool_use", "id": "tu-" + uuid.uuid4().hex, "name": "Skill", "input": {"skill": "nogging-debugging"}})
 session = uuid.uuid4().hex
 rows = [{"type": "assistant", "sessionId": session, "message": {
-    "id": "msg-" + uuid.uuid4().hex, "role": "assistant", "model": "claude-opus-5-5", "content": content,
+    "id": "msg-" + uuid.uuid4().hex, "role": "assistant", "model": model, "content": content,
     "usage": {"input_tokens": 1000, "output_tokens": output, "cache_read_input_tokens": 5000,
               "cache_creation_input_tokens": 300}}}]
 if mode == "synthetic":
@@ -317,6 +322,7 @@ def docker_env(tmp: Path, monkeypatch) -> dict:
     for knob in ("STUB_DOCKER_FAIL", "STUB_DOCKER_GONE", "STUB_DOCKER_NOISE"):
         monkeypatch.delenv(knob, raising=False)
     monkeypatch.delenv("STUB_AGENT_MODE", raising=False)
+    monkeypatch.delenv("STUB_AGENT_MODEL", raising=False)
     return {"root": root, "log": logfile, "tmux": tmux_log}
 
 
