@@ -160,6 +160,19 @@ class RecoverTest(unittest.TestCase):
             'missing', 'dirty', 'crashed session',
         ])
 
+    def test_a_journal_names_an_epic_still_to_create_and_the_tasks(self):
+        # beads-owned-status Decision 6: the materialize journal covers the change epic.
+        self.scan_fixture()
+        journals = {'demo': {'epic_planned': True, 'epic_created': None,
+                             'tasks_planned': ['TASK-D-001'], 'tasks_created': []},
+                    'made': {'epic_planned': True, 'epic_created': 'SPEC-e',
+                             'tasks_planned': ['TASK-M-001'], 'tasks_created': ['TASK-M-001']}}
+        with patch.multiple(self.cli, materialize_journals=lambda: journals):
+            sections, _attention = self.cli.recover_scan()
+        lines = dict(sections)['Materialized but uncommitted']
+        self.assertIn("still needs the epic, a Bead: TASK-D-001", lines[0])
+        self.assertIn("every planned task has a Bead", lines[1])
+
     def test_worktrees_lists_adopted_and_unrecorded_linked_worktrees(self):
         root = self.scan_fixture()
         state = root / '.nogging/state/worktrees'

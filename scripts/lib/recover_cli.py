@@ -57,7 +57,8 @@ def materialize_journals(host):
     """Every leftover `.nogging/state/materialize-<change>.json` journal
     (written by `materialize()`, deleted on clean completion) as
     `{change: parsed-json}`. A crash between `bd create` calls leaves one; its
-    `tasks_planned` minus `tasks_created` is exactly what still needs a Bead."""
+    `tasks_planned` minus `tasks_created` is exactly what still needs a Bead, and
+    `epic_planned` without `epic_created` says the change epic is still to create."""
     out = {}
     if not host.STATE.is_dir():
         return out
@@ -331,9 +332,13 @@ def recover_scan(host):
         planned = list(journal.get("tasks_planned") or [])
         created = set(journal.get("tasks_created") or [])
         missing = [t for t in planned if t not in created]
+        # The change epic (beads-owned-status Decision 6) comes before its tasks.
+        epic_missing = bool(journal.get("epic_planned")) and not journal.get("epic_created")
         note = f"journal materialize-{change}.json present"
-        if missing:
-            note += (f" — still needs a Bead: {', '.join(missing)}; resume safely with "
+        if missing or epic_missing:
+            needs = ", ".join((["the epic"] if epic_missing else [])
+                              + ([f"a Bead: {', '.join(missing)}"] if missing else []))
+            note += (f" — still needs {needs}; resume safely with "
                      f"'./scripts/nogg materialize {shlex.quote(change)}'")
         elif planned:
             note += (" — every planned task has a Bead (journal not cleaned up); rerun "

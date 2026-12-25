@@ -66,14 +66,17 @@ if [[ $mechanical -eq 1 ]]; then
   export BD_FIXTURE BD_CREATE_LOG
   # Same contract as scripts/nogg.test.sh: `list` prints $BD_FIXTURE,
   # `show <id>` prints the $BD_FIXTURE records with that id, `create` appends its argv
-  # to $BD_CREATE_LOG.
+  # to $BD_CREATE_LOG (a line feed as \n) and prints a new Bead ID, `dep add` and `update <id> --parent` are accepted.
   cat >"$work/bin/bd" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 case "${1:-}" in
   list)   cat "$BD_FIXTURE" ;;
   show)   python3 -c 'import json, sys; print(json.dumps([i for i in json.load(open(sys.argv[1])) if i.get("id") == sys.argv[2]]))' "$BD_FIXTURE" "${2:-}" ;;
-  create) printf '%s\n' "$*" >>"${BD_CREATE_LOG:-/dev/null}"; echo "created stub issue" ;;
+  create) line="$*"; printf '%s\n' "${line//$'\n'/\\n}" >>"${BD_CREATE_LOG:-/dev/null}"
+          echo "SPEC-acc$(grep -c '^create ' "${BD_CREATE_LOG:-/dev/null}" || true)" ;;
+  dep)    [[ "${2:-}" == add ]] || { echo "unexpected bd call: $*" >&2; exit 1; } ;;
+  update) [[ "${3:-}" == --parent ]] || { echo "unexpected bd call: $*" >&2; exit 1; } ;;
   version|--version) echo "bd stub (acceptance --mechanical)" ;;
   *) echo "unexpected bd call: $*" >&2; exit 1 ;;
 esac
@@ -222,10 +225,11 @@ else
   cat "$work/materialize.out"
 fi
 if [[ $mechanical -eq 1 ]]; then
-  # Exactly one `bd create` per task in the example's tasks.md, and the right
-  # ones — the fixture has TASK-ACCEPTX-001 and TASK-ACCEPTX-002.
-  creates=$(grep -c '^create ' "$BD_CREATE_LOG" || true)
+  # The change's epic first, then exactly one `bd create` per task in the example's
+  # tasks.md, and the right ones — the fixture has TASK-ACCEPTX-001 and TASK-ACCEPTX-002.
+  creates=$(grep -c -- '--type task ' "$BD_CREATE_LOG" || true)
   [[ "$creates" == "2" ]] || die "step 9: expected 2 materialize-create calls, got $creates"
+  [[ "$(head -n1 "$BD_CREATE_LOG")" == *"--type epic "* ]] || die "step 9: the change epic was not created first"
   grep -q 'openspec:task:TASK-ACCEPTX-001' "$BD_CREATE_LOG" || die "step 9: no create for TASK-ACCEPTX-001"
   grep -q 'openspec:task:TASK-ACCEPTX-002' "$BD_CREATE_LOG" || die "step 9: no create for TASK-ACCEPTX-002"
 fi

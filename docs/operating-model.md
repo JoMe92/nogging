@@ -199,6 +199,50 @@ Bead also has a test budget, `task_sizing.bead_test_lines`, the added plus
 deleted lines in test files it should stay within. What to test, and at which
 level, is in the [testing policy](testing-policy.md).
 
+### Task format and Bead fields
+
+A task block is its row, `- [ ] TASK-<AREA>-<NNN> [<tier>] [~N loc] <behaviour sentence>`
+(with `[security]` after the tier when it applies), and the indented lines under it up to
+the next blank line: the `Follow …` sentence naming the requirements and design Decisions, the
+`Tests:` and `Check:` fields, and an optional `Depends on:` field. The box stays empty;
+status lives in Beads.
+
+`Depends on: <id>, <id>.` names what the task waits for: a TASK ID of this change, a TASK ID
+of another live or archived change, or a Bead ID. `./scripts/nogg validate <change>` checks it
+from the files alone: every TASK ID exists in some `tasks.md`, no task names itself and the
+change's own tasks form no cycle. It checks a Bead ID only when Beads answers.
+`materialize` resolves every id to a Bead before it writes anything and refuses the change,
+naming each id, when one has no Bead (a task of a change that is not materialized yet, say).
+A task without the field gets no edge; wiring an edge by hand stays allowed.
+
+`./scripts/nogg materialize <change>` first finds or creates the change epic, then creates
+each missing task Bead and makes it the epic's child, then adds the `blocks` edges the plan names, so a Lead
+starts from `bd show <id>`:
+
+| Bead | Field | From the plan |
+| --- | --- | --- |
+| epic | type, title | `epic`; `<change>: <the proposal's title>` |
+| epic | labels | `openspec:change:<change>`, `openspec:epic` |
+| epic | spec id | `openspec/changes/<change>` |
+| epic | description | the proposal's "Why" section, cut at 4 000 characters with a pointer to the file |
+| epic | design | `openspec/changes/<change>/design.md` when it exists |
+| task | title, labels | `TASK-…: <summary>`; `openspec:change:<change>`, `openspec:task:<TASK-ID>`, `tier:<routine\|standard\|complex>` from the tier tag, `security` for `[security]` |
+| task | parent | the change epic, set with `bd update <id> --parent <epic>` right after the create: `bd create --parent` would give a dotted ID (`<epic>.1`) that the commit hook's Bead token refuses, and the task gets none of the epic's labels |
+| task | spec id | `openspec/changes/<change>#<TASK-ID>`, so `bd list --spec openspec/changes/<change>#` lists the change |
+| task | description | a line naming `tasks.md`, then the task's whole block as written |
+| task | acceptance | the behaviour sentence, then the `Tests:` and `Check:` text |
+| task | design | the design file, each Decision the task cites with its heading, and the spec delta of each capability the task names in backticks |
+| task | dependencies | a `blocks` edge for each `Depends on:` id |
+
+An epic is not work: it satisfies no task, archive readiness ignores it, and it blocks only
+through edges someone adds. Two epics for one change, or an epic with a task label, is a
+mapping defect that names the Beads, and `materialize` refuses that change. A second run
+creates nothing for a task or an epic that already has a Bead, open or closed, and gives an
+open task Bead without a parent (a run stopped between its create and the update) the epic. A change
+materialized before epics existed keeps its Beads as they are until a new task is added; the
+epic is then created, and the new Bead and the change's open Beads without a parent become its
+children.
+
 Task text describes behaviour and how it is checked, not the code that will
 carry it. When the ceremony mode is not `always-full` (see
 [Configuration](https://github.com/JoMe92/nogging/blob/develop/docs/configuration.md#ceremony); `./scripts/nogg ceremony` prints

@@ -1,10 +1,13 @@
-"""Small tests for the task titles `plan_records.task_rows` reads from a `tasks.md` text
-(t3-remove-console, `beads-sync`: a wrapped task summary becomes the whole Bead title)."""
+"""Small tests for what `plan_records` reads from a plan: the task titles of a `tasks.md` text
+(t3-remove-console, `beads-sync`: a wrapped task summary becomes the whole Bead title), the
+change epic's classification, the fields of a task Bead and the `Depends on:` field
+(beads-owned-status, Decisions 6 and 7)."""
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import plan_records  # noqa: E402
 from plan_records import task_rows  # noqa: E402
 
 
@@ -28,6 +31,184 @@ class TaskTitles(unittest.TestCase):
     def test_sentence_end_marks_and_three_lines(self):
         text = "- [ ] TASK-A-001 One\n  two\n  three?\n  Follow on.\n"
         self.assertEqual(task_rows(text), [("TASK-A-001", "One two three?")])
+
+
+BLOCK = """- [ ] TASK-X-002 [complex] [security] [~300 loc] A Lead starts from the Bead.
+  Follow the `beads-sync` requirement "A materialized task Bead is complete" and design
+  Decisions 2 and 4, and the `other` Decision 9.
+  Tests: small (the fields).
+  Medium (a stub bd).
+  Check: scripts/nogg-materialize.test.sh. Branch feat/x.
+  Depends on: TASK-X-001, SPEC-abc.""".split("\n")
+
+DESIGN = """# Design
+
+### Decision 2: The second decision
+
+Text.
+
+### Decision 4: Fourth
+
+More.
+"""
+
+
+def classify(*labels):
+    return plan_records.classify_mapping({"id": "SPEC-e", "labels": list(labels)})
+
+
+class EpicClassification(unittest.TestCase):
+    def test_an_epic_with_one_change_label_and_no_task_is_valid(self):
+        got = classify("openspec:change:alpha", "openspec:epic")
+        self.assertEqual((got.kind, got.change, got.task, got.diagnostics), ("epic", "alpha", None, ()))
+        self.assertEqual(plan_records.mapping({"id": "SPEC-e", "labels": ["openspec:change:alpha", "openspec:epic"]}),
+                         ("alpha", None))
+
+    def test_an_epic_with_a_task_label_is_a_defect_naming_the_bead(self):
+        got = classify("openspec:change:alpha", "openspec:epic", "openspec:task:TASK-A-001")
+        self.assertEqual(got.kind, "invalid")
+        codes = {d.code: d for d in got.diagnostics}
+        self.assertIn("epic-with-task", codes)
+        self.assertIn("SPEC-e", codes["epic-with-task"].message)
+        self.assertEqual(codes["epic-with-task"].changes, ("alpha",))
+
+    def test_an_epic_without_a_change_or_beside_a_followup_is_a_defect(self):
+        self.assertEqual(classify("openspec:epic").kind, "invalid")
+        self.assertTrue(classify("openspec:epic").diagnostics[0].repository_wide)
+        self.assertEqual(classify("openspec:change:alpha", "openspec:epic", "openspec:followup").kind, "invalid")
+        self.assertEqual(classify("openspec:change:alpha", "openspec:epic", "openspec:epic").kind, "invalid")
+
+    def test_two_epics_for_one_change_are_a_defect_naming_both(self):
+        issues = [{"id": "SPEC-e1", "labels": ["openspec:change:alpha", "openspec:epic"]},
+                  {"id": "SPEC-e2", "labels": ["openspec:change:alpha", "openspec:epic"]},
+                  {"id": "SPEC-e3", "labels": ["openspec:change:beta", "openspec:epic"]}]
+        found = plan_records.epic_diagnostics(issues)
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0].code, "duplicate-change-epics")
+        self.assertEqual((found[0].bead_ids, found[0].changes), (("SPEC-e1", "SPEC-e2"), ("alpha",)))
+        self.assertIn("SPEC-e1", found[0].message)
+        self.assertIn("SPEC-e2", found[0].message)
+
+
+class TaskBeadFields(unittest.TestCase):
+    def fields(self, design=DESIGN, capabilities=("beads-sync", "acceptance")):
+        designs = {None: ("openspec/changes/x-change/design.md", design),
+                   "other": ("openspec/changes/archive/2026-01-01-other/design.md", "### Decision 9: Elsewhere\n")}
+        return plan_records.task_bead_fields("x-change", "TASK-X-002", "[complex] [security] [~300 loc] A Lead starts from the Bead.",
+                                             BLOCK, designs.get, capabilities)
+
+    def test_description_is_the_whole_block_after_a_line_naming_the_file(self):
+        description = self.fields()["description"].split("\n")
+        self.assertEqual(description[0], "openspec/changes/x-change/tasks.md")
+        self.assertEqual(description[2:], BLOCK)
+
+    def test_acceptance_is_the_behaviour_sentence_then_tests_and_check(self):
+        self.assertEqual(self.fields()["acceptance"],
+                         "A Lead starts from the Bead.\n\n"
+                         "Tests: small (the fields). Medium (a stub bd).\n"
+                         "Check: scripts/nogg-materialize.test.sh. Branch feat/x.")
+
+    def test_spec_id_labels_and_title(self):
+        fields = self.fields()
+        self.assertEqual(fields["spec_id"], "openspec/changes/x-change#TASK-X-002")
+        self.assertEqual(fields["labels"], ["openspec:change:x-change", "openspec:task:TASK-X-002",
+                                            "tier:complex", "security"])
+        self.assertEqual(fields["title"], "TASK-X-002: [complex] [security] [~300 loc] A Lead starts from the Bead.")
+
+    def test_design_names_the_file_the_cited_decisions_and_the_named_capability_delta(self):
+        self.assertEqual(self.fields()["design"].split("\n"), [
+            "openspec/changes/x-change/design.md",
+            "Decision 2: The second decision",
+            "Decision 4: Fourth",
+            "`other` Decision 9: Elsewhere (openspec/changes/archive/2026-01-01-other/design.md)",
+            "openspec/changes/x-change/specs/beads-sync/spec.md"])
+
+    def test_a_task_without_design_tier_or_security_gets_only_what_it_has(self):
+        block = ["- [ ] TASK-X-003 Routine thing.", "  Tests: none (documentation)."]
+        fields = plan_records.task_bead_fields("x-change", "TASK-X-003", "Routine thing.", block,
+                                               lambda change: None, ())
+        self.assertEqual(fields["labels"], ["openspec:change:x-change", "openspec:task:TASK-X-003"])
+        self.assertEqual(fields["design"], "")
+        self.assertEqual(fields["acceptance"], "Routine thing.\n\nTests: none (documentation).")
+        routine = plan_records.task_bead_fields("x-change", "TASK-X-004", "[routine] [~5 loc] Go.",
+                                                ["- [ ] TASK-X-004 [routine] [~5 loc] Go."], lambda change: None, ())
+        self.assertIn("tier:routine", routine["labels"])
+        self.assertEqual(routine["acceptance"], "Go.")
+
+    def test_the_epic_fields_come_from_the_proposal(self):
+        proposal = "# Keep status in Beads\n\n## Why\n\nBecause.\n\n## What Changes\n\n- x\n"
+        epic = plan_records.epic_fields("x-change", proposal, True)
+        self.assertEqual(epic["title"], "x-change: Keep status in Beads")
+        self.assertEqual(epic["labels"], ["openspec:change:x-change", "openspec:epic"])
+        self.assertEqual(epic["spec_id"], "openspec/changes/x-change")
+        self.assertEqual(epic["description"], "Because.")
+        self.assertEqual(epic["design"], "openspec/changes/x-change/design.md")
+        long = plan_records.epic_fields("x-change", "# T\n## Why\n" + "w" * 5000 + "\n", False)
+        self.assertTrue(long["description"].startswith("w" * 4000 + "\n"))
+        self.assertNotIn("w" * 4001, long["description"])
+        self.assertIn("openspec/changes/x-change/proposal.md", long["description"])
+        self.assertEqual(long["design"], "")
+        bare = plan_records.epic_fields("x-change", None, False)
+        self.assertEqual(bare["title"], "x-change")
+        self.assertIn("openspec/changes/x-change/proposal.md", bare["description"])
+
+
+class DependsOn(unittest.TestCase):
+    def test_the_field_lists_task_and_bead_ids(self):
+        self.assertEqual(plan_records.depends_on(BLOCK), (["TASK-X-001", "SPEC-abc"], []))
+        self.assertEqual(plan_records.depends_on(["- [ ] TASK-X-001 One."]), ([], []))
+        self.assertEqual(plan_records.depends_on(["- [ ] TASK-X-009 Row.", "  Depends on: `TASK-A-001` and TASK-B-002."]),
+                         (["TASK-A-001", "TASK-B-002"], []))
+        ids, problems = plan_records.depends_on(["- [ ] TASK-X-009 Row.", "  Depends on: the first task."])
+        self.assertEqual(ids, [])
+        self.assertIn("the first task", problems[0])
+
+    def test_a_wrapped_field_keeps_every_id_and_an_and_inside_an_id_is_no_separator(self):
+        block = ["- [ ] TASK-X-009 Row.", "  Depends on: TASK-A-001, TASK-A-002,", "  TASK-A-003, SPEC-and."]
+        self.assertEqual(plan_records.depends_on(block), (["TASK-A-001", "TASK-A-002", "TASK-A-003", "SPEC-and"], []))
+        ids, problems = plan_records.depends_on(["- [ ] TASK-X-009 Row.", "  Depends on: TASK-A-001,."])
+        self.assertEqual(ids, ["TASK-A-001"])
+        self.assertIn("empty item", problems[0])
+
+    def test_the_row_is_never_read_as_the_field(self):
+        self.assertEqual(plan_records.depends_on(["- [ ] TASK-X-009 Explain Depends on: TASK-A-001 in docs."]), ([], []))
+
+    def blocks(self, *pairs):
+        return {task: ["- [ ] %s Do." % task] + (["  Depends on: %s." % deps] if deps else [])
+                for task, deps in pairs}
+
+    def test_known_ids_pass_and_bead_ids_are_returned_for_a_tracker_check(self):
+        fails, beads = plan_records.dependency_findings(
+            "c", self.blocks(("TASK-C-001", None), ("TASK-C-002", "TASK-C-001, TASK-D-001, SPEC-q1")),
+            {"TASK-C-001", "TASK-C-002", "TASK-D-001"})
+        self.assertEqual((fails, beads), ([], {"TASK-C-002": ["SPEC-q1"]}))
+
+    def test_an_unknown_task_id_is_refused_by_name(self):
+        fails, _ = plan_records.dependency_findings(
+            "c", self.blocks(("TASK-C-001", "TASK-Z-404")), {"TASK-C-001"})
+        self.assertEqual(fails, ["depends on: c: TASK-C-001 names TASK-Z-404, which is in no tasks.md"])
+
+    def test_a_self_edge_and_a_cycle_are_refused_by_name(self):
+        fails, _ = plan_records.dependency_findings(
+            "c", self.blocks(("TASK-C-001", "TASK-C-001")), {"TASK-C-001"})
+        self.assertEqual(fails, ["depends on: c: TASK-C-001 names itself"])
+        fails, _ = plan_records.dependency_findings(
+            "c", self.blocks(("TASK-C-001", "TASK-C-003"), ("TASK-C-002", "TASK-C-001"), ("TASK-C-003", "TASK-C-002")),
+            {"TASK-C-001", "TASK-C-002", "TASK-C-003"})
+        self.assertEqual(fails, ["depends on: c: a cycle TASK-C-001 -> TASK-C-003 -> TASK-C-002 -> TASK-C-001"])
+
+    def test_an_unreadable_id_is_refused(self):
+        fails, _ = plan_records.dependency_findings(
+            "c", {"TASK-C-001": ["- [ ] TASK-C-001 Do.", "  Depends on: whatever comes first."]}, {"TASK-C-001"})
+        self.assertEqual(len(fails), 1)
+        self.assertIn("TASK-C-001", fails[0])
+        self.assertIn("whatever comes first", fails[0])
+
+    def test_task_blocks_reads_each_row_and_its_body(self):
+        text = "# Tasks\n\n- [ ] TASK-C-001 One.\n  Tests: a.\n\n- [x] TASK-C-002 Two.\n  Depends on: TASK-C-001.\n"
+        self.assertEqual(plan_records.task_blocks(text), {
+            "TASK-C-001": ["- [ ] TASK-C-001 One.", "  Tests: a."],
+            "TASK-C-002": ["- [x] TASK-C-002 Two.", "  Depends on: TASK-C-001."]})
 
 
 if __name__ == "__main__":

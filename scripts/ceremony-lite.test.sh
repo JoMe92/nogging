@@ -42,7 +42,8 @@ cat > "$work/bin/bd" <<STUB
 #!/usr/bin/env bash
 case "\${1:-}" in
   list) echo "[]" ;;
-  create) printf '%s\\n' "\$*" >> "$bd_log" ;;
+  create) line="\$*"; printf '%s\\n' "\${line//\$'\\n'/\\\\n}" >> "$bd_log"
+          echo "SPEC-lite\$(grep -c '^create ' "$bd_log")" ;;
 esac
 exit 0
 STUB
@@ -242,7 +243,8 @@ else
   rc=0; out=$(run materialize fix-page-counter) || rc=$?
   check "materialize accepts the lite change" is "$rc" 0
   check "materialize names the task" has "$out" "materialized TASK-FIX-PAGE-COUNTER-001"
-  check "materialize creates the lite change's one Bead" is "$(grep -c '^create ' "$bd_log")" 1
+  check "materialize creates the lite change's one Bead" is "$(grep -c -- '--type task ' "$bd_log")" 1
+  check "materialize creates the lite change's epic" is "$(grep -c -- '--type epic ' "$bd_log")" 1
   check "the Bead carries the change and task labels" has "$(cat "$bd_log")" \
     "--labels openspec:change:fix-page-counter,openspec:task:TASK-FIX-PAGE-COUNTER-001"
 fi

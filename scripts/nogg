@@ -839,7 +839,7 @@ def task_done(bead_id):
         return
     if fast_count:
         raise RuntimeError(f"task-done: {bead_id} carries no openspec:task: label; fast lane is disabled")
-    if classified.kind in ("unmapped", "followup"):
+    if classified.kind in ("unmapped", "followup", "epic"):
         print(f"task-done: {bead_id} has no task to tick; status lives in Beads")
         return
     _change, task = classified.change, classified.task
@@ -1526,6 +1526,8 @@ def mapping_audit(fallback_ref=None, with_warnings=True):
             diagnostics.append(MappingDiagnostic("mismatched-task-owner", f"{bid} change label disagrees with {task}",
                 (bid,), tuple(sorted(scope)), (task,)))
         mapped.setdefault(task, []).append(issue)
+    # beads-owned-status Decision 6: one epic per change; a second names both, scoped to it.
+    diagnostics.extend(_PLAN_RECORDS.epic_diagnostics(issues))
     for task, records in mapped.items():
         if len(records) > 1:
             ids = tuple(str(issue_id(issue)) for issue in records)
@@ -1731,6 +1733,102 @@ def archive_ready_changes(tasks, issues):
     index = completion_index(issues)
     return sorted(change for change in changes
                   if change_completion(change, tasks, issues, index=index).complete)
+def materialize_plan(change, tasks, issues, selected):
+    """Everything `materialize` reads before its first write (beads-owned-status, Decisions 6
+    and 7): the change's epic, each selected task's Bead fields and `Depends on:` ids, and
+    the Bead each id resolves to. Raises AuditError naming every refusal; writes nothing."""
+    folder = ROOT / "openspec/changes" / change
+    blocks = _PLAN_RECORDS.task_blocks((folder / "tasks.md").read_text())
+    own_blocks = {task: blocks.get(task, []) for task, _info in selected}
+    fails, _bead_ids = _PLAN_RECORDS.dependency_findings(change, own_blocks, set(tasks))
+    by_id = {str(issue_id(issue)): issue for issue in issues}
+    task_beads, epics = {}, []
+    for issue in issues:
+        classified = classify_mapping(issue)
+        if classified.kind == "mapped":
+            task_beads.setdefault(classified.task, []).append((classified.change, str(issue_id(issue))))
+        elif classified.kind == "epic" and classified.change == change:
+            epics.append(issue)
+    own = {task for task, _info in selected}
+    def design_text(other):
+        where = bead_context_module().change_dir(ROOT, other) if other else folder
+        path = where / "design.md" if where else None
+        return (path.relative_to(ROOT).as_posix(), path.read_text()) if path and path.is_file() else None
+    capabilities = {spec.parent.name for spec in folder.glob("specs/*/spec.md")}
+    plan, unresolved = {}, []
+    for task, info in selected:
+        lines = own_blocks[task] or [f"- [ ] {task} {info['title']}"]
+        deps, _problems = _PLAN_RECORDS.depends_on(lines)
+        # A closed Bead gets no edge, so its dependencies need not resolve.
+        done = any(by_id.get(bid, {}).get("status") == "closed"
+                   for owner, bid in task_beads.get(task, ()) if owner == change)
+        targets = []
+        for dep in ([] if done else deps):
+            if dep == task:
+                continue
+            if dep in own:
+                targets.append(("task", dep))
+            elif _PLAN_RECORDS.is_task_id(dep):
+                if dep not in tasks:
+                    continue   # dependency_findings refuses it by name
+                beads_of = [bid for owner, bid in task_beads.get(dep, ()) if owner == tasks[dep]["change"]]
+                if len(beads_of) > 1:
+                    unresolved.append(f"{task} depends on {dep}, which maps to more than one Bead: " + ", ".join(beads_of))
+                elif not beads_of:
+                    unresolved.append(f"{task} depends on {dep}, which has no Bead of change "
+                                      f"{tasks[dep]['change']} (materialize that change first)")
+                else:
+                    targets.append(("bead", beads_of[0]))
+            elif dep in by_id:
+                targets.append(("bead", dep))
+            else:
+                unresolved.append(f"{task} depends on {dep}, which is no Bead in the tracker")
+        fields = _PLAN_RECORDS.task_bead_fields(change, task, info["title"], lines, design_text, capabilities)
+        plan[task] = (fields, targets)
+    if fails or unresolved:
+        raise AuditError("materialize refused; no Bead was created:\n- " + "\n- ".join(fails + unresolved))
+    proposal = folder / "proposal.md"
+    epic = _PLAN_RECORDS.epic_fields(change, proposal.read_text() if proposal.is_file() else None,
+                                     (folder / "design.md").is_file())
+    return (str(issue_id(epics[0])) if epics else None), epic, plan
+
+def materialize_create(kind, fields):
+    """One `bd create` with every field the plan gives; the new Bead's ID (from --silent).
+
+    Never with `--parent`: bd then gives the child a dotted ID (`<epic>.1`) that the Bead token
+    rule of the commit hooks refuses. `materialize_parent` sets the parent right after."""
+    args = [CFG["beads_command"], "create", "--title", fields["title"], "--type", kind,
+            "--labels", ",".join(fields["labels"])]
+    args.append(f"--spec-id={fields['spec_id']}")
+    args.append(f"--description={fields['description']}")
+    for flag, key in (("--acceptance", "acceptance"), ("--design", "design")):
+        if fields.get(key):
+            args.append(f"{flag}={fields[key]}")
+    args.append("--silent")
+    out = run(*args).stdout.strip().splitlines()
+    bead = out[-1].strip() if out else ""
+    if not _lib_import("bead_id").is_bead_id(bead):
+        raise ToolError(f"bd create gave no Bead ID for {fields['title'].split(':', 1)[0]} (output: {bead[:80]!r})")
+    return bead
+
+def materialize_parent(task, bead, epic):
+    """Make `bead` a child of the change epic; its ID and labels stay as they are."""
+    run(CFG["beads_command"], "update", bead, "--parent", epic)
+    print(f"{task}: {bead} is a child of the epic {epic}")
+
+def blocking_targets(issue):
+    """The Bead IDs `issue` already depends on with a `blocks` edge, or None when its
+    dependency records are not readable."""
+    if issue is None:
+        return set()
+    dependencies = issue.get("dependencies")
+    if dependencies is None:
+        return None if issue.get("dependency_count") else set()
+    if not isinstance(dependencies, list) or any(not isinstance(edge, dict) for edge in dependencies):
+        return None
+    return {str(edge.get("depends_on_id", edge.get("id"))) for edge in dependencies
+            if edge.get("type", edge.get("dependency_type")) == "blocks"}
+
 def materialize(change):
     tasks, issues, diagnostics, _warnings = mapping_audit()
     scoped_mapping_gate(diagnostics, target=change)
@@ -1743,33 +1841,83 @@ def materialize(change):
     refusals, _notes = task_format_findings(issues, only_changes={change})
     if refusals:
         raise AuditError("task format refused; no Bead was created:\n- " + "\n- ".join(refusals))
+    # The epic and every `Depends on:` id are resolved before the first write.
+    epic_id, epic_fields, plan = materialize_plan(change, tasks, issues, selected)
     # `issues` comes from beads(), which reads the full status set, so a task
     # whose mapped Bead is already closed counts as materialized and is not
     # recreated (discovery SPEC-dvu: a partly-done change was duplicating the
     # Beads of its finished tasks on a re-run).
-    existing = {mapping(issue)[1] for issue in issues if mapping(issue)[0] == change}
+    existing = {}
+    for issue in issues:
+        mapped_change, mapped_task = mapping(issue)
+        if mapped_change == change and mapped_task:
+            existing.setdefault(mapped_task, issue)
     # A resumable journal: which tasks this run set out to create, and which it
-    # has a Bead for so far. A task whose Bead already exists counts as created;
-    # `tasks_planned` minus `tasks_created` is exactly what a resumed run (or
-    # `recover`) still needs. Written before the first `bd create`, updated after
-    # each, deleted on clean completion.
+    # has a Bead for so far, and the same for the change epic. A task whose Bead
+    # already exists counts as created; `tasks_planned` minus `tasks_created` is
+    # exactly what a resumed run (or `recover`) still needs. Written before the
+    # first `bd create`, updated after each, deleted on clean completion.
     planned = [task for task, _ in selected]
     created = [task for task in planned if task in existing]
+    to_create = [task for task in planned if task not in existing]
+    # A change materialized before epics existed gets its epic from the reconciliation of
+    # TASK-BOS-003; here an epic is created only together with a new task Bead.
+    epic_planned = epic_id is not None or bool(to_create)
     journal = data_dir(STATE) / f"materialize-{change}.json"
     started = now()
     def write_journal():
         journal.write_text(json.dumps(
-            {"started_at": started, "tasks_planned": planned, "tasks_created": sorted(created)},
+            {"started_at": started, "epic_planned": epic_planned, "epic_created": epic_id,
+             "tasks_planned": planned, "tasks_created": sorted(created)},
             indent=2, sort_keys=True) + "\n")
+    # The `blocks` edges each Bead that is not closed still lacks; a new Bead lacks all of its own.
+    bead_of = {task: str(issue_id(issue)) for task, issue in existing.items()}
+    edges = []
+    for task in planned:
+        issue = existing.get(task)
+        if issue is not None and issue.get("status") == "closed":
+            continue
+        have = blocking_targets(issue)
+        if have is None:
+            print(f"materialize: {bead_of[task]} has unreadable dependency records; its edges are left as they are",
+                  file=sys.stderr)
+            continue
+        for kind, target in plan[task][1]:
+            blocker = (bead_of.get(target) if kind == "task" else target)
+            if blocker is None or blocker not in have:
+                edges.append((task, kind, target))
+    # An open task Bead without a parent gets the epic: a run interrupted between a create
+    # and its parent update leaves one (the full reconcile is TASK-BOS-003).
+    unparented = [task for task in planned if task in existing
+                  and existing[task].get("status") != "closed" and not existing[task].get("parent")]
+    if not (epic_id or to_create):
+        unparented = []
+    if not to_create and not edges and not unparented:
+        for task in planned:
+            print(f"already materialized {task}")
+        journal.unlink(missing_ok=True)   # a crashed run's journal: nothing is left to do
+        return
     write_journal()
-    for task, info in selected:
+    if epic_id is None and to_create:
+        epic_id = materialize_create("epic", epic_fields)
+        write_journal()
+        print(f"created epic {epic_id} for {change}")
+    for task in planned:
         if task in existing:
             print(f"already materialized {task}")
+            if task in unparented:
+                materialize_parent(task, bead_of[task], epic_id)
             continue
-        run(CFG["beads_command"], "create", "--title", f"{task}: {info['title']}", "--type", "task", "--labels", f"openspec:change:{change},openspec:task:{task}")
+        bead_of[task] = materialize_create("task", plan[task][0])
+        # The task counts as created only once it is the epic's child.
+        materialize_parent(task, bead_of[task], epic_id)
         created.append(task)
         write_journal()
         print(f"materialized {task}")
+    for task, kind, target in edges:
+        blocker = bead_of[target] if kind == "task" else target
+        run(CFG["beads_command"], "dep", "add", bead_of[task], blocker, "--type", "blocks")
+        print(f"{task}: {bead_of[task]} is blocked by {blocker}")
     journal.unlink(missing_ok=True)
 def commit_refs(issue):
     """Implementation commit references for a closed Bead, determined without a
@@ -13343,12 +13491,30 @@ def validate_change(change):
             print(f"validate: {change} is not a live change under openspec/changes/", file=sys.stderr)
         return 2
     fails, notes, left_out, issues = [], [], [], []
+    reachable = False
     try:
         _tasks, issues, diagnostics, _warnings = mapping_audit(with_warnings=False)
+        reachable = True
         blocking, left_out = scoped_mapping_selection(diagnostics, target=change)
         fails.extend(diagnostic.message for diagnostic in blocking)
     except Exception as exc:
         fails.append(str(exc))
+    # `Depends on:` from the files alone (beads-owned-status Decision 7); a Bead ID only
+    # when the tracker answered.
+    try:
+        known, _duplicates = task_map(ROOT, include_archived=True)
+        blocks = _PLAN_RECORDS.task_blocks((live / "tasks.md").read_text()) if (live / "tasks.md").is_file() else {}
+        dependency_fails, bead_ids = _PLAN_RECORDS.dependency_findings(change, blocks, set(known))
+        fails.extend(dependency_fails)
+        if reachable:
+            present = {str(issue_id(issue)) for issue in issues}
+            fails.extend(f"depends on: {change}: {task} names {bead}, which is no Bead in the tracker"
+                         for task, named in bead_ids.items() for bead in named if bead not in present)
+        elif bead_ids:
+            notes.append("depends on: Bead IDs not checked, the tracker did not answer: "
+                         + ", ".join(sorted({bead for named in bead_ids.values() for bead in named})))
+    except (OSError, ValueError) as exc:
+        notes.append(f"depends on check unavailable: {exc}")
     only = {change}
     try:
         refusals, task_notes = task_format_findings(issues, only_changes=only)

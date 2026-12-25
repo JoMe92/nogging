@@ -24,8 +24,12 @@ traceability without satisfying a task checkbox. Plain unmapped Beads are
 valid. Conflicting or incomplete labels remain explicit diagnostics; Nogging
 never repairs them by selecting an arbitrary label or deleting history.
 
-Labels are used because Beads does not provide arbitrary per-issue custom
-fields. An execution agent adds a note before closing a Bead listing every Git
+The change epic carries `openspec:epic` and exactly one `openspec:change:<change-id>`
+label, with no task label; it satisfies no task and archive readiness ignores it.
+Labels carry the mapping; the plan's text goes into Beads' own fields: `materialize`
+gives each task Bead a description, acceptance criteria, a spec id, a design pointer and
+the epic as parent ([operating model](operating-model.md#task-format-and-bead-fields)).
+An execution agent adds a note before closing a Bead listing every Git
 commit SHA of the Bead and the validation evidence. A material discovery is
 recorded on the active Bead with the native `discovery` label plus a required
 human-readable note
