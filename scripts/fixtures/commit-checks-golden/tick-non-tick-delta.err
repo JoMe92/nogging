@@ -1,1 +1,1 @@
-task-tick-check: refused: the staged OpenSpec change is more than one modified file: M openspec/changes/fix/design.md, M openspec/changes/fix/tasks.md; nothing was committed and the index is untouched
+task-tick-check: refused: task status lives in Beads (`bd show <id>`), so no commit ticks a task row and an execution commit carries no openspec/ change; unstage it and commit the rest: `git restore --staged -- openspec/changes/fix/design.md`; `git restore --staged -- openspec/changes/fix/tasks.md`; nothing was committed and the index is untouched

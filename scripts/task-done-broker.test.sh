@@ -84,103 +84,47 @@ print(json.dumps([{'id': bid, 'status': 'open' if bid == 'SPEC-open' else 'close
     socket_dir.mkdir()
     address = socket_dir / 'b'
     assert len(str(address).encode()) < 108, f'Unix socket path too long: {address}'
-    # An old pre-update broker refuses: one request, a relaunch instruction,
-    # a non-zero exit and nothing ticked (no second request, no local fallback).
-    old_server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    old_server.bind(str(address))
-    old_server.listen(1)
-    old_requests = []
 
-    def serve_old():
-        connection, _ = old_server.accept()
-        with connection:
-            raw = b''
-            while chunk := connection.recv(4096):
-                raw += chunk
-            old_requests.append(json.loads(raw))
-            connection.sendall(json.dumps({'ok': False, 'error': 'broker accepts only one closed Bead identifier'}).encode())
+    def tree_and_index(where):
+        files = {p.relative_to(where).as_posix(): p.read_bytes() for p in sorted(where.rglob('*'))
+                 if p.is_file() and '.git' not in p.relative_to(where).parts[:1]}
+        index = subprocess.run(['git', '-C', str(where), 'ls-files', '-s'], check=True, capture_output=True,
+                               text=True, env=env).stdout
+        return files, index
 
-    old_worker = threading.Thread(target=serve_old)
-    old_worker.start()
-    old_env = {**env, 'NOGGING_ROOT': str(main), 'NOGG_TASK_DONE_SOCKET': str(address)}
-    old_result = subprocess.run([str(source / 'scripts/nogg'), 'task-done', 'SPEC-proof'],
-                                cwd=checkout, env=old_env, text=True, capture_output=True, timeout=15)
-    old_worker.join(timeout=15)
-    old_server.close()
-    address.unlink()
-    assert old_result.returncode != 0, (old_result.stdout, old_result.stderr)
-    assert 'predates checkout-aware ticks; relaunch the session' in old_result.stderr + old_result.stdout, old_result
-    assert old_requests == [{'bead_id': 'SPEC-proof', 'checkout': str(checkout)}], old_requests
-    assert '- [ ] TASK-PROOF-001' in (checkout / 'openspec/changes/proof/tasks.md').read_text(), 'an old broker ticked a task'
-    assert '- [ ] TASK-PROOF-001' in task_file.read_text(), 'an old broker ticked the launch checkout'
-
+    # beads-owned-status, Decision 2: task-done sends no broker request. A broker listens on
+    # the session's socket and is never contacted; task-done checks the closure against the
+    # plan of NOGGING_ROOT (the launch checkout here) and writes nothing in either checkout.
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     server.bind(str(address))
     server.listen(1)
-    request_seen = {}
-    response_seen = {}
-
-    def serve_one():
+    server.settimeout(0.5)
+    before, launch = tree_and_index(checkout), tree_and_index(main)
+    result = subprocess.run([str(source / 'scripts/nogg'), 'task-done', 'SPEC-proof'], cwd=checkout,
+                            env={**env, 'NOGGING_ROOT': str(main), 'NOGG_TASK_DONE_SOCKET': str(address)},
+                            text=True, capture_output=True, timeout=15)
+    try:
         connection, _ = server.accept()
-        with connection:
-            raw = b''
-            while chunk := connection.recv(4096):
-                raw += chunk
-            request_seen.update(json.loads(raw))
-            response_seen.update(broker.handle_task_done_request(bridge, request_seen, repository))
-            connection.sendall(json.dumps(response_seen).encode())
-
-    worker = threading.Thread(target=serve_one)
-    worker.start()
-    client_env = {**env, 'NOGGING_ROOT': str(main), 'NOGG_TASK_DONE_SOCKET': str(address)}
-    result = subprocess.run([str(source / 'scripts/nogg'), 'task-done', 'SPEC-proof'],
-                            cwd=checkout, env=client_env, text=True,
-                            capture_output=True, timeout=15)
-    worker.join(timeout=15)
+    except socket.timeout:
+        connection = None
+    else:
+        connection.close()
     server.close()
-    assert not worker.is_alive(), 'broker handler did not finish'
+    address.unlink()
+    assert connection is None, 'task-done opened the broker socket'
     assert result.returncode == 0, (result.stdout, result.stderr)
-    assert request_seen == {'bead_id': 'SPEC-proof', 'checkout': str(checkout)}
-    assert response_seen.get('ok'), response_seen
-    assert '- [x] TASK-PROOF-001' in (checkout / 'openspec/changes/proof/tasks.md').read_text()
-    assert '- [ ] TASK-PROOF-001' in task_file.read_text(), 'broker ticked launch checkout'
-    # repair-lead-completion §1: the broker also stages exactly the tick in the
-    # caller's index and records its proof, bound to that checkout and base.
-    assert response_seen.get('tick_proof') == bridge.TASK_TICK_PROOF_VERSION, response_seen
-    assert 'staged and verified' in result.stdout, result.stdout
-    staged_names = subprocess.run(['git', '-C', str(checkout), 'diff', '--cached', '--name-only'], check=True,
-                                  capture_output=True, text=True, env=env).stdout
-    assert staged_names == 'openspec/changes/proof/tasks.md\n', staged_names
-    proof = json.loads((main / '.nogging/state/task-ticks/SPEC-proof.json').read_text())
-    head = subprocess.run(['git', '-C', str(checkout), 'rev-parse', 'HEAD'], check=True,
-                          capture_output=True, text=True, env=env).stdout.strip()
-    assert (proof['checkout'], proof['base'], proof['task']) == (str(checkout), head, 'TASK-PROOF-001'), proof
-    subprocess.run(['git', '-C', str(checkout), 'reset', '-q'], check=True, env=env)
-    (checkout / 'openspec/changes/proof/tasks.md').write_text('- [ ] TASK-PROOF-001 tick a closed task\n')
-    (main / '.nogging/state/task-ticks/SPEC-proof.json').unlink()
+    assert 'status lives in Beads; nothing to tick' in result.stdout, result.stdout
+    assert tree_and_index(checkout) == before, 'task-done changed the caller checkout'
+    assert tree_and_index(main) == launch, 'task-done changed the launch checkout'
+    assert not (main / '.nogging/state/task-ticks').exists(), 'task-done wrote a tick record'
 
-    # A broker from before verified ticks writes the checkbox but neither stages
-    # nor records it: the requester says so and asks for a relaunch.
-    address.unlink()
-    unverified = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    unverified.bind(str(address))
-    unverified.listen(1)
-    def serve_unverified():
-        connection, _ = unverified.accept()
-        with connection:
-            while connection.recv(4096):
-                pass
-            connection.sendall(json.dumps({'ok': True, 'output':
-                'task-done: ticked TASK-PROOF-001 in openspec/changes/proof/tasks.md\n'}).encode())
-    unverified_worker = threading.Thread(target=serve_unverified)
-    unverified_worker.start()
-    stale = subprocess.run([str(source / 'scripts/nogg'), 'task-done', 'SPEC-proof'], cwd=checkout, env=client_env,
-                           text=True, capture_output=True, timeout=15)
-    unverified_worker.join(timeout=15)
-    unverified.close()
-    address.unlink()
-    assert stale.returncode != 0 and 'predates verified ticks' in stale.stderr, (stale.stdout, stale.stderr)
-    (checkout / 'openspec/changes/proof/tasks.md').write_text('- [x] TASK-PROOF-001 tick a closed task\n')
+    # The broker itself is unchanged (Decision 10): its task-done request runs the same
+    # check in the caller's checkout, and nothing is ticked or staged there.
+    before = tree_and_index(checkout)
+    response = broker.handle_task_done_request(bridge, {'bead_id': 'SPEC-proof', 'checkout': str(checkout)},
+                                               repository)
+    assert response.get('ok') and 'nothing to tick' in response.get('output', ''), response
+    assert tree_and_index(checkout) == before, 'the broker request changed the caller checkout'
 
     def refused(request, phrase):
         response = broker.handle_task_done_request(bridge, request, repository)
@@ -197,7 +141,7 @@ print(json.dumps([{'id': bid, 'status': 'open' if bid == 'SPEC-open' else 'close
     # Exercise the same completion contract directly and through the broker.
     checked = checkout / 'openspec/changes/proof/tasks.md'
     snapshot = checked.read_bytes()
-    for bid, expected in [('SPEC-standalone', None), ('SPEC-followup', None),
+    for bid, expected in [('SPEC-proof', None), ('SPEC-standalone', None), ('SPEC-followup', None),
                           ('SPEC-missing', 'no such Bead'), ('SPEC-open', 'not closed'),
                           ('SPEC-unreadable', 'unreadable tracker'),
                           ('SPEC-badlabels', 'unreadable OpenSpec labels'),
@@ -268,6 +212,7 @@ print(json.dumps([{'id': bid, 'status': 'open' if bid == 'SPEC-open' else 'close
     contract = subprocess.run([str(source / 'scripts/openspec-sandbox'), '--contract'],
                               check=True, capture_output=True, text=True, env=env)
     assert {'checkout-task-broker', 'verified-task-tick'} <= set(json.loads(contract.stdout)['features'])
-    print('task-done broker: caller checkout is ticked; malformed, unregistered, and foreign paths are refused; '
-          'a fast-lane Bead finishes with nothing to tick only while the ceremony switch is on')
+    print('task-done broker: task-done opens no broker socket and changes no checkout; malformed, unregistered, '
+          'and foreign broker requests are refused; a fast-lane Bead finishes with nothing to tick only while the '
+          'ceremony switch is on')
 PY

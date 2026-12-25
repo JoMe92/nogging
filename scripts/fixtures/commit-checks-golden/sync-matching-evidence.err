@@ -1,1 +1,1 @@
-writer-check: the sync writer is verified for this checkout
+writer-check: refused: the sync writer is retired: `nogg sync` writes nothing under openspec/ and makes no commit, because task status lives in Beads; nothing was committed and the index is untouched

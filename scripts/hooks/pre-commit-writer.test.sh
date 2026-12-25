@@ -2,9 +2,10 @@
 # Writer authority at commit time (protect-consumer-workflows TASK-CCW-002,
 # design §2). A disposable consumer checkout installs the shipped hooks with
 # scripts/install-hooks; a NOGGING_WRITER claim then commits plan changes only
-# with live planning ownership of the committing checkout, or from inside a
-# running `nogg sync` with exactly the evidence it generated. Every refusal
-# leaves the index as it was.
+# with live planning ownership of the committing checkout, or as the very first
+# install scaffold. A `sync` claim is refused, a sync record included: sync writes
+# nothing under openspec/ and makes no commit (beads-owned-status, Decision 2).
+# Every refusal leaves the index as it was.
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 source "$root/scripts/lib/test-env.sh"
@@ -24,6 +25,7 @@ base_env = {k: v for k, v in os.environ.items()
 base_env.update({"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
                  "GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.invalid"})
 checks = 0
+RULE = "only a planning commit by the planning lock's owner may modify openspec/"
 
 def ok(cond, desc, detail=""):
     global checks
@@ -105,7 +107,7 @@ with tempfile.TemporaryDirectory(prefix="nogg writer ") as tmp:
         before, head = index(checkout), git(checkout, "rev-parse", "HEAD").stdout
         result = git(checkout, "commit", "-qm", message, check=False, env=env)
         ok(result.returncode != 0 and phrase in result.stderr, f"{desc} is refused", result.stderr)
-        ok("only planning or sync commits may modify openspec/" in result.stderr, f"{desc}: the hook names the rule")
+        ok(RULE in result.stderr, f"{desc}: the hook names the rule")
         ok(index(checkout) == before and git(checkout, "rev-parse", "HEAD").stdout == head,
            f"{desc}: nothing was committed and the index is untouched")
 
@@ -117,9 +119,8 @@ with tempfile.TemporaryDirectory(prefix="nogg writer ") as tmp:
     # Small: a writer string with nothing behind it.
     stage_plan(plan, "# Design\nrevised\n")
     attempt(plan, "a planning claim behind the closed boundary", "the read-only sentinel is present", planning)
-    attempt(plan, "a sync claim with no sync running", "has no running sync operation for this checkout",
-            {"NOGGING_WRITER": "sync"})
-    attempt(plan, "no writer claim at all", "no single task-done tick is recorded")
+    attempt(plan, "a sync claim", "The sync writer is retired", {"NOGGING_WRITER": "sync"})
+    attempt(plan, "no writer claim at all", "Task status lives in Beads")
 
     # Medium: direct (unsupervised) planning in the planning worktree.
     begun = nogg(plan, "plan-begin", "--owner", "fixture-planner")
@@ -157,19 +158,22 @@ with tempfile.TemporaryDirectory(prefix="nogg writer ") as tmp:
                   "-m", "Nogging-Writer: planning", check=False)
     ok(trailer.returncode == 0, "commit-msg keeps accepting the history trailer without a Bead", trailer.stderr)
 
-    # Planning and sync contend: a fresh planning lock makes sync skip before
-    # it writes, and the lead's task-done tick still commits through the hook.
+    # Planning and sync contend: a fresh planning lock makes sync skip, and the lead
+    # finishes its Bead with no openspec/ change while a planning claim stays stray.
     skipped = nogg(lead, "sync")
     ok(skipped.returncode == 0 and "planning session active" in skipped.stdout,
        "sync skips while planning holds the lock", skipped.stdout + skipped.stderr)
     ok(not (lead / "openspec/changes/fix/execution-log.md").exists(), "the skipped sync wrote nothing")
     (lead / "code.py").write_text("value = 1\n")
     git(lead, "add", "code.py")
+    before = index(lead)
     tick = nogg(lead, "task-done", "SPEC-one")
-    ok(tick.returncode == 0 and "staged and verified" in tick.stdout, "task-done stages the verified tick", tick.stderr)
+    ok(tick.returncode == 0 and "status lives in Beads; nothing to tick" in tick.stdout and index(lead) == before,
+       "task-done stages nothing", tick.stdout + tick.stderr)
     stray = git(lead, "commit", "-qm", "feat(fix): finish [SPEC-one]", check=False, env=planning)
-    ok(stray.returncode == 0 and "writer-check: refused" in stray.stderr,
-       "a stray planning claim grants nothing yet keeps the verified tick", stray.stderr)
+    ok(stray.returncode == 0 and "writer-check" not in stray.stderr
+       and git(lead, "diff", "--name-only", "HEAD~1", "HEAD", "--", "openspec").stdout == "",
+       "a commit without a plan change needs no writer, and a stray planning claim adds nothing", stray.stderr)
     ok(nogg(plan, "plan-end").returncode == 0, "direct plan-end closes the boundary")
     stage_plan(plan, "# Design\nafter plan-end\n")
     attempt(plan, "a planning claim after plan-end", "the read-only sentinel is present", planning)
@@ -228,31 +232,28 @@ with tempfile.TemporaryDirectory(prefix="nogg writer ") as tmp:
     ended = nogg(plan, "plan-end", env=owner)
     ok(ended.returncode == 0, "supervised plan-end closes the boundary", ended.stdout + ended.stderr)
 
-    # Medium: a real sync commits its generated evidence through the hook.
+    # Medium: sync with a closed Bead writes nothing, makes no commit, and leaves the
+    # staged work of the checkout alone.
     git(lead, "reset", "-q", "--hard", "HEAD~1")
     ok(b"- [ ] TASK-FIX-001" in (lead / "openspec/changes/fix/tasks.md").read_bytes(), "the lead's task is unticked")
     (lead / "code.py").write_text("value = 2\n")
     git(lead, "add", "code.py")
-    mixed = nogg(lead, "sync")
-    ok(mixed.returncode != 0 and "staged beyond the generated evidence: code.py" in mixed.stdout + mixed.stderr,
-       "sync refuses to commit work it did not generate", mixed.stdout + mixed.stderr)
-    ok(git(lead, "log", "-1", "--format=%s").stdout.strip() == "chore: seed [SPEC-seed]", "nothing was committed")
-    state = main / ".nogging/state/sync-commits"
-    ok(not any(state.glob("*.json")) if state.exists() else True, "the refused sync leaves no record behind")
-    clean(lead)
-    stage_plan(lead, "# Design\nmixed\n")
-    mixed = nogg(lead, "sync")
-    ok(mixed.returncode != 0 and f"staged beyond the generated evidence: {design}" in mixed.stdout + mixed.stderr,
-       "sync refuses a plan edit beside its evidence", mixed.stdout + mixed.stderr)
-    clean(lead)
+    before, head = index(lead), git(lead, "rev-parse", "HEAD").stdout
     synced = nogg(lead, "sync")
-    ok(synced.returncode == 0 and "synced 2 file(s)" in synced.stdout, "a valid sync commits", synced.stdout + synced.stderr)
-    show = git(lead, "show", "--stat", "--format=%an %s", "HEAD").stdout
-    ok(show.startswith("Sync chore(sync): mirror Beads execution evidence") and "execution-log.md" in show
-       and "tasks.md" in show and "code.py" not in show, "the sync commit holds only its evidence", show)
-    ok(not any(state.glob("*.json")), "a committed sync drops its record")
+    ok(synced.returncode == 0 and "sync writes nothing under openspec/" in synced.stdout, "sync runs",
+       synced.stdout + synced.stderr)
+    ok(git(lead, "rev-parse", "HEAD").stdout == head and index(lead) == before
+       and git(lead, "status", "--porcelain", "--", "openspec").stdout == "",
+       "sync makes no commit, stages nothing and changes no openspec/ file")
+    ok(not (lead / "openspec/changes/fix/execution-log.md").exists(), "sync writes no execution log")
+    ok(json.loads((lead / ".nogging/state/last-success.json").read_text()).get("branch") == "feat/fix",
+       "sync records its last success")
+    state = main / ".nogging/state/sync-commits"
+    ok(not state.exists() or not any(state.glob("*.json")), "sync writes no sync commit record")
+    clean(lead)
 
-    # Detached evidence: a sync record outside its sync run proves nothing.
+    # A sync record, as an older sync wrote it, admits nothing: from this process, from a
+    # finished run or for another checkout.
     log = lead / "openspec/changes/fix/execution-log.md"
     def forge(paths, pid=None, checkout=lead):
         bridge_env = {**base_env, "NOGGING_ROOT": str(lead)}
@@ -275,22 +276,21 @@ with tempfile.TemporaryDirectory(prefix="nogg writer ") as tmp:
             "created_at": dt.datetime.now(dt.timezone.utc).isoformat()}))
         return target
     rel = "openspec/changes/fix/execution-log.md"
-    log.write_text(log.read_text() + "\nforged entry\n")
+    log.write_text("# Execution log\n\nforged entry\n")
     git(lead, "add", rel)
     sync = {"NOGGING_WRITER": "sync"}
-    record = forge([rel])
-    attempt(lead, "a sync record held by a process that is not nogg sync", "is not the recorded `nogg sync` run",
-            sync, message="chore(sync): mirror Beads execution evidence")
     dead = subprocess.Popen(["true"]); dead.wait()
-    record = forge([rel], pid=dead.pid)
-    attempt(lead, "a sync record left by a finished run", "not committing from inside the sync operation",
-            sync, message="chore(sync): mirror Beads execution evidence")
-    record.unlink()
-    record = forge([rel], checkout=main)
-    attempt(lead, "a sync record of another checkout", "has no running sync operation for this checkout",
-            sync, message="chore(sync): mirror Beads execution evidence")
-    record.unlink()
+    for desc, pid, checkout in (("a sync record held by this process", None, lead),
+                                ("a sync record left by a finished run", dead.pid, lead),
+                                ("a sync record of another checkout", None, main)):
+        record = forge([rel], pid=pid, checkout=checkout)
+        attempt(lead, desc, "The sync writer is retired", sync, message="chore(sync): mirror Beads execution evidence")
+        direct = nogg(lead, "writer-check", "sync")
+        ok(direct.returncode == 1 and "writer-check: refused: the sync writer is retired" in direct.stderr,
+           f"{desc}: writer-check refuses the sync claim", direct.stderr)
+        record.unlink()
     git(lead, "reset", "-q"); git(lead, "checkout", "-q", "--", ".")
+    log.unlink(missing_ok=True)
 
 # Small: the install classifier (t3-foundation, Decision 8) admits only the two scaffold additions.
 sys.path.insert(0, str(source / "scripts/lib"))
@@ -338,7 +338,7 @@ with tempfile.TemporaryDirectory(prefix="nogg install ") as tmp:
         ok(index(fresh) == before and git(fresh, "rev-parse", "HEAD").stdout == head,
            f"{desc}: nothing was committed and the index is untouched")
     scaffold("config.yaml", "project.md")
-    refused("a scaffold commit with no writer claim", {}, "only planning or sync commits may modify openspec/")
+    refused("a scaffold commit with no writer claim", {}, RULE)
     refused("a planning claim with no planning lock", planning, "the read-only sentinel is present")
     (fresh / "openspec/changes").mkdir()
     (fresh / "openspec/changes/x.md").write_text("x\n")

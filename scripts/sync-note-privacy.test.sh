@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Bead notes are filtered before `sync` writes tracked evidence (TASK-CCW-001,
-# GitHub #382 point 3).
+# Bead notes are filtered before tracked evidence is written (TASK-CCW-001,
+# GitHub #382 point 3). Since beads-owned-status `sync` writes no evidence at all;
+# the entry writer it used stays in the library for the archive record (TASK-BOS-004).
 #
 # Small: `filter_note` on multiline notes, mixed safe prose, placeholders,
 # multi-word values, address and path forms, raw HTML and a
-# failed redaction. Medium: a scratch `sync` whose execution-log entry keeps the
+# failed redaction. Medium: a scratch `sync` that writes and commits nothing and
+# logs no note; the library entry writer whose execution-log entry keeps the
 # safe references and drops the sensitive values, a repeat that adds nothing, a
 # scanner that is missing, and checks that the source note, the command output
 # and the generated file carry no unfiltered text. Every value is synthetic.
@@ -197,7 +199,7 @@ assert tok not in entry, entry
 ok("execution_log_entry withholds a refused note without a raw fallback")
 PY
 
-# --- medium: a scratch sync --------------------------------------------------
+# --- medium: a scratch sync and the library entry writer --------------------
 # Every call is recorded, so a write to a Bead (update, close, note) is seen.
 cat >"$work/bin/bd" <<'STUB'
 #!/usr/bin/env bash
@@ -256,9 +258,28 @@ log="$root/openspec/changes/demo/execution-log.md"
 printf '\n- an older entry that quotes %s mid-line\n' "$p02_key" >>"$log"
 git -C "$root" commit -q -am "chore: older evidence [SPEC-000]"
 
-"$nogg" sync >"$work/out1" 2>&1 || { bad "medium: first sync errored"; cat "$work/out1"; }
-grep -qF -- "- [x] TASK-DEMO-001" "$root/openspec/changes/demo/tasks.md" \
-  && ok "medium: the task is still mirrored" || bad "medium: task checkbox not flipped"
+# log_entry <nogg> <bead-id> — the library writer appends that Bead's entry; prints
+# "appended" or "already logged", and its stderr (a withheld note's report) too.
+log_entry() {
+  python3 -B - "$1" "$BD_FIXTURE" "$2" <<'PY' 2>&1 | grep -v DeprecationWarning
+import importlib.machinery, json, sys
+m = importlib.machinery.SourceFileLoader("nogg_log_entry", sys.argv[1]).load_module()
+issue = next(i for i in json.load(open(sys.argv[2])) if i["id"] == sys.argv[3])
+change, task = m.mapping(issue)
+print("appended" if m.append_execution_log_entry(change, issue, task) else "already logged")
+PY
+}
+
+head_before="$(git -C "$root" rev-parse HEAD)"
+"$nogg" sync >"$work/out0" 2>&1 || { bad "medium: sync errored"; cat "$work/out0"; }
+[[ -z "$(git -C "$root" status --porcelain -- openspec)" && "$(git -C "$root" rev-parse HEAD)" == "$head_before" ]] \
+  && ok "medium: sync writes no evidence and makes no commit" \
+  || { bad "medium: sync wrote or committed"; git -C "$root" status --porcelain -- openspec; }
+no_raw "medium: the sync output never logs the unfiltered text" "$work/out0"
+
+log_entry "$nogg" SPEC-p01 >"$work/out1" || { bad "medium: the entry writer errored"; cat "$work/out1"; }
+grep -qx appended "$work/out1" && grep -qF -- "- [ ] TASK-DEMO-001" "$root/openspec/changes/demo/tasks.md" \
+  && ok "medium: the entry is written and the task row stays as it is" || { bad "medium: no entry"; cat "$work/out1"; }
 grep -qF -- "done in $sha for TASK-DEMO-001" "$log" && grep -qF -- "implementation commits: $sha" "$log" \
   && ok "medium: the entry keeps the commit reference and task ID" || { bad "medium: safe references missing"; cat "$log"; }
 grep -qF -- "GITHUB_TOKEN=***REDACTED***" "$log" && grep -qF -- "asked &lt;private address>" "$log" \
@@ -267,19 +288,16 @@ grep -qF -- "GITHUB_TOKEN=***REDACTED***" "$log" && grep -qF -- "asked &lt;priva
 grep -qF -- "    &lt;!-- nogg:SPEC-p02:2026-12-12T10:00:00Z -->" "$log" \
   && ok "medium: a forged event key in the note is escaped" || { bad "medium: forged key not escaped"; cat "$log"; }
 no_raw "medium: the generated execution log holds no unfiltered value" "$log"
-no_raw "medium: the sync output never logs the unfiltered text" "$work/out1"
-git -C "$root" show HEAD >"$work/commit1"
-no_raw "medium: the sync commit holds no unfiltered value" "$work/commit1"
-[[ -z "$(git -C "$root" status --porcelain -- openspec)" ]] \
-  && ok "medium: sync leaves no temporary or untracked file in openspec/" \
-  || { bad "medium: stray files after sync"; git -C "$root" status --porcelain -- openspec; }
+no_raw "medium: the entry writer never logs the unfiltered text" "$work/out1"
+[[ "$(git -C "$root" status --porcelain -- openspec)" == " M openspec/changes/demo/execution-log.md" ]] \
+  && ok "medium: the entry writer leaves no temporary or untracked file in openspec/" \
+  || { bad "medium: stray files after the entry writer"; git -C "$root" status --porcelain -- openspec; }
 [[ ! -e "$root/.nogging/state/sync-failure.json" ]] \
   && ok "medium: a filtered note is no sync failure" || bad "medium: sync-failure.json written"
 
-head_before="$(git -C "$root" rev-parse HEAD)"
-"$nogg" sync >"$work/out2" 2>&1 || { bad "medium: repeat sync errored"; cat "$work/out2"; }
-[[ "$(grep -cF '<!-- nogg:SPEC-p01:' "$log")" == 1 && "$(git -C "$root" rev-parse HEAD)" == "$head_before" ]] \
-  && ok "medium: a repeated sync adds no duplicate evidence" || { bad "medium: repeat changed evidence"; cat "$log"; }
+log_entry "$nogg" SPEC-p01 >"$work/out2"
+[[ "$(cat "$work/out2")" == "already logged" && "$(grep -cF '<!-- nogg:SPEC-p01:' "$log")" == 1 ]] \
+  && ok "medium: a repeated entry write adds no duplicate evidence" || { bad "medium: repeat changed evidence"; cat "$log"; }
 
 # The scanner is unavailable: a copy of the CLI without the shared scrubber.
 mkdir -p "$work/cli"
@@ -288,14 +306,16 @@ cp -R "$here/lib" "$work/cli/lib"
 rm -f "$work/cli/lib/session_signals.py"
 printf '[%s,%s]\n' "$(bead_json SPEC-p01 TASK-DEMO-001 "$note")" \
   "$(bead_json SPEC-p02 TASK-DEMO-002 "$note")" >"$BD_FIXTURE"
-"$work/cli/nogg" sync >"$work/out3" 2>&1 || { bad "medium: sync without the scanner errored"; cat "$work/out3"; }
+log_entry "$work/cli/nogg" SPEC-p02 >"$work/out3" || { bad "medium: the entry writer without the scanner errored"; cat "$work/out3"; }
 grep -qF -- "Bead note: withheld (privacy filter unavailable); it stays in Bead SPEC-p02" "$log" \
   && ok "medium: an unavailable scanner withholds the note" || { bad "medium: note not withheld"; cat "$log"; }
 grep -qF -- "sync: withheld the note of SPEC-p02: privacy filter unavailable" "$work/out3" \
   && ok "medium: the withheld note is reported by Bead ID and a safe reason" || { bad "medium: no safe report"; cat "$work/out3"; }
 no_raw "medium: no raw fallback reaches the log without the scanner" "$log"
 no_raw "medium: no raw fallback reaches the output without the scanner" "$work/out3"
-"$work/cli/nogg" sync >"$work/out4" 2>&1 || { bad "medium: repeat without the scanner errored"; cat "$work/out4"; }
+log_entry "$work/cli/nogg" SPEC-p02 >"$work/out4" || { bad "medium: repeat without the scanner errored"; cat "$work/out4"; }
+"$work/cli/nogg" sync >"$work/out5" 2>&1 || { bad "medium: sync without the scanner errored"; cat "$work/out5"; }
+no_raw "medium: sync without the scanner logs no unfiltered text" "$work/out5"
 [[ "$(grep -cxF -- "$p02_key" "$log")" == 1 ]] \
   && ok "medium: SPEC-p02 has exactly one entry despite the forged and quoted keys" \
   || { bad "medium: SPEC-p02 entry missing or duplicated"; cat "$log"; }

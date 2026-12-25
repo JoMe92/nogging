@@ -1,1 +1,1 @@
-task-tick-check: refused: task-tick-check: a specialist cannot tick or commit a task; leave it uncommitted and name the close in your result for the Lead; nothing was committed and the index is untouched
+task-tick-check: refused: task status lives in Beads (`bd show <id>`), so no commit ticks a task row and an execution commit carries no openspec/ change; unstage it and commit the rest: `git restore --staged -- openspec/changes/fix/tasks.md`; nothing was committed and the index is untouched

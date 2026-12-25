@@ -37,8 +37,8 @@ Every row needs a note; a `fail` or `skipped` note must say why.
 | 9 | [M] | Materialize the example's Beads | | |
 | 10 | [A] | Execute a task with specialist delegation | | |
 | 11 | [M] | Close the planning session | | |
-| 12 | [M] | Simulate the closure and run the mechanical sync | | |
-| 13 | [M] | Assert sync idempotency | | |
+| 12 | [M] | Simulate the closure: closing a Bead changes no plan file | | |
+| 13 | [M] | A second sync changes nothing either | | |
 | 14 | [A] | Review discoveries | | |
 | 15 | [M] | `doctor` and `audit` are clean | | |
 | 16 | [M] | Tear down | | |

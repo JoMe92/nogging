@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # `nogg worktree adopt` (t3-foundation TASK-T3F-002, design Decision 2). In a
 # disposable repository with the shipped hooks: a `git worktree add` worktree
-# adopted with --bead finishes its task through task-done and the pre-commit
-# hook; a worktree under a fake `.t3/worktrees/` path adopted with --plan runs
+# adopted with --bead finishes its Bead through task-done and the pre-commit hook,
+# with no openspec/ change; a worktree under a fake `.t3/worktrees/` path adopted with --plan runs
 # plan-begin/plan-end; adopt refuses the main checkout, another repository, a
 # bare repository and a second record; recover lists an unrecorded worktree;
 # cleanup keeps the t3 directory, removes the git one, and refuses a dirty or
@@ -163,12 +163,13 @@ with tempfile.TemporaryDirectory(prefix="nogg adopt ") as tmp:
     git(plain, "add", "code.py")
     (work / "closed").write_text("")
     tick = nogg(plain, "task-done", "SPEC-one")
-    ok(tick.returncode == 0 and "staged and verified" in tick.stdout,
-       "task-done ticks and stages in the adopted worktree", tick.stdout + tick.stderr)
+    ok(tick.returncode == 0 and "status lives in Beads; nothing to tick" in tick.stdout
+       and git(plain, "diff", "--cached", "--name-only").stdout == "code.py\n",
+       "task-done checks the closure in the adopted worktree and stages nothing", tick.stdout + tick.stderr)
     committed = git(plain, "commit", "-qm", "feat(fix): finish [SPEC-one]", check=False)
-    ok(committed.returncode == 0, "the pre-commit hook accepts the tick", committed.stderr)
-    ok("- [x] TASK-FIX-001" in git(plain, "show", "HEAD:openspec/changes/fix/tasks.md").stdout,
-       "the committed task row is ticked")
+    ok(committed.returncode == 0, "the pre-commit hook accepts the work", committed.stderr)
+    ok(git(plain, "diff", "--name-only", "HEAD~1", "HEAD", "--", "openspec").stdout == "",
+       "the commit changes nothing under openspec/")
 
     # A worktree under .t3/worktrees/ adopted with --plan runs plan-begin and plan-end.
     adopted = nogg(main, "worktree", "adopt", str(t3), "--plan", "t3a", "t3-foundation")

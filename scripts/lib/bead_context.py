@@ -428,7 +428,8 @@ def parse_time(value):
 
 def tick_only(diff_text):
     """True when a `git show -U0` diff only flips `- [ ]` task lines to `- [x]` in
-    `tasks.md` files: `task-done` and `sync` tick, they do not plan."""
+    `tasks.md` files: the ticks an older `task-done` and `sync` committed, which do not
+    plan (since beads-owned-status no command ticks a live row)."""
     removed, added, files = [], [], []
     for line in diff_text.splitlines():
         if line.startswith("+++ ") or line.startswith("--- "):

@@ -166,23 +166,24 @@ no network. That subset also runs in the `checks` CI job.
   round-trip — matching the operating model, where execution and the
   timer-driven sync run only after `plan-end`.
 
-### 12. Simulate the closure and run the mechanical sync — [M]
+### 12. Simulate the closure: closing a Bead changes no plan file — [M]
 
 - **Prerequisite:** step 11; a change branch checked out
   (`git checkout -b change/acceptance-example`).
 - **Do:** close `TASK-ACCEPTX-001`'s Bead (`bd close <id>`, or the stub in
-  `--mechanical`), then `( cd "$target" && ./scripts/nogg sync )`.
-- **Expected:** the first sync flips **exactly one** `- [ ]` → `- [x]`
-  (`TASK-ACCEPTX-001`) in the example's `tasks.md`, appends **exactly one**
-  `execution-log.md` entry keyed to that closure, and makes one
-  `chore(sync): mirror Beads execution evidence` commit.
+  `--mechanical`), then `( cd "$target" && ./scripts/nogg task-done <id> )` and
+  `( cd "$target" && ./scripts/nogg sync )`.
+- **Expected:** `task-done` prints `status lives in Beads; nothing to tick`; sync
+  prints `sync: no changes`. Task status lives in Beads, so the example's
+  `tasks.md` keeps every box empty, no `execution-log.md` is written, nothing is
+  staged under `openspec/` and no commit is made.
 
-### 13. Assert sync idempotency — [M]
+### 13. A second sync changes nothing either — [M]
 
 - **Prerequisite:** step 12.
 - **Do:** `( cd "$target" && ./scripts/nogg sync )` again.
-- **Expected:** prints `sync: no changes`; `git diff` is empty; the
-  execution-log entry count and the checked-task count are unchanged.
+- **Expected:** prints `sync: no changes`; the example change's files are
+  unchanged and `HEAD` has not moved.
 
 ### 14. Review discoveries — [A]
 

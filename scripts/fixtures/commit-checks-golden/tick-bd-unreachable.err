@@ -1,1 +1,1 @@
-task-tick-check: refused: the Bead cannot be confirmed: [Errno 2] No such file or directory: '<work>/no-such-bd'; nothing was committed and the index is untouched
+task-tick-check: refused: task status lives in Beads (`bd show <id>`), so no commit ticks a task row and an execution commit carries no openspec/ change; unstage it and commit the rest: `git restore --staged -- openspec/changes/fix/tasks.md`; nothing was committed and the index is untouched

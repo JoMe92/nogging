@@ -5,16 +5,17 @@
 #   scripts/acceptance.sh              full run — needs a real bd + dolt backend
 #   scripts/acceptance.sh --mechanical no backend: stubs bd and dolt, asserts the
 #                                     deterministic spine (readiness gap, one
-#                                     materialize-create per task, the sync
-#                                     round-trip and its idempotency)
+#                                     materialize-create per task, a closed
+#                                     Bead that changes no plan file, twice)
 #
 # It creates a throwaway git repo, installs Nogging from this checkout
 # (node bin/cli.js init), opens a planning session in a linked planning worktree
 # as a named terminal owner, drops in the canned example change
 # (scripts/fixtures/acceptance/), commits it as the planning writer, validates,
 # materializes, ends the planning session and integrates the planning branch,
-# then on a change branch simulates the closure of the first task's Bead, syncs
-# twice, runs doctor/audit, and tears the repo down.
+# then on a change branch simulates the closure of the first task's Bead, runs
+# task-done and sync twice and checks that no plan file changed and no commit was
+# made (task status lives in Beads), runs doctor/audit, and tears the repo down.
 #
 # Covered [M] runbook steps: 1 2 3 5 7 8 9 11 12 13 15 16.
 # The [A] steps (4 real-npx install, 6 authoring, 10 delegation, 14 discovery
@@ -64,13 +65,14 @@ if [[ $mechanical -eq 1 ]]; then
   : >"$BD_CREATE_LOG"
   export BD_FIXTURE BD_CREATE_LOG
   # Same contract as scripts/nogg.test.sh: `list` prints $BD_FIXTURE,
-  # `show` returns an empty record, `create` appends its argv to $BD_CREATE_LOG.
+  # `show <id>` prints the $BD_FIXTURE records with that id, `create` appends its argv
+  # to $BD_CREATE_LOG.
   cat >"$work/bin/bd" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 case "${1:-}" in
   list)   cat "$BD_FIXTURE" ;;
-  show)   echo '[]' ;;
+  show)   python3 -c 'import json, sys; print(json.dumps([i for i in json.load(open(sys.argv[1])) if i.get("id") == sys.argv[2]]))' "$BD_FIXTURE" "${2:-}" ;;
   create) printf '%s\n' "$*" >>"${BD_CREATE_LOG:-/dev/null}"; echo "created stub issue" ;;
   version|--version) echo "bd stub (acceptance --mechanical)" ;;
   *) echo "unexpected bd call: $*" >&2; exit 1 ;;
@@ -250,15 +252,13 @@ git -C "$target" worktree remove "$plan" || die "step 11: the planning worktree 
 git -C "$target" branch -q -d "$plan_branch" || die "step 11: the integrated planning branch could not be deleted"
 
 # ===========================================================================
-# 12 [M] — simulate the closure and run the mechanical sync  (step 10 [A])
+# 12 [M] — simulate the closure: closing a Bead changes no plan file  (step 10 [A])
 # ===========================================================================
-step "[M] step 12: simulate the closure and run the mechanical sync"
-# Execution work happens on a change branch, per the operating model; the sync
-# writer refuses a protected branch (main/develop), so move off the default one.
+step "[M] step 12: simulate the closure; closing a Bead changes no plan file"
+# Execution work happens on a change branch, per the operating model.
 git -C "$target" checkout -q -b change/acceptance-example
 closed_at="2026-01-01T00:00:00Z"
-tasks_md="$target/openspec/changes/acceptance-example/tasks.md"
-log_md="$target/openspec/changes/acceptance-example/execution-log.md"
+example="openspec/changes/acceptance-example"
 if [[ $mechanical -eq 1 ]]; then
   cat >"$BD_FIXTURE" <<JSON
 [
@@ -268,6 +268,7 @@ if [[ $mechanical -eq 1 ]]; then
    "labels": ["openspec:change:acceptance-example", "openspec:task:TASK-ACCEPTX-001"]}
 ]
 JSON
+  first=SPEC-ax1
 else
   first=$(cd "$target" && bd list --json --limit 0 2>/dev/null \
     | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s||"[]");const a=j.issues||j;const m=a.find(i=>(i.labels||[]).includes("openspec:task:TASK-ACCEPTX-001"));process.stdout.write(m?(m.id||""):"")})')
@@ -275,44 +276,41 @@ else
   ( cd "$target" && bd update "$first" --claim >/dev/null 2>&1 && bd close "$first" >/dev/null 2>&1 ) \
     || die "step 12: could not close $first"
 fi
+head_before=$(git -C "$target" rev-parse HEAD)
+# The Lead's completion check passes and writes nothing ...
+if ( cd "$target" && "$sf" task-done "$first" ) >"$work/task-done.out" 2>&1; then
+  grep -q 'status lives in Beads; nothing to tick' "$work/task-done.out" \
+    || die "step 12: task-done did not report that status lives in Beads"
+else
+  die "step 12: task-done exited non-zero"
+  cat "$work/task-done.out"
+fi
+# ... and so does the mechanical sync.
 if ( cd "$target" && "$sf" sync ) >"$work/sync1.out" 2>&1; then
   note "$(cat "$work/sync1.out")"
+  grep -q 'sync: no changes' "$work/sync1.out" || die "step 12: sync reported a change"
 else
   die "step 12: first sync exited non-zero"
   cat "$work/sync1.out"
 fi
-# The first sync flips exactly one "- [ ]" -> "- [x]" ...
-checked=$(grep -c '^- \[x\] ' "$tasks_md" || true)
-[[ "$checked" == "1" ]] || die "step 12: expected exactly one checked task after sync, got $checked"
-grep -q '^- \[x\] TASK-ACCEPTX-001 ' "$tasks_md" || die "step 12: TASK-ACCEPTX-001 was not checked"
-grep -q '^- \[ \] TASK-ACCEPTX-002 ' "$tasks_md" || die "step 12: TASK-ACCEPTX-002 must stay unchecked"
-# ... and appends exactly one execution-log.md entry for the closed Bead.
-[[ -f "$log_md" ]] || die "step 12: execution-log.md was not written"
-entries=$(grep -c '^<!-- nogg:' "$log_md" || true)
-[[ "$entries" == "1" ]] || die "step 12: expected exactly one execution-log entry, got $entries"
-if [[ $mechanical -eq 1 ]]; then
-  grep -q '<!-- nogg:SPEC-ax1:' "$log_md" || die "step 12: log entry is not keyed to the closed Bead SPEC-ax1"
-fi
-grep -q 'closed for TASK-ACCEPTX-001' "$log_md" || die "step 12: log entry does not name TASK-ACCEPTX-001"
-# The mirror is a single commit.
-git -C "$target" log -1 --format=%s | grep -q '^chore(sync): mirror Beads execution evidence' \
-  || die "step 12: sync did not land the mirror commit"
+# Scope the checks to the example change: a real bd backend churns its own
+# .beads/*.jsonl export, which is not what "no plan file changed" is about.
+[[ -z "$(git -C "$target" status --porcelain -- "$example")" ]] \
+  || die "step 12: closing a Bead changed the example change's files"
+[[ -z "$(git -C "$target" diff --cached --name-only -- openspec)" ]] || die "step 12: something was staged under openspec/"
+[[ "$(git -C "$target" rev-parse HEAD)" == "$head_before" ]] || die "step 12: closing a Bead made a commit"
+[[ "$(grep -c '^- \[x\] ' "$target/$example/tasks.md" || true)" == "0" ]] || die "step 12: a task row was ticked"
+[[ ! -f "$target/$example/execution-log.md" ]] || die "step 12: an execution log was written"
 
 # ===========================================================================
-# 13 [M] — assert sync idempotency
+# 13 [M] — the second run changes nothing either
 # ===========================================================================
-step "[M] step 13: assert sync idempotency"
+step "[M] step 13: a second sync changes no plan file either"
 if ( cd "$target" && "$sf" sync ) >"$work/sync2.out" 2>&1; then
   grep -q 'sync: no changes' "$work/sync2.out" || die "step 13: second sync was not a no-op"
-  # Scope the diff check to the example change: a real bd backend churns its
-  # own .beads/*.jsonl export, which is not what "the example change files have
-  # no further modification" is about.
-  git -C "$target" diff --quiet -- openspec/changes/acceptance-example \
+  [[ -z "$(git -C "$target" status --porcelain -- "$example")" ]] \
     || die "step 13: second sync modified the example change files"
-  [[ "$(grep -c '^<!-- nogg:' "$log_md" || true)" == "1" ]] \
-    || die "step 13: execution-log entry count changed on the second sync"
-  [[ "$(grep -c '^- \[x\] ' "$tasks_md" || true)" == "1" ]] \
-    || die "step 13: checked-task count changed on the second sync"
+  [[ "$(git -C "$target" rev-parse HEAD)" == "$head_before" ]] || die "step 13: second sync made a commit"
 else
   die "step 13: second sync exited non-zero"
   cat "$work/sync2.out"

@@ -4,7 +4,8 @@
 # scripts/nogg, the other's scripts/nogg still execs the launcher but exits 99 once
 # compiled. The installed pre-commit and commit-msg hooks must accept and refuse the same
 # commits in both: a planning commit with and without a live lock, a sync commit with
-# matching and mismatching evidence, a task-done tick, a non-tick openspec/ change and a
+# matching and mismatching evidence (both refused since beads-owned-status), a commit after
+# task-done, which stages nothing, a staged tick, a non-tick openspec/ change and a
 # fast-lane commit under always-full, which starts no `bd`. The poisoned copy runs as a
 # restricted caller with a sealed cache entry planted for its scripts/nogg and a compiled
 # file planted for each check module; neither is ever run.
@@ -154,8 +155,13 @@ def scenario(main, env, bd_log):
     (main / "code.py").write_text("value = 1\n"); git(main, "add", "code.py")
     done = subprocess.run([str(source / "scripts/nogg"), "task-done", "SPEC-one"], cwd=main, capture_output=True,
                           text=True, env={**base_env, "NOGGING_ROOT": str(main), "FIXTURE_BD_LOG": bd_log})
-    ok(done.returncode == 0 and "staged and verified" in done.stdout, "task-done stages the verified tick", done.stderr)
-    record("a task-done tick", commit(main, "feat(fix): finish [SPEC-one]", env))
+    ok(done.returncode == 0 and "status lives in Beads; nothing to tick" in done.stdout
+       and git(main, "diff", "--cached", "--name-only").stdout == "code.py\n", "task-done stages nothing", done.stderr)
+    record("a commit after task-done", commit(main, "feat(fix): finish [SPEC-one]", env))
+
+    tasks = main / "openspec/changes/fix/tasks.md"
+    tasks.write_text(tasks.read_text().replace("- [ ] TASK-FIX-002", "- [x] TASK-FIX-002")); git(main, "add", "-A")
+    record("a staged tick", commit(main, "feat(fix): tick it [SPEC-two]", env))
 
     design.write_text("# Design\nnot a tick\n"); git(main, "add", "-A")
     record("a non-tick openspec change", commit(main, "feat(fix): sneak a plan edit [SPEC-one]", env))
@@ -241,8 +247,8 @@ with tempfile.TemporaryDirectory(prefix="nogg poisoned checks ") as tmp:
        "the checks write no compiled file")
     real, poisoned = outcomes["real"], outcomes["poisoned"]
     expected = {"planning without a lock": False, "planning with a live lock": True,
-                "sync with matching evidence": True, "sync with mismatching evidence": False,
-                "a task-done tick": True, "a non-tick openspec change": False,
+                "sync with matching evidence": False, "sync with mismatching evidence": False,
+                "a commit after task-done": True, "a staged tick": False, "a non-tick openspec change": False,
                 "a fast-lane commit under always-full": True}
     for (name, committed, err), (_, poisoned_committed, poisoned_err) in zip(real, poisoned):
         ok(committed == expected[name], f"real copy: {name}", err)

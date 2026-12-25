@@ -793,52 +793,28 @@ def git_blobs_at_ref(ref, names):
 def tick_task_line(path, task):
     """Flip the one unticked `- [ ] <task>` line in `path` to `- [x]`.
 
-    The single implementation of "what ticking means" for both `sync()` (via
-    its closed-Bead mirror pass) and `task-done` (a Lead's explicit, synchronous
-    call), through `tick_task_bytes`. Naturally idempotent: a line already
-    ticked by either caller is a no-op for the other, in either order, and a
-    duplicate or missing row is never ticked. Returns True if the file changed.
+    The single implementation of "what ticking means", through `tick_task_bytes`.
+    No command calls it while a change is live: task status lives in Beads
+    (beads-owned-status, Decision 2). It stays for the archive record (TASK-BOS-004).
+    Naturally idempotent: a ticked line is a no-op, and a duplicate or missing row
+    is never ticked. Returns True if the file changed.
     """
     state, updated = tick_task_bytes(path.read_bytes(), task)
     if state != "unticked": return False
     path.write_bytes(updated)
     return True
 def task_done(bead_id):
-    """`scripts/nogg task-done <bead-id>`: tick the Bead's mapped `tasks.md`
-    line, stage exactly that change and record its proof. Called by the Lead
-    Agent's close protocol immediately after `bd close`, bundled into the same
-    execution commit. Never writes `execution-log.md` — that stays `sync()`'s
-    job (design.md, Decision 2).
+    """`scripts/nogg task-done <bead-id>`: the completion check after `bd close`
+    (beads-owned-status, Decision 2). Task status lives only in Beads, so it ticks no
+    row, changes no file, stages nothing and sends no request to a sandbox broker.
+
+    It passes a closed Bead that is validly mapped to a task, and a standalone,
+    follow-up or fast-lane Bead within its limits. It refuses what it refused when it
+    still ticked: an open Bead, an unreadable tracker answer, an invalid or ambiguous
+    mapping, a duplicate task row and a fast-lane Bead over its limit. Running it twice
+    gives the same result.
     """
-    import socket
     _refuse_specialist_tick("task-done")
-    broker = os.environ.get("NOGG_TASK_DONE_SOCKET")
-    if broker:
-        checkout = canonical_repository_state(Path.cwd())["checkout_root"]
-        def _send_broker(req):
-            import socket
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-                client.settimeout(30)
-                client.connect(broker)
-                client.sendall(json.dumps(req).encode())
-                client.shutdown(socket.SHUT_WR)
-                chunks = []
-                while chunk := client.recv(65536):
-                    chunks.append(chunk)
-            return json.loads(b"".join(chunks))
-        result = _send_broker({"bead_id": bead_id, "checkout": checkout})
-        if not result.get("ok"):
-            err = result.get("error", "")
-            if "only one closed Bead identifier" in err:
-                raise RuntimeError("task-done: this session's sandbox broker predates checkout-aware ticks; relaunch the session and run task-done again; nothing was ticked")
-            raise RuntimeError(err or "mechanical task tick refused")
-        output = result.get("output", "")
-        print(output, end="")
-        if result.get("tick_proof") != TASK_TICK_PROOF_VERSION and "task-done: ticked " in output:
-            raise RuntimeError("task-done: this session's sandbox broker predates verified ticks: the checkbox "
-                               "is written but neither staged nor verified, so the commit hook will refuse it; "
-                               "relaunch the session and run task-done again; nothing was staged")
-        return
     issue = _closed_bead(ROOT, CFG, bead_id)
     classified = classify_mapping(issue)
     if classified.kind == "invalid":
@@ -864,7 +840,7 @@ def task_done(bead_id):
     if fast_count:
         raise RuntimeError(f"task-done: {bead_id} carries no openspec:task: label; fast lane is disabled")
     if classified.kind in ("unmapped", "followup"):
-        print(f"task-done: {bead_id} has no task to tick")
+        print(f"task-done: {bead_id} has no task to tick; status lives in Beads")
         return
     _change, task = classified.change, classified.task
     tasks, duplicates = task_map(ROOT)
@@ -872,14 +848,13 @@ def task_done(bead_id):
     if task in duplicates or (entry and entry.get("change") != _change):
         raise RuntimeError(f"task-done: ambiguous or mismatched approved task {task}")
     if entry is None or entry.get("archived"):
-        print(f"task-done: {task} not found in a live tasks.md; nothing to tick")
+        print(f"task-done: {task} not found in a live tasks.md; status lives in Beads; nothing to tick")
         return
-    rel = entry["file"].relative_to(ROOT).as_posix()
-    try:
-        print(_tick_and_stage(ROOT, CFG, bead_id, _change, task, rel))
-    except TaskTickRefusal as exc:
-        raise RuntimeError(f"task-done: {exc}; nothing was ticked or staged, and your files and index are "
-                           "untouched; if the plan text itself is wrong, record a discovery") from exc
+    # The row must still name the task once, as the mapping audit reads it; the file is
+    # only read.
+    if tick_task_bytes(entry["file"].read_bytes(), task)[0] in ("missing", "duplicate"):
+        raise RuntimeError(f"task-done: ambiguous or mismatched approved task {task}; nothing was changed")
+    print(f"task-done: {bead_id} is closed and maps to {task}; status lives in Beads; nothing to tick")
 def beads():
     return shared_read(("beads",), _read_beads)
 def _read_beads():
@@ -2011,6 +1986,21 @@ def execution_log_entry(issue, task):
     else:
         lines.append("  - Bead note: (none recorded)")
     return "\n".join(lines) + "\n"
+def append_execution_log_entry(change, issue, task):
+    """Append the closed Bead's entry to `openspec/changes/<change>/execution-log.md`
+    unless its closure key is already a whole line there; return the log path when it
+    changed, else None. A whole line, never a substring: older evidence may quote a key.
+
+    `sync` wrote the log this way until beads-owned-status (Decision 2); no command
+    calls it while a change is live. It stays for the archive record (TASK-BOS-004).
+    """
+    log = ROOT / "openspec/changes" / change / "execution-log.md"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    current = log.read_text() if log.exists() else "# Execution log\n"
+    if closure_event_key(issue) in current.splitlines():
+        return None
+    log.write_text(current + "\n" + execution_log_entry(issue, task))
+    return log
 FAILURE_RECORD = STATE / "sync-failure.json"
 def classify_failure(exc):
     """Mechanical classification by exception type/source.
@@ -2617,7 +2607,7 @@ def sync(on_request=False):
             print(f"sync: skipped ({info})")
         return
     branch = info
-    path = sync_record = None
+    path = None
     try:
         path = lock("sync", CFG["sync_lock_ttl_seconds"])
         read_mapping_health()  # refuse damaged durable health before mirroring
@@ -2625,46 +2615,10 @@ def sync(on_request=False):
         plans, quarantined = reconciliation_plan(tasks, issues, diagnostics)
         for diagnostic in diagnostics:
             print(f"sync: quarantined {', '.join(diagnostic.changes)}: {diagnostic.message}", file=sys.stderr)
-        changed = []
-        for issue in [issue for change in sorted(plans) for issue in plans[change]]:
-            change, task = mapping(issue)
-            if not task or issue.get("status") != "closed": continue
-            # A closed Bead whose task now lives only in an archived change is
-            # already mirrored in that change's (archived) execution log. Never
-            # recreate a live directory or rewrite the frozen archived tasks.md.
-            if tasks.get(task, {}).get("archived"): continue
-            log = ROOT / "openspec/changes" / change / "execution-log.md"
-            log.parent.mkdir(parents=True, exist_ok=True)
-            key = closure_event_key(issue)
-            current = log.read_text() if log.exists() else "# Execution log\n"
-            # A whole line, never a substring: older evidence may quote a key.
-            if key not in current.splitlines():
-                log.write_text(current + "\n" + execution_log_entry(issue, task))
-                changed.append(log)
-            f = tasks[task]["file"]
-            if tick_task_line(f, task): changed.append(f)
-        if changed:
-            rels = sorted({p.relative_to(ROOT).as_posix() for p in changed})
-            run("git", "add", *rels)
-            # The record binds this commit to this run, checkout, base and the
-            # evidence just staged; the pre-commit hook's `writer-check` refuses
-            # a sync writer without it, and anything staged beyond it.
-            sync_record = _record_sync_commit(ROOT, rels)
-            # `sync`'s working directory is whatever branch the timer finds
-            # checked out — commonly the shared checkout, which may also host
-            # the orchestrator's own `git config --worktree` identity. A
-            # direct author/committer override here avoids fighting over that
-            # shared `--worktree` config with whichever persona set it last.
-            sync_name, sync_email = persona_identity("sync")
-            run("git", "commit",
-                "-m", "chore(sync): mirror Beads execution evidence",
-                "-m", "Nogging-Writer: sync",
-                env={**os.environ, "NOGGING_WRITER": "sync",
-                     "GIT_AUTHOR_NAME": sync_name, "GIT_AUTHOR_EMAIL": sync_email,
-                     "GIT_COMMITTER_NAME": sync_name, "GIT_COMMITTER_EMAIL": sync_email})
-            sync_record.unlink(missing_ok=True)
-            print(f"synced {len(set(changed))} file(s)")
-        else: print("sync: no changes")
+        # Task status lives only in Beads (beads-owned-status, Decision 2): sync writes
+        # nothing under openspec/ and makes no commit. It keeps the read-only part: the
+        # mapping audit, the quarantine, the mapping health and the last-success record.
+        print("sync: no changes; task status lives in Beads, so sync writes nothing under openspec/")
         record_mapping_health(branch, diagnostics, plans)
         if quarantined:
             clear_failure()
@@ -2684,7 +2638,6 @@ def sync(on_request=False):
         record_failure(exc)
         raise
     finally:
-        if sync_record is not None: sync_record.unlink(missing_ok=True)
         if path is not None: path.unlink(missing_ok=True)
 SYNC_PID = STATE / "sync.pid"
 def fresh_lock(name, ttl):
@@ -13829,12 +13782,13 @@ def main():
         help="restate a terminal owner's label to end its lock from another checkout")
     m = sub.add_parser("materialize"); m.add_argument("change")
     td = sub.add_parser("task-done",
-        help="tick the closed Bead's mapped tasks.md line (Lead close protocol)")
+        help="check a closed Bead's completion; status lives in Beads, nothing is ticked (Lead close protocol)")
     td.add_argument("bead_id")
     sub.add_parser("task-tick-check",
-        help="pre-commit: allow only the verified task-done checkbox among staged openspec/ changes")
+        help="older pre-commit hooks: refuse every staged openspec/ change; status lives in Beads")
     sub.add_parser("writer-check",
-        help="pre-commit: verify the planning, sync or first-install authority behind a NOGGING_WRITER claim"
+        help="pre-commit: verify the planning or first-install authority behind a NOGGING_WRITER claim; "
+             "a sync claim is refused"
     ).add_argument("writer", choices=("planning", "sync", "install"))
     ceremony_cli = ceremony_module_cli()
     ceremony_parsers = ceremony_cli.register(sub) if ceremony_cli else {}

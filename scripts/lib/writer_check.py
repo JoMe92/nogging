@@ -1,10 +1,12 @@
 """Writer authority at commit time: `nogg writer-check planning|sync|install` and the sync commit record.
 
 protect-consumer-workflows, design §2. The pre-commit hook asks `writer-check` before a
-commit that claims the planning or sync writer may change openspec/: an environment string
-proves nothing, so the claim must match live planning ownership of this checkout, or a
-running sync operation of this checkout and exactly the evidence it generated. The
-commit-msg hook and the CI audit keep their own, history-only rule.
+commit that claims the planning or install writer may change openspec/: an environment
+string proves nothing, so the claim must match live planning ownership of this checkout, or
+the very first scaffold commit. A `sync` claim is refused (beads-owned-status, Decision 2):
+sync makes no commit any more. Its record and evidence check stay unused here until step 4
+retires them with the CI exceptions. The commit-msg hook and the CI audit keep their own,
+history-only rule.
 
 The check runs from this module without compiling `scripts/nogg` (architecture-improvements-8
 Decision 2); `scripts/nogg` imports these names back, so `sync` writes the record the check
@@ -295,12 +297,20 @@ def _install_writer_refusal(root):
     return install_delta_refusal(entries, head_paths)
 
 
+SYNC_WRITER_RETIRED = ("is retired: `nogg sync` writes nothing under openspec/ and makes no commit, because task "
+                       "status lives in Beads")
+
+
 def writer_check(root, cfg, writer):
-    """`nogg writer-check planning|sync|install`: the pre-commit hook's writer verification."""
+    """`nogg writer-check planning|sync|install`: the pre-commit hook's writer verification.
+    A `sync` claim is always refused; an older hook copy still asks."""
     _TASK_TICK_HOOK_INDEX[0] = True
     try:
+        # beads-owned-status, Decision 2: `sync` writes nothing under openspec/ and makes no
+        # commit, so its writer claim admits nothing, a sync record included.
         refusal = (_planning_writer_refusal(root) if writer == "planning"
-                   else _install_writer_refusal(root) if writer == "install" else _sync_writer_refusal(root, cfg))
+                   else _install_writer_refusal(root) if writer == "install"
+                   else SYNC_WRITER_RETIRED if writer == "sync" else f"is unknown ({writer!r})")
     except (RuntimeError, OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError,
             TaskTickRefusal) as exc:
         refusal = f"cannot be verified here ({exc})"
