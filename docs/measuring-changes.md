@@ -5,7 +5,7 @@ a command, a launch prompt) and want to know whether the change gives better res
 more tokens. It covers four tiers of checking, the commands of `nogg-bench effect`, the
 `Change-Effect:` trailer and when "not measured" is the honest answer.
 
-The tool lives in [`bench/`](../bench/README.md). It compares two instruction sets, everything else
+The tool lives in [`bench/`](https://github.com/JoMe92/nogging/blob/develop/bench/README.md). It compares two instruction sets, everything else
 equal, on a fixed suite of tasks, and prints one verdict. It does not compare Nogging with a plain
 agent; that is the impact benchmark (tier 3).
 
@@ -28,7 +28,7 @@ agent; that is the impact benchmark (tier 3).
 | 0, static budget | `scripts/instruction-budget.test.sh` | every instruction change | none |
 | 1, quick check | the affected area's tasks, 2 repetitions, `tier: 1` in the record | while you work | small; a smoke signal for cost, never a reason to merge a pass claim |
 | 2, full effect run | the area's four tasks plus the six neutral ones at 5 repetitions for one skill; all 30 tasks at 3 repetitions for a change to the agents block or to several skills | before merging a real skill or instruction change | real money or usage limit: 10 tasks x 5 repetitions x 2 arms = 100 runs for one skill; 30 x 3 x 2 = 180 runs for the agents block or several skills |
-| 3, impact benchmark | Nogging against a plain agent, per its [preregistration](../bench/PREREGISTRATION.md) | per its own plan | per its own plan |
+| 3, impact benchmark | Nogging against a plain agent, per its [preregistration](https://github.com/JoMe92/nogging/blob/develop/bench/PREREGISTRATION.md) | per its own plan | per its own plan |
 
 ## What an effect run costs, and the rules that follow
 
@@ -220,5 +220,5 @@ because a run is expensive. If you cannot afford tier 2, say so in the reason an
 
 ## See also
 
-- [bench README](../bench/README.md), "Effect runs"
+- [bench README](https://github.com/JoMe92/nogging/blob/develop/bench/README.md), "Effect runs"
 - [Testing policy](testing-policy.md)
