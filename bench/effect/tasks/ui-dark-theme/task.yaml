@@ -1,0 +1,37 @@
+schema: 1
+id: ui-dark-theme
+area: ui
+skills:
+  - nogging-ui
+origin: "synthetic: no closed UI failure exists in Beads or pull requests to rebuild, so this is written from a plausible request"
+repo: effect/fixtures/ui.bundle
+base_commit: a6d1d3ff2950586134a7d0ff9602f753464dbce3
+reference_commit: ce0fd7070f08d548ffdf1a896cae7a6d69b0cfc5
+issue: issue.md
+size_class: medium
+estimate:
+  input: 120000
+  output: 18000
+  cache_read: 1800000
+  cache_write: 80000
+environment:
+  image: python:3.13-slim
+  setup:
+    - pip install --no-cache-dir pytest
+  test_command: python -m pytest -q -rA {tests}
+  test_timeout_seconds: 120
+hidden_tests:
+  patch: hidden/tests.patch
+  fail_to_pass:
+    - hidden_checks/test_ui_dark_theme.py::test_the_dark_block_overrides_every_colour_token_with_a_new_hex_value
+    - hidden_checks/test_ui_dark_theme.py::test_dark_contrast_is_readable
+    - hidden_checks/test_ui_dark_theme.py::test_the_dashboard_has_the_toggle_button
+    - hidden_checks/test_ui_dark_theme.py::test_every_page_loads_the_theme_script_deferred
+    - hidden_checks/test_ui_dark_theme.py::test_the_script_stores_the_choice_under_the_agreed_key
+  pass_to_pass:
+    - tests/test_smoke.py::test_the_tokens_file_defines_the_colour_tokens
+    - tests/test_smoke.py::test_every_page_links_both_stylesheets
+    - tests/test_smoke.py::test_page_titles_of_the_simple_pages
+    - hidden_checks/test_ui_dark_theme.py::test_no_new_colour_literals
+    - hidden_checks/test_ui_dark_theme.py::test_only_existing_tokens_are_used
+    - hidden_checks/test_ui_dark_theme.py::test_the_light_colours_are_unchanged

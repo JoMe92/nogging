@@ -1,0 +1,50 @@
+diff --git a/hidden_checks/test_page_titles.py b/hidden_checks/test_page_titles.py
+new file mode 100644
+index 0000000..98ccb74
+--- /dev/null
++++ b/hidden_checks/test_page_titles.py
+@@ -0,0 +1,44 @@
++from tools.pages import page_titles
++
++
++def _site(tmp_path, pages):
++    for name, text in pages.items():
++        (tmp_path / name).write_text(text, encoding="utf-8")
++    return tmp_path
++
++
++def test_a_page_without_a_title_maps_to_an_empty_string(tmp_path):
++    site = _site(tmp_path, {"draft.html": "<h1>Draft</h1>", "ok.html": "<title>Fine</title>"})
++    assert page_titles(site) == {"draft.html": "", "ok.html": "Fine"}
++
++
++def test_character_references_are_decoded(tmp_path):
++    site = _site(tmp_path, {"menu.html": "<title>Tea &amp; Caf&eacute;</title>"})
++    assert page_titles(site)["menu.html"] == "Tea & Caf\u00e9"
++
++
++def test_a_title_split_over_lines_is_joined_with_single_spaces(tmp_path):
++    site = _site(tmp_path, {"long.html": "<title>\n  Open\n   orders  |\n Brewkit\n</title>"})
++    assert page_titles(site)["long.html"] == "Open orders | Brewkit"
++
++
++def test_the_title_tag_may_have_attributes_and_any_letter_case(tmp_path):
++    site = _site(tmp_path, {"a.html": '<HTML><HEAD><TITLE lang="en">Upper</TITLE></HEAD></HTML>'})
++    assert page_titles(site)["a.html"] == "Upper"
++
++
++def test_the_first_title_wins(tmp_path):
++    site = _site(tmp_path, {"svg.html": "<title>Page</title><svg><title>Icon</title></svg>"})
++    assert page_titles(site)["svg.html"] == "Page"
++
++
++def test_pages_come_back_ordered_by_file_name(tmp_path):
++    site = _site(tmp_path, {name: f"<title>{name}</title>" for name in ("m.html", "b.html", "z.html", "a.html")})
++    assert list(page_titles(site)) == ["a.html", "b.html", "m.html", "z.html"]
++
++
++def test_only_html_files_of_the_folder_itself_are_listed(tmp_path):
++    site = _site(tmp_path, {"a.html": "<title>A</title>", "notes.txt": "<title>no</title>"})
++    (site / "sub").mkdir()
++    (site / "sub" / "b.html").write_text("<title>B</title>", encoding="utf-8")
++    assert list(page_titles(site)) == ["a.html"]
