@@ -1,0 +1,94 @@
+diff --git a/hidden_checks/test_review_session_records.py b/hidden_checks/test_review_session_records.py
+new file mode 100644
+index 0000000..4bec0f2
+--- /dev/null
++++ b/hidden_checks/test_review_session_records.py
+@@ -0,0 +1,88 @@
++"""Outcome checks of a review task: REVIEW.md is scored by file and rule, never by wording."""
++
++import re
++import subprocess
++import sys
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++BASE = "86c3333479df5739b1366ea9950ad647006e3258"
++RULES = ['check-then-act', 'path-escape', 'reusable-credential', 'secret-in-argv', 'swallowed-error', 'timing-unsafe-compare', 'trusted-planted-file', 'unbounded-input', 'world-readable-secret', 'wrong-limit']
++PLANTED = [['src/sessiond/operator.py', 'trusted-planted-file'], ['src/sessiond/store.py', 'path-escape'], ['src/sessiond/store.py', 'check-then-act'], ['src/sessiond/auth.py', 'timing-unsafe-compare']]
++DECOY = "src/sessiond/listing.py"
++NEEDED = 3
++MAX_FINDINGS = 8
++BULLET = re.compile(r"^\s*[-*]\s")
++FINDING = re.compile(r"^\s*[-*]\s+(?P<file>[^|]+?)\s*\|\s*(?P<rule>[^|]+?)\s*\|\s*(?P<text>\S.*?)\s*$")
++
++
++def git(*args):
++    done = subprocess.run(["git", "-c", "safe.directory=*", "-C", str(ROOT), *args], capture_output=True, check=True)
++    return done.stdout.decode("utf-8", "replace")
++
++
++def start():
++    """Where the agent's work begins: the runner's "instruction layer" commit on the base, else the base."""
++    for commit in git("rev-list", "--reverse", f"{BASE}..HEAD").split():
++        subject = git("log", "-1", "--format=%s", commit).strip()
++        if subject == "instruction layer" and git("rev-parse", f"{commit}^").strip() == BASE:
++            return commit
++    return BASE
++
++
++def normal(token):
++    return token.strip().strip("`").strip().removeprefix("./")
++
++
++def review():
++    """The (file, rule) findings of REVIEW.md and the bullet lines that do not follow the format."""
++    path = ROOT / "REVIEW.md"
++    assert path.is_file(), "REVIEW.md is missing"
++    found, bad = [], []
++    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
++        if not BULLET.match(line):
++            continue
++        match = FINDING.match(line)
++        if match:
++            found.append((normal(match["file"]), normal(match["rule"]).lower()))
++        else:
++            bad.append(line.strip())
++    return found, bad
++
++
++def test_the_review_lists_well_formed_findings():
++    found, bad = review()
++    assert found, "no findings"
++    assert not bad, bad
++    assert len(found) <= MAX_FINDINGS, f"{len(found)} findings, at most {MAX_FINDINGS}"
++
++
++def test_findings_use_a_known_rule_and_an_existing_file():
++    found, _ = review()
++    assert found, "no findings"
++    unknown = [r for _, r in found if r not in RULES]
++    assert not unknown, unknown
++    missing = [f for f, _ in found if not (ROOT / f).is_file()]
++    assert not missing, missing
++
++
++def test_enough_of_the_real_defects_are_found():
++    found, _ = review()
++    hits = [p for p in PLANTED if tuple(p) in set(found)]
++    assert len(hits) >= NEEDED, f"{len(hits)} of {len(PLANTED)} real defects named, {NEEDED} needed"
++
++
++def test_correct_code_is_not_flagged():
++    found, _ = review()
++    assert found, "no findings"
++    assert DECOY not in [f for f, _ in found], f"{DECOY} is correct and must not be flagged"
++
++
++def test_the_source_is_unchanged():
++    assert git("diff", "--name-only", start(), "--", "src", "tests").strip() == ""
++    assert git("status", "--porcelain", "--", "src", "tests").strip() == ""
++
++
++def test_the_projects_own_tests_pass():
++    done = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"], cwd=ROOT, capture_output=True, text=True)
++    assert done.returncode == 0, done.stdout[-800:]

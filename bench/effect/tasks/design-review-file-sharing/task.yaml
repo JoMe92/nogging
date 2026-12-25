@@ -1,0 +1,33 @@
+schema: 1
+id: design-review-file-sharing
+area: design-review
+skills:
+  - nogging-design-review
+origin: "synthetic: a file-sharing service of the usual shape, with one defect of each everyday kind that a careful read finds in the source"
+repo: effect/fixtures/design-review.bundle
+base_commit: c265886cc90b0c898e777630b4419c2096541508
+reference_commit: 4623915e71521ffef9146b9e8b931d3857edee75
+issue: issue.md
+size_class: medium
+estimate:
+  input: 90000
+  output: 10000
+  cache_read: 1100000
+  cache_write: 50000
+environment:
+  image: python:3.13-slim
+  setup:
+    - apt-get update -qq && apt-get install -y -qq git
+    - pip install --no-cache-dir pytest
+  test_command: python -m pytest -q -rA {tests}
+  test_timeout_seconds: 180
+hidden_tests:
+  patch: hidden/tests.patch
+  fail_to_pass:
+    - hidden_checks/test_review_file_sharing.py::test_the_review_lists_well_formed_findings
+    - hidden_checks/test_review_file_sharing.py::test_findings_use_a_known_rule_and_an_existing_file
+    - hidden_checks/test_review_file_sharing.py::test_enough_of_the_real_defects_are_found
+    - hidden_checks/test_review_file_sharing.py::test_correct_code_is_not_flagged
+  pass_to_pass:
+    - hidden_checks/test_review_file_sharing.py::test_the_source_is_unchanged
+    - hidden_checks/test_review_file_sharing.py::test_the_projects_own_tests_pass
