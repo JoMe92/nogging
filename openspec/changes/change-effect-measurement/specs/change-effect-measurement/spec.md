@@ -176,6 +176,33 @@ the undecodable bytes replaced, in a run and in a regrade.
 - **THEN** the run and a regrade of it grade the checks from those lines and neither ends in
   `infra_error` or an uncaught error
 
+### Requirement: Text from a run is shown safely
+
+Text that a run's agent or its container controls (a model name, a skill or tool name, a line of
+the container's error output, a reason taken from either) SHALL reach the maintainer's terminal and
+the Markdown report only through one shared filter. The filter SHALL show every C0 and C1 control
+character, DEL and the line and paragraph separators U+2028 and U+2029 as a visible backslash
+escape (an escape character as `\x1b`, a carriage return as `\r`, a newline as `\n`, a bell as
+`\x07`) and leave other text unchanged, so that the text stays on its own line and never acts on the
+terminal. It SHALL apply wherever `effect run`, `effect report` and `effect plan` print such text or
+write it into `report.md`. The result lines in `results.jsonl` keep the value as it came, since
+JSON escapes it.
+
+#### Scenario: A forged model name does not reach the terminal
+
+- **WHEN** a run's transcripts name a model that has no price and whose name holds an escape
+  character, an operating-system command sequence, a carriage return and a newline
+- **THEN** the line `effect run` prints for the run holds the name with those characters shown as
+  escapes, in one line, and no control character; the result line in `results.jsonl` holds the
+  name exactly as it came
+
+#### Scenario: A forged error line does not reach the terminal
+
+- **WHEN** the hidden-check step fails and its last line of error output holds an escape
+  character, an operating-system command sequence, a carriage return and a newline
+- **THEN** the printed line shows them as escapes in one line, and `report.md` of a record with
+  that infrastructure error shows the same text, with no control character in either
+
 ### Requirement: Cost is estimated first and capped
 
 `plan` SHALL print the schedule, the estimated cost at list price and the smallest detectable

@@ -457,7 +457,8 @@ CEM-014 owner credential (po-only) ───────────────
 - Wave 4: CEM-007 after CEM-003, CEM-004, CEM-005 and CEM-006 (it documents them).
 - Wave 5: CEM-015 after CEM-003, CEM-004, CEM-005, CEM-014 and all six suite Beads.
 - Amendment (Decision 18): CEM-016 (verdict) and CEM-017 (runner) in parallel, they write disjoint
-  files; CEM-018 (the suite in real containers) after CEM-017; CEM-015 after all three.
+  files; CEM-018 (the suite in real containers) after CEM-017; CEM-019 (safe printing, item 10) in
+  parallel with them; CEM-015 after all four.
 
 First end-to-end value: after CEM-001 to CEM-004, a stub-agent before/after run on the example
 effect task produces a report and a verdict.
@@ -604,6 +605,19 @@ reviews:
   suite task in real containers with a stub agent before any paid run: the reference passes and an
   agent that changes nothing fails, in both arms. It costs no money, so a broken environment is found
   for free.
+
+**10. Text from a run is shown safely (task CEM-019, security assessment 2026-12-25).** `effect run`
+prints text that the agent under test controls to the maintainer's terminal as it came: the model name
+from the agent's own transcripts goes into the "model(s) ... have no price" refusal, is stored as the
+line's reason and printed with the run line, and the last line of the container's error output is
+taken the same way. An escape or operating-system command sequence in either would act on the
+terminal, and a carriage return or newline would forge a line. One shared filter shows every C0 and
+C1 control character, DEL and U+2028 and U+2029 as a backslash escape and leaves other text alone,
+and every place of `run`, `report` and `plan` that prints such text or writes it into `report.md`
+uses it. It acts at the point of output: `results.jsonl` keeps the value as it came, since JSON
+escapes it, and the redactor still runs first on what is stored. Disjoint from CEM-016 to CEM-018
+(it touches the printing code and the report's text, not the verdict or the layers); CEM-015 follows
+it, so the first real runs print nothing the agent controls raw.
 
 **For the owner, restated in CEM-014 and CEM-015.** 220 runs (A/A 120, bloated 40, damaged 60).
 The tool's estimate is 0.49 to 1.60 USD per run at list price, about 222 USD in all, which
