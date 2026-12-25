@@ -211,5 +211,69 @@ class DependsOn(unittest.TestCase):
             "TASK-C-002": ["- [x] TASK-C-002 Two.", "  Depends on: TASK-C-001."]})
 
 
+class Reconcile(unittest.TestCase):
+    """beads-owned-status Decision 8: which owned fields of a Bead differ from the plan."""
+    FIELDS = {"title": "TASK-X-001: [standard] Do it.",
+              "labels": ["openspec:change:c", "openspec:task:TASK-X-001", "tier:standard", "security"],
+              "spec_id": "openspec/changes/c#TASK-X-001", "description": "openspec/changes/c/tasks.md\n\n- [ ] TASK-X-001 Do it.",
+              "acceptance": "Do it.\n\nTests: small (a).", "design": "openspec/changes/c/design.md"}
+
+    def bead(self, **over):
+        row = {"id": "SPEC-1", "status": "open", "title": self.FIELDS["title"],
+               "labels": list(self.FIELDS["labels"]), "spec_id": self.FIELDS["spec_id"],
+               "description": self.FIELDS["description"], "acceptance_criteria": self.FIELDS["acceptance"],
+               "design": self.FIELDS["design"], "notes": "progress: x", "assignee": "someone", "priority": 1}
+        row.update(over)
+        return row
+
+    def test_a_bead_that_agrees_with_the_plan_differs_in_nothing(self):
+        self.assertEqual(plan_records.owned_differences(self.bead(), self.FIELDS), {})
+
+    def test_each_owned_field_that_differs_is_named_with_the_planned_value(self):
+        diff = plan_records.owned_differences(self.bead(
+            title="old", description="old", acceptance_criteria="old", spec_id="old", design="old"), self.FIELDS)
+        self.assertEqual(list(diff), ["title", "description", "acceptance", "spec id", "design"])
+        self.assertEqual(diff["acceptance"], self.FIELDS["acceptance"])
+        self.assertEqual(diff["spec id"], self.FIELDS["spec_id"])
+
+    def test_a_field_the_tracker_left_out_counts_as_empty_and_is_filled(self):
+        row = self.bead()
+        for key in ("description", "acceptance_criteria", "spec_id", "design"):
+            del row[key]
+        self.assertEqual(list(plan_records.owned_differences(row, self.FIELDS)),
+                         ["description", "acceptance", "spec id", "design"])
+
+    def test_surrounding_whitespace_is_not_a_difference(self):
+        self.assertEqual(plan_records.owned_differences(self.bead(description="\n" + self.FIELDS["description"] + "  \n"),
+                                                        self.FIELDS), {})
+
+    def test_notes_status_assignee_priority_and_other_labels_are_not_owned(self):
+        row = self.bead(notes="other", status="blocked", assignee="x", priority=0,
+                        labels=self.FIELDS["labels"] + ["discovery", "team:a"])
+        self.assertEqual(plan_records.owned_differences(row, self.FIELDS), {})
+
+    def test_tier_and_security_labels_are_added_and_removed_and_nothing_else(self):
+        row = self.bead(labels=["openspec:change:c", "openspec:task:TASK-X-001", "tier:complex", "discovery"])
+        diff = plan_records.owned_differences(row, self.FIELDS)
+        self.assertEqual(diff, {"labels": (["tier:standard", "security"], ["tier:complex"])})
+        row = self.bead(labels=["openspec:change:c", "openspec:task:TASK-X-001", "tier:standard", "security"])
+        plain = dict(self.FIELDS, labels=["openspec:change:c", "openspec:task:TASK-X-001", "tier:standard"])
+        self.assertEqual(plan_records.owned_differences(row, plain), {"labels": ([], ["security"])})
+
+    def test_an_empty_planned_value_never_erases_a_field(self):
+        diff = plan_records.owned_differences(self.bead(design="hand written"), dict(self.FIELDS, design=""))
+        self.assertEqual(diff, {})
+
+    def test_a_closed_bead_is_never_reconciled(self):
+        self.assertEqual(plan_records.owned_differences(self.bead(status="closed", title="old"), self.FIELDS), {})
+
+    def test_orphans_are_the_open_beads_of_tasks_no_longer_in_the_plan(self):
+        def row(bid, task, status="open", change="c"):
+            return {"id": bid, "status": status, "labels": [f"openspec:change:{change}", f"openspec:task:{task}"]}
+        issues = [row("SPEC-a", "TASK-X-001"), row("SPEC-b", "TASK-X-002"), row("SPEC-c", "TASK-X-003", "closed"),
+                  row("SPEC-d", "TASK-Y-001", change="other"), {"id": "SPEC-e", "status": "open", "labels": []}]
+        self.assertEqual(plan_records.orphan_beads(issues, "c", {"TASK-X-001"}), [("SPEC-b", "TASK-X-002")])
+
+
 if __name__ == "__main__":
     unittest.main()

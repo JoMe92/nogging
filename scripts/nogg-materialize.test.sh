@@ -44,7 +44,7 @@ git -C "$root" commit -q -m "chore: scratch root [SPEC-000]"
 # --- a `bd` stub: list -> fixture, create -> append to the create log (one line a call,
 # a line feed written as \n) and print a new Bead ID, every call -> one JSON line in
 # $BD_CALLS. BD_CREATE_FAIL_AT=<n> makes the n-th create of a log fail, BD_UPDATE_FAIL_AT=<n>
-# the n-th `update --parent` of $BD_CALLS.
+# the n-th `update` of $BD_CALLS.
 mkdir -p "$work/bin"
 cat >"$work/bin/bd" <<'STUB'
 #!/usr/bin/env python3
@@ -65,7 +65,7 @@ elif command == "create":
         sys.exit("stub bd create: forced failure")
     # Like bd 1.2.2: a child created with --parent gets a dotted ID.
     print(f"{args[args.index('--parent') + 1]}.{count}" if "--parent" in args else f"SPEC-new{count}")
-elif command == "update" and "--parent" in args:
+elif command == "update":
     count = sum(1 for line in open(os.environ["BD_CALLS"]) if line.startswith('["update"'))
     if os.environ.get("BD_UPDATE_FAIL_AT") == str(count):
         sys.exit("stub bd update: forced failure")
@@ -83,6 +83,44 @@ export BD_CREATE_LOG="$work/create.log"
 export BD_CALLS="$work/calls.jsonl"
 : >"$BD_CREATE_LOG"
 
+# Fixtures as `bd list` returns Beads a run created: beads_from_calls rebuilds them from the
+# recorded calls (every field of the create, the parent, the edges), so a second run sees what
+# the first one wrote; edit_rows changes the fixture file with Python over `rows`.
+beads_from_calls() {   # beads_from_calls <calls.jsonl> -> fixture JSON on stdout
+  python3 - "$1" <<'PY'
+import json, sys
+calls = [json.loads(line) for line in open(sys.argv[1])]
+def flag(call, name):
+    found = [a[len(name) + 1:] for a in call if a.startswith(name + "=")]
+    return found[0] if found else call[call.index(name) + 1] if name in call else None
+rows, number = {}, 0
+for call in calls:
+    if call[0] == "create":
+        number += 1
+        row = {"id": f"SPEC-new{number}", "status": "open", "title": flag(call, "--title"),
+               "issue_type": flag(call, "--type"), "labels": flag(call, "--labels").split(","),
+               "spec_id": flag(call, "--spec-id"), "description": flag(call, "--description"),
+               "dependencies": [], "dependency_count": 0}
+        for key, name in (("acceptance_criteria", "--acceptance"), ("design", "--design")):
+            if flag(call, name): row[key] = flag(call, name)
+        rows[row["id"]] = row
+    elif call[0] == "update" and "--parent" in call:
+        rows[call[1]]["parent"] = flag(call, "--parent")
+    elif call[:2] == ["dep", "add"]:
+        rows[call[2]]["dependencies"].append({"issue_id": call[2], "depends_on_id": call[3], "type": "blocks"})
+        rows[call[2]]["dependency_count"] += 1
+json.dump(list(rows.values()), sys.stdout)
+PY
+}
+edit_rows() {   # edit_rows <fixture> <python statements over `rows`>
+  python3 - "$1" "$2" <<'PY'
+import json, sys
+rows = json.load(open(sys.argv[1]))
+exec(sys.argv[2])
+json.dump(rows, open(sys.argv[1], "w"))
+PY
+}
+writes() { grep -v '^\["list"' "$BD_CALLS" || true; }
 # TASK-DEMO-003 is checked, so its Bead must already be closed or validate()
 # rejects the run. The other two tasks are unmaterialized.
 cat >"$BD_FIXTURE" <<'JSON'
@@ -259,17 +297,25 @@ grep -qF -- '--title TASK-WRP-002: [standard] One line only. --type' "$BD_CREATE
   && ok "materialize leaves tasks.md unchanged" || bad "materialize changed tasks.md"
 cat >"$BD_FIXTURE" <<'JSON'
 [
-  {"id": "SPEC-w1", "status": "open", "title": "TASK-WRP-001: [standard] [~40 loc] Add the",
+  {"id": "SPEC-wepic", "status": "open", "issue_type": "epic", "labels": ["openspec:change:wrap", "openspec:epic"]},
+  {"id": "SPEC-w1", "status": "open", "title": "TASK-WRP-001: [standard] [~40 loc] Add the", "parent": "SPEC-wepic",
    "labels": ["openspec:change:wrap", "openspec:task:TASK-WRP-001"]},
-  {"id": "SPEC-w2", "status": "open", "title": "TASK-WRP-002: [standard] One line only.",
+  {"id": "SPEC-w2", "status": "open", "title": "TASK-WRP-002: [standard] One line only.", "parent": "SPEC-wepic",
    "labels": ["openspec:change:wrap", "openspec:task:TASK-WRP-002"]}
 ]
 JSON
-: >"$BD_CREATE_LOG"
+: >"$BD_CREATE_LOG"; : >"$BD_CALLS"
 "$nogg" materialize wrap >"$out" 2>&1 || { bad "second materialize wrap errored"; cat "$out"; }
-[[ ! -s "$BD_CREATE_LOG" ]] \
-  && ok "a second run changes nothing: an existing Bead keeps its title" \
+[[ ! -s "$BD_CREATE_LOG" ]] && ! grep -q '^\["create"' "$BD_CALLS" \
+  && ok "a second run creates no second Bead for a task that has one" \
   || bad "second run created Beads: $(cat "$BD_CREATE_LOG")"
+# The title is a field the plan owns (Decision 8): the stale one is brought to the joined text.
+python3 - "$BD_CALLS" <<'PY' && ok "an existing Bead's stale title is updated to the joined text" || bad "stale title not updated: $(cat "$BD_CALLS")"
+import json, sys
+updates = {c[1]: c for c in map(json.loads, open(sys.argv[1])) if c[0] == "update"}
+assert "--title=TASK-WRP-001: [standard] [~40 loc] Add the greeting command to the CLI." in updates["SPEC-w1"], updates
+assert not any(a.startswith("--title") for a in updates["SPEC-w2"]), updates
+PY
 
 # --- 6. complete task Beads, the change epic and the plan's edges -----------
 # beads-owned-status Decisions 6 and 7: the epic is created before its children; each child
@@ -366,20 +412,8 @@ PY
   && ok "the journal is deleted on clean completion" || bad "materialize full left its journal"
 
 # A second run over the same Beads (with their edges) makes no write at all.
-cat >"$BD_FIXTURE" <<'JSON'
-[
-  {"id": "SPEC-d03", "status": "closed",
-   "labels": ["openspec:change:demo", "openspec:task:TASK-DEMO-003"]},
-  {"id": "SPEC-new1", "status": "open", "issue_type": "epic",
-   "labels": ["openspec:change:full", "openspec:epic"]},
-  {"id": "SPEC-new2", "status": "open", "parent": "SPEC-new1",
-   "labels": ["openspec:change:full", "openspec:task:TASK-FUL-001", "tier:standard"], "dependencies": []},
-  {"id": "SPEC-new3", "status": "open", "parent": "SPEC-new1", "dependency_count": 2,
-   "labels": ["openspec:change:full", "openspec:task:TASK-FUL-002", "tier:complex", "security"],
-   "dependencies": [{"issue_id": "SPEC-new3", "depends_on_id": "SPEC-new2", "type": "blocks"},
-                    {"issue_id": "SPEC-new3", "depends_on_id": "SPEC-d03", "type": "blocks"}]}
-]
-JSON
+beads_from_calls "$BD_CALLS" >"$BD_FIXTURE"
+edit_rows "$BD_FIXTURE" 'rows.append({"id": "SPEC-d03", "status": "closed", "labels": ["openspec:change:demo", "openspec:task:TASK-DEMO-003"]})'
 : >"$BD_CREATE_LOG"; : >"$BD_CALLS"
 "$nogg" materialize full >"$out" 2>&1 || { bad "second materialize full errored"; cat "$out"; }
 [[ "$(grep -vc '^\["list"' "$BD_CALLS" || true)" == 0 ]] \
@@ -485,7 +519,11 @@ JSON
 : >"$BD_CALLS"
 "$nogg" materialize full >"$out" 2>&1 || { bad "materialize after an interrupted update errored"; cat "$out"; }
 [[ "$(grep -c -- '--title TASK-FUL-001' "$BD_CREATE_LOG")" == 1 ]] \
-  && grep -qxF '["update", "SPEC-new2", "--parent", "SPEC-new1"]' "$BD_CALLS" \
+  && python3 -c '
+import json, sys
+calls = [c for c in map(json.loads, open(sys.argv[1])) if c[0] == "update" and c[1] == "SPEC-new2"]
+assert len(calls) == 1 and calls[0][calls[0].index("--parent") + 1] == "SPEC-new1", calls
+' "$BD_CALLS" \
   && [[ "$(grep -c '^\["create"' "$BD_CALLS")" == 1 ]] && [[ ! -e "$journal" ]] \
   && ok "the resumed run gives the one Bead its parent and creates only the missing task" \
   || { bad "resume after an interrupted update: $(cat "$BD_CALLS")"; cat "$out"; }
@@ -525,6 +563,149 @@ MD
     || { bad "dependency on $deps: rc=$rc $(cat "$BD_CREATE_LOG")"; cat "$out"; }
 done
 rm -rf "$root/openspec/changes/needs" "$full"
+
+# --- 7. a changed plan is reconciled into the open Beads ---------------------------------
+# beads-owned-status Decision 8: the Beads of a first run are rebuilt as `bd list` returns them
+# (every field the create call gave, the parent, the edges); a changed task updates the
+# plan-owned fields of its open Bead in one `update`, never notes, status or assignee; a closed
+# Bead, a hand-wired edge and a removed task's open Bead are left as they are and reported;
+# a change materialized before epics existed gets its epic and re-parents only its open Beads;
+# a run that finds nothing to change writes nothing.
+rec="$root/openspec/changes/rec"
+mkdir -p "$rec"
+cat >"$rec/tasks.md" <<'MD'
+# Tasks
+
+- [ ] TASK-REC-001 [standard] [~100 loc] The first behaviour works.
+  Tests: small (a case).
+  Check: scripts/session-dispatch.test.sh.
+
+- [ ] TASK-REC-002 [standard] [~100 loc] The second behaviour works.
+  Tests: small (b case). Check: scripts/session-dispatch.test.sh.
+  Depends on: TASK-REC-001.
+
+- [ ] TASK-REC-003 [routine] [~50 loc] The third behaviour works.
+  Tests: small (c case). Check: scripts/session-dispatch.test.sh.
+MD
+printf '# Rec\n\n## Why\n\nA plan changes.\n' >"$rec/proposal.md"
+echo '[]' >"$BD_FIXTURE"
+: >"$BD_CREATE_LOG"; : >"$BD_CALLS"
+"$nogg" materialize rec >"$out" 2>&1 || { bad "materialize rec errored"; cat "$out"; }
+beads_from_calls "$BD_CALLS" >"$BD_FIXTURE"
+# SPEC-new1 is the epic; people have worked on SPEC-new2 and SPEC-new4 is done.
+edit_rows "$BD_FIXTURE" '
+for row in rows:
+    if row["id"] == "SPEC-new2":
+        row.update(status="in_progress", assignee="Some Lead", notes="progress: keep me", priority=0)
+    if row["id"] == "SPEC-new4":
+        row.update(status="closed", closed_at="2026-12-01T00:00:00Z")
+'
+: >"$BD_CALLS"
+"$nogg" materialize rec >"$out" 2>&1 || { bad "no-op materialize rec errored"; cat "$out"; }
+[[ -z "$(writes)" ]] && grep -qF 'already materialized TASK-REC-001' "$out" \
+  && ok "a plan the Beads already agree with makes no tracker write" \
+  || { bad "no-op run wrote: $(writes)"; cat "$out"; }
+
+# A changed task text updates the open Bead's description and acceptance and nothing else;
+# the closed Bead of a changed task is not touched.
+sed -i 's|Tests: small (a case).|Tests: small (a changed case).|; s|Tests: small (c case).|Tests: small (a changed c case).|' "$rec/tasks.md"
+: >"$BD_CALLS"
+"$nogg" materialize rec >"$out" 2>&1 || { bad "reconcile run errored"; cat "$out"; }
+python3 - "$BD_CALLS" <<'PY' && ok "one update gives the open Bead the new description and acceptance, and no other field" || bad "reconcile calls wrong: $(cat "$BD_CALLS")"
+import json, sys
+writes = [c for c in map(json.loads, open(sys.argv[1])) if c[0] != "list"]
+assert [c[:2] for c in writes] == [["update", "SPEC-new2"]], writes
+call = writes[0]
+names = sorted(a.split("=", 1)[0] for a in call[2:])
+assert names == ["--acceptance", "--description"], call
+assert any(a.startswith("--description=openspec/changes/rec/tasks.md\n\n- [ ] TASK-REC-001") and "a changed case" in a for a in call), call
+assert any(a.startswith("--acceptance=") and "a changed case" in a for a in call), call
+PY
+grep -qxF 'TASK-REC-001: SPEC-new2 updated: description, acceptance' "$out" \
+  && ok "one output line names the Bead and its updated fields" \
+  || { bad "no update line"; cat "$out"; }
+! grep -qF 'SPEC-new4' "$BD_CALLS" && ! grep -qF 'SPEC-new4 updated' "$out" \
+  && ok "the closed Bead of a changed task is not touched" || bad "the closed Bead was updated"
+
+# Once updated, the Bead agrees with the plan: the next run writes nothing.
+edit_rows "$BD_FIXTURE" '
+for row in rows:
+    if row["id"] == "SPEC-new2":
+        row["description"] = row["description"].replace("(a case)", "(a changed case)")
+        row["acceptance_criteria"] = row["acceptance_criteria"].replace("(a case)", "(a changed case)")
+'
+: >"$BD_CALLS"
+"$nogg" materialize rec >"$out" 2>&1 || { bad "run after reconcile errored"; cat "$out"; }
+[[ -z "$(writes)" ]] && ok "the run after a reconcile writes nothing" || bad "wrote again: $(writes)"
+
+# A changed tier or security tag moves only those labels; every other label stays.
+edit_rows "$BD_FIXTURE" '
+for row in rows:
+    if row["id"] == "SPEC-new3":
+        row["labels"] = [l for l in row["labels"] if l != "tier:standard"] + ["tier:complex", "team:blue"]
+'
+: >"$BD_CALLS"
+"$nogg" materialize rec >"$out" 2>&1 || { bad "label run errored"; cat "$out"; }
+[[ "$(writes)" == '["update", "SPEC-new3", "--add-label", "tier:standard", "--remove-label", "tier:complex"]' ]] \
+  && grep -qxF 'TASK-REC-002: SPEC-new3 updated: labels' "$out" \
+  && ok "a stale tier label is swapped and a hand-added label stays" \
+  || { bad "label reconcile: $(writes)"; cat "$out"; }
+edit_rows "$BD_FIXTURE" '
+for row in rows:
+    if row["id"] == "SPEC-new3": row["labels"] = [l for l in row["labels"] if l not in ("tier:complex", "team:blue")] + ["tier:standard"]
+'
+
+# A hand-wired edge stays and is reported; a removed task's open Bead is an orphan.
+edit_rows "$BD_FIXTURE" '
+for row in rows:
+    if row["id"] == "SPEC-new2":
+        row["dependencies"].append({"issue_id": "SPEC-new2", "depends_on_id": "SPEC-hand", "type": "blocks"})
+        row["dependency_count"] += 1
+rows.append({"id": "SPEC-hand", "status": "open", "labels": []})
+rows.append({"id": "SPEC-gone", "status": "open", "title": "TASK-REC-009: removed", "notes": "n",
+             "labels": ["openspec:change:rec", "openspec:task:TASK-REC-009"]})
+'
+: >"$BD_CALLS"
+rc=0; "$nogg" materialize rec >"$out" 2>&1 || rc=$?
+[[ $rc -eq 0 && -z "$(writes)" ]] \
+  && grep -F 'SPEC-new2' "$out" | grep -F 'SPEC-hand' | grep -qiF 'kept' \
+  && ok "a hand-wired edge stays and is reported" || { bad "hand-wired edge: rc=$rc $(writes)"; cat "$out"; }
+grep -F 'SPEC-gone' "$out" | grep -F 'TASK-REC-009' | grep -qi 'orphan' \
+  && ok "a removed task's open Bead is reported as an orphan and left alone" \
+  || { bad "no orphan report"; cat "$out"; }
+rc=0; "$nogg" validate >"$out" 2>&1 || rc=$?
+grep -qF 'SPEC-gone maps missing task TASK-REC-009' "$out" \
+  && ok "validate still reports the orphan as a defect" || bad "validate lost the orphan defect"
+
+# A change materialized before epics existed: no epic, no parent; its open Beads become the
+# epic's children and the closed one stays.
+edit_rows "$BD_FIXTURE" '
+rows[:] = [r for r in rows if r["id"] not in ("SPEC-hand", "SPEC-gone", "SPEC-new1")]
+for row in rows: row.pop("parent", None)
+'
+: >"$BD_CALLS"
+"$nogg" materialize rec >"$out" 2>&1 || { bad "older-change run errored"; cat "$out"; }
+python3 - "$BD_CALLS" "$BD_CREATE_LOG" <<'PY' && ok "an older change gets its epic and only its open Beads are re-parented" || { bad "older change: $(cat "$BD_CALLS")"; cat "$out"; }
+import json, sys
+writes = [c for c in map(json.loads, open(sys.argv[1])) if c[0] != "list"]
+assert sum(1 for c in writes if c[0] == "create") == 1 and writes[0][0] == "create" and "epic" in writes[0], writes
+epic = f"SPEC-new{sum(1 for _ in open(sys.argv[2]))}"
+parents = {c[1]: c[c.index("--parent") + 1] for c in writes if c[0] == "update" and "--parent" in c}
+assert parents == {"SPEC-new2": epic, "SPEC-new3": epic}, parents
+assert not any(len(c) > 1 and c[1] == "SPEC-new4" for c in writes), writes
+assert not any(c[0] == "dep" for c in writes), writes
+PY
+grep -qF 'TASK-REC-001: SPEC-new2 updated: parent' "$out" \
+  && ok "the parent is named among the updated fields" || { bad "no parent line"; cat "$out"; }
+
+# No open Bead, no epic: a change whose Beads are all closed gets neither.
+edit_rows "$BD_FIXTURE" '
+for row in rows: row["status"] = "closed"
+'
+: >"$BD_CALLS"
+"$nogg" materialize rec >"$out" 2>&1 || { bad "all-closed run errored"; cat "$out"; }
+[[ -z "$(writes)" ]] && ok "a change whose Beads are all closed gets no epic and no update" || bad "all-closed run wrote: $(writes)"
+rm -rf "$rec" "$root/.nogging/state/materialize-rec.json"
 
 unset NOGGING_ROOT BD_FIXTURE BD_CREATE_LOG BD_CALLS
 

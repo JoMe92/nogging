@@ -382,3 +382,48 @@ def epic_fields(change, proposal_text, has_design):
             "labels": [f"openspec:change:{change}", EPIC_LABEL],
             "spec_id": f"openspec/changes/{change}", "description": description,
             "design": f"openspec/changes/{change}/design.md" if has_design else ""}
+
+
+# --- Reconciling a changed plan into open Beads (beads-owned-status, Decision 8) ----------
+# (name printed by materialize, key of the plan's fields, key of `bd list --json`)
+OWNED_FIELDS = (("title", "title", "title"), ("description", "description", "description"),
+                ("acceptance", "acceptance", "acceptance_criteria"), ("spec id", "spec_id", "spec_id"),
+                ("design", "design", "design"))
+
+
+def _plan_label(label):
+    return label.startswith("tier:") or label == "security"
+
+
+def owned_differences(issue, fields):
+    """{name: planned value} for each field the plan owns that differs on `issue`, in the
+    order of OWNED_FIELDS, then `labels` as `(labels to add, labels to remove)` for the
+    `tier:` and `security` labels. Empty for a closed Bead. The plan never erases: an empty
+    planned value leaves the Bead's field as it is. Status, assignee, priority, notes and
+    every other label are the people's and are not read."""
+    if issue.get("status") == "closed":
+        return {}
+    diff = {}
+    for name, plan_key, bead_key in OWNED_FIELDS:
+        planned = (fields.get(plan_key) or "").strip()
+        if planned and planned != (issue.get(bead_key) or "").strip():
+            diff[name] = fields[plan_key]
+    planned = [label for label in fields.get("labels", []) if _plan_label(label)]
+    current = [label for label in (issue.get("labels") or []) if _plan_label(label)]
+    add = [label for label in planned if label not in current]
+    remove = [label for label in current if label not in planned]
+    if add or remove:
+        diff["labels"] = (add, remove)
+    return diff
+
+
+def orphan_beads(issues, change, task_ids):
+    """`(Bead ID, task)` of each Bead of `change` that is not closed and maps a task
+    that is not in `task_ids` (the change's live tasks): its task left the plan."""
+    orphans = []
+    for issue in issues:
+        mapped = classify_mapping(issue)
+        if (mapped.kind == "mapped" and mapped.change == change and mapped.task not in task_ids
+                and issue.get("status") != "closed"):
+            orphans.append((str(issue_id(issue)), mapped.task))
+    return orphans
