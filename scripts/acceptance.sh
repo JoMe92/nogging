@@ -66,7 +66,7 @@ if [[ $mechanical -eq 1 ]]; then
   export BD_FIXTURE BD_CREATE_LOG
   # Same contract as scripts/nogg.test.sh: `list` prints $BD_FIXTURE,
   # `show <id>` prints the $BD_FIXTURE records with that id, `create` appends its argv
-  # to $BD_CREATE_LOG (a line feed as \n) and prints a new Bead ID, `dep add` is accepted.
+  # to $BD_CREATE_LOG (a line feed as \n) and prints a new Bead ID, `dep add` and `update <id> --parent` are accepted.
   cat >"$work/bin/bd" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -76,6 +76,7 @@ case "${1:-}" in
   create) line="$*"; printf '%s\n' "${line//$'\n'/\\n}" >>"${BD_CREATE_LOG:-/dev/null}"
           echo "SPEC-acc$(grep -c '^create ' "${BD_CREATE_LOG:-/dev/null}" || true)" ;;
   dep)    [[ "${2:-}" == add ]] || { echo "unexpected bd call: $*" >&2; exit 1; } ;;
+  update) [[ "${3:-}" == --parent ]] || { echo "unexpected bd call: $*" >&2; exit 1; } ;;
   version|--version) echo "bd stub (acceptance --mechanical)" ;;
   *) echo "unexpected bd call: $*" >&2; exit 1 ;;
 esac

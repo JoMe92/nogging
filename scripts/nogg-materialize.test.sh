@@ -43,7 +43,8 @@ git -C "$root" commit -q -m "chore: scratch root [SPEC-000]"
 
 # --- a `bd` stub: list -> fixture, create -> append to the create log (one line a call,
 # a line feed written as \n) and print a new Bead ID, every call -> one JSON line in
-# $BD_CALLS. BD_CREATE_FAIL_AT=<n> makes the n-th create of a log fail.
+# $BD_CALLS. BD_CREATE_FAIL_AT=<n> makes the n-th create of a log fail, BD_UPDATE_FAIL_AT=<n>
+# the n-th `update --parent` of $BD_CALLS.
 mkdir -p "$work/bin"
 cat >"$work/bin/bd" <<'STUB'
 #!/usr/bin/env python3
@@ -62,7 +63,12 @@ elif command == "create":
     count = sum(1 for _ in open(os.environ["BD_CREATE_LOG"]))
     if os.environ.get("BD_CREATE_FAIL_AT") == str(count):
         sys.exit("stub bd create: forced failure")
-    print(f"SPEC-new{count}")
+    # Like bd 1.2.2: a child created with --parent gets a dotted ID.
+    print(f"{args[args.index('--parent') + 1]}.{count}" if "--parent" in args else f"SPEC-new{count}")
+elif command == "update" and "--parent" in args:
+    count = sum(1 for line in open(os.environ["BD_CALLS"]) if line.startswith('["update"'))
+    if os.environ.get("BD_UPDATE_FAIL_AT") == str(count):
+        sys.exit("stub bd update: forced failure")
 elif command == "dep" and args[1:2] == ["add"]:
     pass
 else:
@@ -267,7 +273,8 @@ JSON
 
 # --- 6. complete task Beads, the change epic and the plan's edges -----------
 # beads-owned-status Decisions 6 and 7: the epic is created before its children; each child
-# gets --parent, --no-inherit-labels and every field; the plan's `Depends on:` becomes
+# is created with every field and no --parent (bd would give it a dotted ID the commit hook
+# refuses), then made the epic's child with `update --parent`; the plan's `Depends on:` becomes
 # `blocks` edges after the creates; a second run makes no write; an unknown or
 # unmaterialized dependency refuses before any create; the journal covers the epic.
 full="$root/openspec/changes/full"
@@ -320,7 +327,7 @@ def flag(call, name):
     if name in call: return call[call.index(name) + 1]
     found = [a[len(name) + 1:] for a in call if a.startswith(name + "=")]
     return found[0] if found else None
-epic, one, two = writes[0], writes[1], writes[2]
+epic, one, one_parent, two, two_parent = writes[:5]
 assert flag(epic, "--type") == "epic", epic
 assert flag(epic, "--title") == "full: Complete demo Beads", epic
 assert flag(epic, "--labels") == "openspec:change:full,openspec:epic", epic
@@ -330,7 +337,7 @@ assert flag(epic, "--design") == "openspec/changes/full/design.md", epic
 assert "--parent" not in epic, epic
 for child, task in ((one, "TASK-FUL-001"), (two, "TASK-FUL-002")):
     assert flag(child, "--type") == "task", child
-    assert flag(child, "--parent") == "SPEC-new1" and "--no-inherit-labels" in child, child
+    assert "--parent" not in child and "--no-inherit-labels" not in child, child
     assert flag(child, "--spec-id") == "openspec/changes/full#" + task, child
     assert flag(child, "--description").startswith("openspec/changes/full/tasks.md\n\n- [ ] " + task), child
     assert "--silent" in child, child
@@ -341,8 +348,19 @@ assert flag(one, "--acceptance") == ("The first behaviour works.\n\nTests: small
 assert flag(one, "--design") == ("openspec/changes/full/design.md\nDecision 1: The first decision\n"
                                  "openspec/changes/full/specs/cap-a/spec.md"), one
 assert flag(two, "--design") == "openspec/changes/full/design.md", two
-assert writes[3:] == [["dep", "add", "SPEC-new3", "SPEC-new2", "--type", "blocks"],
-                      ["dep", "add", "SPEC-new3", "SPEC-d03", "--type", "blocks"]], writes[3:]
+assert one_parent == ["update", "SPEC-new2", "--parent", "SPEC-new1"], one_parent
+assert two_parent == ["update", "SPEC-new3", "--parent", "SPEC-new1"], two_parent
+assert writes[5:] == [["dep", "add", "SPEC-new3", "SPEC-new2", "--type", "blocks"],
+                      ["dep", "add", "SPEC-new3", "SPEC-d03", "--type", "blocks"]], writes[5:]
+PY
+# Every created ID passes the Bead token rule of the commit-msg hook.
+python3 - "$BD_CALLS" "$here/hooks/commit-msg" <<'PY' && ok "every created Bead ID passes the commit-msg token rule" || bad "a created ID fails the token rule"
+import json, re, sys
+rule = re.search(r"bead_token='([^']+)'", open(sys.argv[2]).read()).group(1)
+ids = {a for c in map(json.loads, open(sys.argv[1])) if c[0] in ("update", "dep") for a in c[1:] if a.startswith("SPEC-")}
+assert ids == {"SPEC-new1", "SPEC-new2", "SPEC-new3", "SPEC-d03"}, ids
+for bead in ids:
+    assert re.search(rule, f"feat: x [{bead}]"), bead
 PY
 [[ ! -e "$root/.nogging/state/materialize-full.json" ]] \
   && ok "the journal is deleted on clean completion" || bad "materialize full left its journal"
@@ -431,12 +449,46 @@ cat >"$BD_FIXTURE" <<'JSON'
    "labels": ["openspec:change:full", "openspec:epic"]}
 ]
 JSON
-: >"$BD_CREATE_LOG"; : >"$BD_CALLS"
+: >"$BD_CALLS"   # the create log keeps its two lines, so new IDs do not repeat SPEC-new1
 "$nogg" materialize full >"$out" 2>&1 || { bad "resumed materialize full errored"; cat "$out"; }
-! grep -qF -- '--type epic' "$BD_CREATE_LOG" && [[ "$(grep -c -- '--parent SPEC-new1 ' "$BD_CREATE_LOG")" == 2 ]] \
+[[ "$(grep -c '^\["create"' "$BD_CALLS")" == 2 ]] && ! grep -qF -- '"epic"' "$BD_CALLS" \
+  && [[ "$(grep -c '^\["update", "SPEC-new[34]", "--parent", "SPEC-new1"\]' "$BD_CALLS")" == 2 ]] \
   && [[ ! -e "$journal" ]] \
   && ok "the resumed run creates no second epic and parents both tasks to the first" \
-  || bad "resumed run: $(cat "$BD_CREATE_LOG")"
+  || bad "resumed run: $(cat "$BD_CALLS")"
+
+# A crash between a task's create and its parent update: the resumed run creates no second
+# Bead for it and makes the one it has the epic's child.
+cat >"$BD_FIXTURE" <<'JSON'
+[
+  {"id": "SPEC-d03", "status": "closed",
+   "labels": ["openspec:change:demo", "openspec:task:TASK-DEMO-003"]}
+]
+JSON
+: >"$BD_CREATE_LOG"; : >"$BD_CALLS"
+rc=0; BD_UPDATE_FAIL_AT=1 "$nogg" materialize full >"$out" 2>&1 || rc=$?
+[[ $rc -ne 0 && "$(grep -c '^\["create"' "$BD_CALLS")" == 2 ]] && python3 -c '
+import json, sys
+assert json.load(open(sys.argv[1]))["tasks_created"] == []
+' "$journal" && ok "a failed parent update leaves the task uncounted in the journal" \
+  || { bad "interrupted parent update: rc=$rc"; cat "$BD_CALLS"; }
+cat >"$BD_FIXTURE" <<'JSON'
+[
+  {"id": "SPEC-d03", "status": "closed",
+   "labels": ["openspec:change:demo", "openspec:task:TASK-DEMO-003"]},
+  {"id": "SPEC-new1", "status": "open", "issue_type": "epic",
+   "labels": ["openspec:change:full", "openspec:epic"]},
+  {"id": "SPEC-new2", "status": "open",
+   "labels": ["openspec:change:full", "openspec:task:TASK-FUL-001", "tier:standard"], "dependencies": []}
+]
+JSON
+: >"$BD_CALLS"
+"$nogg" materialize full >"$out" 2>&1 || { bad "materialize after an interrupted update errored"; cat "$out"; }
+[[ "$(grep -c -- '--title TASK-FUL-001' "$BD_CREATE_LOG")" == 1 ]] \
+  && grep -qxF '["update", "SPEC-new2", "--parent", "SPEC-new1"]' "$BD_CALLS" \
+  && [[ "$(grep -c '^\["create"' "$BD_CALLS")" == 1 ]] && [[ ! -e "$journal" ]] \
+  && ok "the resumed run gives the one Bead its parent and creates only the missing task" \
+  || { bad "resume after an interrupted update: $(cat "$BD_CALLS")"; cat "$out"; }
 
 # An existing second epic, or an epic with a task label, refuses the change by name.
 for extra in '{"id": "SPEC-twin", "status": "open", "labels": ["openspec:change:full", "openspec:epic"]}' \

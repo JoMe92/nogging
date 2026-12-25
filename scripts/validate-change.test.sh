@@ -65,6 +65,7 @@ elif sys.argv[1] == 'create':
     labels = sys.argv[sys.argv.index('--labels')+1].split(',')
     issues.append(dict(id='SPEC-new%d' % len(issues), labels=labels, status='open')); p.write_text(json.dumps(issues))
     print('SPEC-new%d' % (len(issues) - 1))
+elif sys.argv[1] == 'update': pass
 else: sys.exit(2)
 '''); stub.chmod(0o755)
     env = {'HOME': td, 'NOGGING_ROOT': str(repo), 'PATH': str(binaries)}

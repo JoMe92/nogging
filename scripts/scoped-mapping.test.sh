@@ -62,7 +62,7 @@ elif sys.argv[1]=='create':
  labels=sys.argv[sys.argv.index('--labels')+1].split(',')
  issues.append(dict(id='SPEC-created%d'%len(issues),labels=labels,status='open'));p.write_text(json.dumps(issues))
  print(issues[-1]['id'])
-elif sys.argv[1:3]==['dep','add']:pass
+elif sys.argv[1:3]==['dep','add'] or sys.argv[1]=='update':pass
 else:sys.exit(2)
 ''');stub.chmod(0o755)
     env={**os.environ,'NOGGING_ROOT':str(root),'TRACKER':str(tracker),'PATH':str(binaries)+os.pathsep+os.environ['PATH']}

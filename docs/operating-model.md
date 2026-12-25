@@ -216,7 +216,7 @@ naming each id, when one has no Bead (a task of a change that is not materialize
 A task without the field gets no edge; wiring an edge by hand stays allowed.
 
 `./scripts/nogg materialize <change>` first finds or creates the change epic, then creates
-each missing task Bead as its child, then adds the `blocks` edges the plan names, so a Lead
+each missing task Bead and makes it the epic's child, then adds the `blocks` edges the plan names, so a Lead
 starts from `bd show <id>`:
 
 | Bead | Field | From the plan |
@@ -227,7 +227,7 @@ starts from `bd show <id>`:
 | epic | description | the proposal's "Why" section, cut at 4 000 characters with a pointer to the file |
 | epic | design | `openspec/changes/<change>/design.md` when it exists |
 | task | title, labels | `TASK-…: <summary>`; `openspec:change:<change>`, `openspec:task:<TASK-ID>`, `tier:<routine\|standard\|complex>` from the tier tag, `security` for `[security]` |
-| task | parent | the change epic, without the epic's labels |
+| task | parent | the change epic, set with `bd update <id> --parent <epic>` right after the create: `bd create --parent` would give a dotted ID (`<epic>.1`) that the commit hook's Bead token refuses, and the task gets none of the epic's labels |
 | task | spec id | `openspec/changes/<change>#<TASK-ID>`, so `bd list --spec openspec/changes/<change>#` lists the change |
 | task | description | a line naming `tasks.md`, then the task's whole block as written |
 | task | acceptance | the behaviour sentence, then the `Tests:` and `Check:` text |
@@ -237,9 +237,11 @@ starts from `bd show <id>`:
 An epic is not work: it satisfies no task, archive readiness ignores it, and it blocks only
 through edges someone adds. Two epics for one change, or an epic with a task label, is a
 mapping defect that names the Beads, and `materialize` refuses that change. A second run
-creates nothing for a task or an epic that already has a Bead, open or closed. A change
+creates nothing for a task or an epic that already has a Bead, open or closed, and gives an
+open task Bead without a parent (a run stopped between its create and the update) the epic. A change
 materialized before epics existed keeps its Beads as they are until a new task is added; the
-epic is then created for the new Bead.
+epic is then created, and the new Bead and the change's open Beads without a parent become its
+children.
 
 Task text describes behaviour and how it is checked, not the code that will
 carry it. When the ceremony mode is not `always-full` (see

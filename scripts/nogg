@@ -1792,12 +1792,13 @@ def materialize_plan(change, tasks, issues, selected):
                                      (folder / "design.md").is_file())
     return (str(issue_id(epics[0])) if epics else None), epic, plan
 
-def materialize_create(kind, fields, parent=None):
-    """One `bd create` with every field the plan gives; the new Bead's ID (from --silent)."""
+def materialize_create(kind, fields):
+    """One `bd create` with every field the plan gives; the new Bead's ID (from --silent).
+
+    Never with `--parent`: bd then gives the child a dotted ID (`<epic>.1`) that the Bead token
+    rule of the commit hooks refuses. `materialize_parent` sets the parent right after."""
     args = [CFG["beads_command"], "create", "--title", fields["title"], "--type", kind,
             "--labels", ",".join(fields["labels"])]
-    if parent:
-        args += ["--parent", parent, "--no-inherit-labels"]
     args.append(f"--spec-id={fields['spec_id']}")
     args.append(f"--description={fields['description']}")
     for flag, key in (("--acceptance", "acceptance"), ("--design", "design")):
@@ -1809,6 +1810,11 @@ def materialize_create(kind, fields, parent=None):
     if not _lib_import("bead_id").is_bead_id(bead):
         raise ToolError(f"bd create gave no Bead ID for {fields['title'].split(':', 1)[0]} (output: {bead[:80]!r})")
     return bead
+
+def materialize_parent(task, bead, epic):
+    """Make `bead` a child of the change epic; its ID and labels stay as they are."""
+    run(CFG["beads_command"], "update", bead, "--parent", epic)
+    print(f"{task}: {bead} is a child of the epic {epic}")
 
 def blocking_targets(issue):
     """The Bead IDs `issue` already depends on with a `blocks` edge, or None when its
@@ -1880,7 +1886,13 @@ def materialize(change):
             blocker = (bead_of.get(target) if kind == "task" else target)
             if blocker is None or blocker not in have:
                 edges.append((task, kind, target))
-    if not to_create and not edges:
+    # An open task Bead without a parent gets the epic: a run interrupted between a create
+    # and its parent update leaves one (the full reconcile is TASK-BOS-003).
+    unparented = [task for task in planned if task in existing
+                  and existing[task].get("status") != "closed" and not existing[task].get("parent")]
+    if not (epic_id or to_create):
+        unparented = []
+    if not to_create and not edges and not unparented:
         for task in planned:
             print(f"already materialized {task}")
         journal.unlink(missing_ok=True)   # a crashed run's journal: nothing is left to do
@@ -1893,8 +1905,12 @@ def materialize(change):
     for task in planned:
         if task in existing:
             print(f"already materialized {task}")
+            if task in unparented:
+                materialize_parent(task, bead_of[task], epic_id)
             continue
-        bead_of[task] = materialize_create("task", plan[task][0], parent=epic_id)
+        bead_of[task] = materialize_create("task", plan[task][0])
+        # The task counts as created only once it is the epic's child.
+        materialize_parent(task, bead_of[task], epic_id)
         created.append(task)
         write_journal()
         print(f"materialized {task}")
