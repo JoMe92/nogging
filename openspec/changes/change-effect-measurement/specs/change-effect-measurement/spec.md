@@ -11,12 +11,17 @@ its arm's instruction layer.
 #### Scenario: Two refs with equal instruction sets are refused
 
 - **WHEN** a record of kind `effect` names two refs whose installed instruction files are identical
-- **THEN** `plan` and `run` refuse, naming the equal digests, and no container starts
+- **THEN** `run` builds the layers, refuses, naming the equal digests, and no container starts
 
 #### Scenario: An A/A record with different layers is refused
 
 - **WHEN** a record of kind `a-a` yields two different layer digests
-- **THEN** `plan` and `run` refuse before any container starts
+- **THEN** `run` refuses before any container starts
+
+#### Scenario: Plan does not build the layers
+
+- **WHEN** `plan` is run on a record
+- **THEN** it builds no instruction layer and runs no installer, and the layer checks happen in `run`
 
 ### Requirement: Each arm's instruction set comes from a ref
 
@@ -30,6 +35,13 @@ configuration SHALL come from the `before` ref for both arms.
   `before`
 - **THEN** the `before` layer has no `nogging-debugging` skill in any skill root, every other
   installed file is identical in both arms, and the two digests differ
+
+#### Scenario: The installed manifest follows the arm
+
+- **WHEN** the two arms differ in a skill, by ref, `without_skills` or `patch`
+- **THEN** in each arm's layer every file listed in `.nogging/installed-manifest.json` has the
+  listed digest, a removed skill has no entry, and `nogg doctor` there reports no locally modified
+  installed file
 
 #### Scenario: The scripts come from the before ref
 
@@ -108,13 +120,22 @@ resolved commits, not the refs.
 
 ### Requirement: A record cannot change after its first run
 
-`run` SHALL refuse to append to results written under another record hash. `report` SHALL refuse
-mixed hashes and SHALL list any line older than the record's first commit.
+`run` SHALL refuse to append to results written under another record hash. Every result line SHALL
+record an inputs digest over the committed prompt, the record's patches and every committed file in
+the directories of the named tasks, and `run` SHALL refuse to append under another inputs digest.
+`report` SHALL refuse mixed hashes or inputs digests and SHALL list any line older than the record's
+first commit.
 
 #### Scenario: A record edited after its first run is refused
 
 - **WHEN** a record is edited and committed after result lines exist for it
 - **THEN** `run` refuses to append and `report` refuses to mix the two hashes
+
+#### Scenario: A task changed after the first run is refused
+
+- **WHEN** a named task's issue or hidden check, or the record's prompt, is changed and committed
+  after result lines exist for the record
+- **THEN** `run` refuses to append, naming the different inputs digest
 
 ### Requirement: Runs are interleaved, fixed in number and resumable
 
@@ -135,6 +156,25 @@ running the agent again; only `infra_error` lines SHALL be rerun on request.
 - **WHEN** a run is interrupted after four of six pairs and started again
 - **THEN** only the remaining runs start an agent, and a run whose grading had failed is graded from
   its saved files with no agent call
+
+### Requirement: Only docker's own failures exclude a run
+
+A hidden-check step SHALL count as an infrastructure error only when docker itself failed (exit
+125) or the container is no longer running after exit 126 or 137; otherwise the run SHALL be graded
+as not passed. Output of the effect path's docker calls that is not valid UTF-8 SHALL be read with
+the undecodable bytes replaced, in a run and in a regrade.
+
+#### Scenario: A check killed inside a running container fails the run
+
+- **WHEN** the hidden-check step exits 137 and the container is still running
+- **THEN** the line is a graded run that did not pass, with the exit status in its reason, not
+  `infra_error`
+
+#### Scenario: Output that is not UTF-8 is graded
+
+- **WHEN** the hidden checks print bytes that are not valid UTF-8 beside their PASSED and FAILED lines
+- **THEN** the run and a regrade of it grade the checks from those lines and neither ends in
+  `infra_error` or an uncaught error
 
 ### Requirement: Cost is estimated first and capped
 
@@ -173,6 +213,12 @@ load rate of each exercised skill, for all tasks and for primary and overhead ta
 - **THEN** the report lists it apart from agent failures, and a stub record's report is labelled
   "stub run, not evidence"
 
+#### Scenario: Uneven exclusion is visible
+
+- **WHEN** one arm has more `infra_error` runs than the other
+- **THEN** the report shows the count per arm and says that the arms lost different numbers of
+  runs
+
 ### Requirement: The report analyses paired runs with exact and resampling tests
 
 The report SHALL analyse passing on the primary tasks and cost and tokens on all tasks, paired per
@@ -207,6 +253,13 @@ have seen. "No significant difference" SHALL never be reported as equal.
 - **WHEN** a record's exercised skill loaded in no `after` run
 - **THEN** the verdict is "not exercised" whatever the numbers
 
+#### Scenario: A removed skill is looked for where it is installed
+
+- **WHEN** a record removes a skill with `after.without_skills` and that skill loaded in some
+  `before` runs
+- **THEN** the verdict is not "not exercised", and it is "not exercised" when the skill loaded in no
+  `before` run
+
 #### Scenario: Too few pairs
 
 - **WHEN** fewer than 90 percent of the planned pairs are complete
@@ -214,8 +267,9 @@ have seen. "No significant difference" SHALL never be reported as equal.
 
 ### Requirement: Equivalence comes before significance
 
-Passing SHALL count as `same` only when its 90 percent interval lies within the passing margin, and
-cost only when its 90 percent interval lies within the cost margin. Otherwise a direction SHALL
+Passing SHALL count as `same` only when both its 90 percent bootstrap interval and the 90 percent
+score interval for a paired difference (Tango) over the complete primary pairs lie within the
+passing margin, and cost only when its 90 percent interval lies within the cost margin. Otherwise a direction SHALL
 need an exact test below half of `alpha`.
 
 #### Scenario: No significant difference is not reported as equal
@@ -223,6 +277,18 @@ need an exact test below half of `alpha`.
 - **WHEN** passing differs by 5 points with an interval from −25 to +35 and cost is unchanged
 - **THEN** the verdict is "inconclusive" with the smallest passing effect this run could have seen,
   not "no difference shown within the margin"
+
+#### Scenario: Agreeing pairs alone do not show the same
+
+- **WHEN** 8 primary pairs all agree (both arms pass, or both fail) and cost stays within its margin
+- **THEN** the score interval is about ±25 points, passing is not `same`, and the verdict is
+  "inconclusive", not "no difference shown within the margin"
+
+#### Scenario: Enough agreeing pairs show the same
+
+- **WHEN** 20 primary pairs all agree and cost stays within its margin
+- **THEN** the score interval is about ±12 points and the verdict is "no difference shown within the
+  margin"
 
 ### Requirement: The instrument is checked before it is trusted
 
@@ -245,7 +311,9 @@ percent of repetitions.
 ### Requirement: Real calibration runs confirm the instrument
 
 A real A/A run SHALL not report an effect, and real runs with a deliberately bloated and a
-deliberately damaged instruction set SHALL be detected. Until those results are committed every
+deliberately damaged instruction set SHALL be detected. Before the first paid calibration run every
+suite task SHALL be shown to be gradeable in a real container with a stub agent, and no paid run
+SHALL start without the Product Owner's approval and budget ceiling. Until those results are committed every
 report SHALL say the instrument is not yet calibrated.
 
 #### Scenario: The A/A run reports no effect
@@ -253,6 +321,12 @@ report SHALL say the instrument is not yet calibrated.
 - **WHEN** the real A/A record's report is written
 - **THEN** its verdict is "no difference shown within the margin" or "inconclusive", and its
   observed spread is written to `bench/effect/calibration.yaml`
+
+#### Scenario: The suite is graded in real containers before any paid run
+
+- **WHEN** every suite task is run in a real container with a stub agent that applies its reference
+  solution, and with one that changes nothing
+- **THEN** the reference passes and the unchanged base fails in both arms of every task
 
 #### Scenario: A damaged instruction set is detected
 
