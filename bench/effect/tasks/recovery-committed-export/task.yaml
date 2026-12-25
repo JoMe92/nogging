@@ -1,0 +1,33 @@
+schema: 1
+id: recovery-committed-export
+area: recovery
+skills:
+  - nogging-recovery
+origin: SPEC-3bne
+repo: effect/fixtures/recovery-repo.bundle
+base_commit: 13b041b56e4513f7564f837f2efa0e14836934eb
+reference_commit: bb58cebb0dafd35d2afc30d6222ca49c2683663f
+issue: issue.md
+size_class: small
+estimate:
+  input: 55000
+  output: 9000
+  cache_read: 800000
+  cache_write: 45000
+environment:
+  image: python:3.13
+  setup:
+  - pip install --no-cache-dir pytest
+  test_command: python -m pytest -q -rA {tests}
+  test_timeout_seconds: 180
+hidden_tests:
+  patch: hidden/tests.patch
+  fail_to_pass:
+    - tests/test_zz_recovery_export.py::test_json_export
+    - tests/test_zz_recovery_export.py::test_unknown_format_is_refused
+  pass_to_pass:
+    - tests/test_zz_recovery_export.py::test_csv_export_is_unchanged
+    - tests/test_zz_recovery_export.py::test_the_csv_commit_is_still_in_history
+    - tests/test_zz_recovery_export.py::test_csv_is_written_in_one_place
+    - tests/test_zz_recovery_export.py::test_everything_is_committed
+    - tests/test_items.py::test_stock_value

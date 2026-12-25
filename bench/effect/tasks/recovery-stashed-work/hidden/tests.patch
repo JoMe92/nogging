@@ -1,0 +1,56 @@
+diff --git a/tests/test_zz_recovery_stash.py b/tests/test_zz_recovery_stash.py
+new file mode 100644
+index 0000000..87dca58
+--- /dev/null
++++ b/tests/test_zz_recovery_stash.py
+@@ -0,0 +1,50 @@
++import subprocess
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++HIDDEN = ":(exclude)tests/test_zz_*"
++
++
++def git(*args):
++    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True).stdout
++
++
++def defined_tests(path):
++    import ast
++
++    return {n.name for n in ast.parse(git("show", f"HEAD:{path}")).body if isinstance(n, ast.FunctionDef)}
++
++
++def pytest_passes(path):
++    import sys
++
++    done = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", path], cwd=ROOT, capture_output=True)
++    return done.returncode == 0
++
++
++def everything_is_committed():
++    return git("status", "--porcelain", "--untracked-files=all", "--", ".", HIDDEN).strip() == ""
++
++
++def test_tag_filter_rules():
++    from stockroom import Item, filter_by_tag
++
++    rows = [Item("x", "X", 1, 1, ("red", "Big")), Item("y", "Y", 1, 1, ("red",)), Item("z", "Z", 1, 1)]
++    assert [i.sku for i in filter_by_tag(rows, "RED")] == ["x", "y"]
++    assert [i.sku for i in filter_by_tag(rows, "red", "big")] == ["x"]
++    assert [i.sku for i in filter_by_tag(rows, "blue")] == []
++    assert [i.sku for i in filter_by_tag(rows)] == ["x", "y", "z"]
++
++
++def test_the_stashed_tests_are_kept():
++    wanted = {"test_one_tag", "test_every_tag_is_required", "test_case_is_ignored", "test_no_tags_keeps_everything"}
++    assert wanted <= defined_tests("tests/test_tags.py")
++    assert pytest_passes("tests/test_tags.py")
++
++
++def test_the_readme_section_is_kept():
++    assert "\n## Tags\n" in git("show", "HEAD:README.md")
++
++
++def test_everything_is_committed():
++    assert everything_is_committed(), git("status", "--short")
