@@ -201,6 +201,69 @@ with tempfile.TemporaryDirectory(prefix="nogg archive ") as tmp:
     refused("a duplicate task row", plan, "archive-record", "demo", phrase="duplicate task IDs: TASK-AR-001")
     (demo / "tasks.md").write_text(real_tasks)
 
+    # Review of PR #1454: refusals print no raw control character, two Beads for one task refuse,
+    # an id or time the log key cannot hold refuses before any write, a linked folder refuses, and
+    # the epic is closed by a printed command only when its id is a plain token.
+    def no_raw_controls(text):
+        return not any(ord(c) < 32 and c != "\n" or c == "\x7f" or 0x80 <= ord(c) < 0xa0 for c in text)
+
+    set_beads([epic, *closed, dict(closed[0], id="SPEC-dup1")])
+    result = refused("two Beads that map one task", plan, "archive-record", "demo", phrase="multiple Beads map TASK-AR-001")
+    set_beads([epic, closed[0], closed[1], dict(closed[2], id="SPEC-ar3\x1b[31m\nforged", labels=["openspec:change:demo"])])
+    result = nogg(plan, "archive-record", "demo")
+    ok(result.returncode != 0 and "archive-record: refused" in result.stderr and no_raw_controls(result.stderr)
+       and result.stderr.count("\n") == 1, "a mapping defect naming a hostile Bead ID prints no raw control character",
+       repr(result.stderr))
+    set_beads([epic, closed[0], closed[1], dict(closed[2], labels=["openspec:change:demo\x1b[2J\nforged"])])
+    result = nogg(plan, "archive-record", "demo")
+    ok(result.returncode != 0 and no_raw_controls(result.stderr) and result.stderr.count("\n") == 1,
+       "a mapping defect naming a hostile label prints no raw control character", repr(result.stderr))
+    set_beads([epic, closed[0], closed[1], dict(closed[2], labels=["openspec:change:demo\x1b[2J" + "x" * 900])])
+    result = nogg(plan, "archive-record", "demo")
+    ok(result.returncode != 0 and len(result.stderr) < 700, "a long mapping defect is cut", str(len(result.stderr)))
+
+    for desc, change in (("an id with a space", {"id": "SPEC-ar3 b"}), ("an id with a non-ASCII letter", {"id": "SPEC-ar3\u00e9"}),
+                         ("a closed_at with a newline", {"closed_at": "2026-12-25T10:03:00Z\n## x"}),
+                         ("a closed_at with a slash", {"closed_at": "2026/12/25"})):
+        set_beads([epic, closed[0], closed[1], dict(closed[2], **change)])
+        result = refused(f"a mapped Bead with {desc}", plan, "archive-record", "demo", phrase="cannot form a log key")
+        ok(no_raw_controls(result.stderr) and result.stderr.count("\n") == 1, f"{desc}: the refusal prints no raw control character",
+           repr(result.stderr))
+    # With no closed_at the updated_at stands in, as the closure key reads it.
+    set_beads([epic, closed[0], closed[1], dict(closed[2], closed_at="", updated_at="bad time")])
+    refused("a mapped Bead whose fallback updated_at is unusable", plan, "archive-record", "demo", phrase="cannot form a log key")
+
+    for desc, link in (("a change folder that is a link", "openspec/changes/demo"),
+                       ("an openspec/changes that is a link", "openspec/changes")):
+        target = plan / link
+        moved = work / ("moved-" + link.replace("/", "-"))
+        target.rename(moved)
+        target.symlink_to(moved)
+        set_beads([epic, *closed])
+        result = nogg(plan, "archive-record", "demo")
+        target.unlink()
+        moved.rename(target)
+        ok(result.returncode != 0 and "not a live change" in result.stderr and "[x]" not in (demo / "tasks.md").read_text()
+           and not (demo / "execution-log.md").exists(), f"{desc} refuses and writes nothing", result.stderr)
+
+    set_beads([epic, *closed])
+    for desc, epic_id, printed in (("a plain epic id", "SPEC-epic.1_x", "bd close SPEC-epic.1_x"),
+                                   ("an epic id with shell characters", "SPEC-e;touch pwned", None),
+                                   ("an epic id with a newline", "SPEC-e\nbd close other", None),
+                                   ("a plain epic id over 40 characters, printed whole", "SPEC-" + "e" * 60, "bd close SPEC-" + "e" * 60)):
+        set_beads([dict(epic, id=epic_id), *closed])
+        result = nogg(plan, "archive-record", "demo")
+        ok(result.returncode == 0 and no_raw_controls(result.stdout), f"{desc}: the record is written", result.stdout + result.stderr)
+        lines = [line for line in result.stdout.splitlines() if "bd close" in line]
+        if printed:
+            ok(lines == ["  5. " + printed], f"{desc} is printed as the close command", result.stdout)
+        else:
+            ok(len(lines) == 1 and "bd close <epic>" in lines[0] and epic_id[:12] not in lines[0].replace("<epic>", ""),
+               f"{desc} is never printed as a command", result.stdout)
+        git(plan, "checkout", "-q", "--", "openspec")
+        (demo / "execution-log.md").unlink(missing_ok=True)
+    set_beads([epic, *closed])
+
     # The record.
     head = git(plan, "rev-parse", "HEAD").stdout
     # Before the record, OpenSpec 2.4.1 asks about the incomplete tasks.

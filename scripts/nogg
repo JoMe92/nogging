@@ -2247,7 +2247,9 @@ def archive_record(change):
         tasks, issues, diagnostics, _warnings = mapping_audit(with_warnings=False)
         scoped_mapping_gate(diagnostics, target=change)
     except AuditError as exc:
-        raise RuntimeError(f"archive-record: refused: the mapping is not sound ({exc}); nothing was written") from None
+        # The audit text carries Bead IDs and labels as the tracker holds them: one clean, cut line.
+        found = terminal_text("; ".join(line.strip() for line in str(exc).splitlines() if line.strip()), 400)
+        raise RuntimeError(f"archive-record: refused: the mapping is not sound ({found}); nothing was written") from None
     completion = change_completion(change, tasks, issues)
     if not completion.complete:
         open_beads = []
@@ -2261,7 +2263,7 @@ def archive_record(change):
                            + "; nothing was written")
     data = tasks_path.read_bytes()
     rows = _PLAN_RECORDS.task_rows(data.decode("utf-8", "replace"))
-    by_task, epics = {}, []
+    by_task, epic_ids = {}, []
     for issue in issues:
         classified = classify_mapping(issue)
         if classified.change != change:
@@ -2269,7 +2271,19 @@ def archive_record(change):
         if classified.kind == "mapped":
             by_task[classified.task] = issue
         elif classified.kind == "epic":
-            epics.append(terminal_text(issue_id(issue), 40))
+            epic_ids.append(str(issue_id(issue)))
+    # A key is the Bead ID and closure time; `log_token` would cut a stray character and let two
+    # Beads share a key, so such a Bead refuses the record instead.
+    unusable = []
+    for task, _title in rows:
+        issue = by_task[task]
+        stamp = issue.get("closed_at") or issue.get("updated_at") or "closed"
+        if any(log_token(value) != str(value) or not str(value) for value in (issue_id(issue), stamp)):
+            unusable.append(f"{terminal_text(issue_id(issue), 40)} ({task})")
+    if unusable:
+        raise RuntimeError("archive-record: refused: a mapped Bead's ID or closure time cannot form a log key "
+                           "(only letters, digits and . _ : + - are allowed): " + ", ".join(unusable[:20])
+                           + "; nothing was written")
     ticks = 0
     for task, _title in rows:
         state, ticked = tick_task_bytes(data, task)
@@ -2294,7 +2308,10 @@ def archive_record(change):
         print(f"archive-record: wrote the record of {change}: {len(entries)} execution-log "
               f"entr{'y' if len(entries) == 1 else 'ies'}, {ticks} row{'' if ticks == 1 else 's'} ticked; "
               "nothing is staged or committed")
-    close = f"bd close {epics[0]}" if len(epics) == 1 else "bd close <epic>  (the change's epic Bead; none was found by label)"
+    # The command is printed only for one epic whose whole ID is a plain token: never a cut or quoted ID.
+    plain = [e for e in epic_ids if re.fullmatch(r"[A-Za-z0-9._-]+", e)]
+    close = (f"bd close {plain[0]}" if len(epic_ids) == 1 and len(plain) == 1
+             else "bd close <epic>  (the change's epic Bead; not named here because it was not found by label or its ID is not a plain token)")
     print(f"Next steps, in this planning session:\n"
           f"  1. review the record: git diff -- openspec/changes/{change}\n"
           f"  2. openspec archive {change}   (every row is ticked, so it asks no incomplete-task question; "
