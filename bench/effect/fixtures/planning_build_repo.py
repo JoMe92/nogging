@@ -748,7 +748,7 @@ id: {id}
 area: {area}
 skills:{skills}
 origin: {origin}{origin_comment}
-repo: fixtures/planning-repo.bundle
+repo: effect/fixtures/planning-repo.bundle
 base_commit: {base}
 reference_commit: {reference}
 issue: issue.md

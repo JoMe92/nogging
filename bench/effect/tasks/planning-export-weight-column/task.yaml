@@ -4,7 +4,7 @@ area: planning
 skills:
   - nogging-planning
 origin: "PR #1327"  # a plan left out the existing test its work breaks; fixed in a093d485
-repo: fixtures/planning-repo.bundle
+repo: effect/fixtures/planning-repo.bundle
 base_commit: c114454933989aec9fb1ad82cdd82bae0cd6e362
 reference_commit: 78ba3f229572a2c455db0d6584e010a074193a89
 issue: issue.md

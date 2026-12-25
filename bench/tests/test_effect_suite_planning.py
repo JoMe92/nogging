@@ -26,6 +26,7 @@ from conftest import BENCH
 
 from nogg_bench.effect_guard import find_overlap, overlap_index, read_watched_paths
 from nogg_bench.validate import validate
+from nogg_bench.workspace import prepare_repo, repo_source
 
 EFFECT = BENCH / "effect"
 FIXTURES = EFFECT / "fixtures"
@@ -199,6 +200,28 @@ def test_every_issue_names_its_change_and_no_skill():
         issue = (EFFECT / "tasks" / task_id / "issue.md").read_text(encoding="utf-8")
         assert f"openspec/changes/{CHANGE[task_id]}/" in issue
         assert "nogging" not in issue.lower() and "skill" not in issue.lower()
+
+
+# ----------------------------------------- the runner finds the repository the way a real run does
+
+
+@pytest.mark.parametrize("task_id", ALL)
+def test_the_runner_clones_the_task_repository_at_the_base_commit(task_id, tmp_path):
+    """``repo`` is relative to bench/: the runner's own helper must clone it and land on the base."""
+    task = _task(task_id)
+    dest = tmp_path / "workspace"
+    prepare_repo(task, BENCH, dest)
+    assert _git(dest, "rev-parse", "HEAD").strip() == task["base_commit"]
+
+
+def test_every_local_effect_task_repository_exists():
+    missing = []
+    for task_yaml in sorted((EFFECT / "tasks").glob("*/task.yaml")):
+        task = yaml.safe_load(task_yaml.read_text(encoding="utf-8"))
+        source = repo_source(task, BENCH)
+        if "://" not in source and not source.startswith("git@") and not Path(source).is_file():
+            missing.append(f"{task['id']}: {source}")
+    assert not missing, missing
 
 
 # ------------------------------------------------------ the reference passes, the base fails

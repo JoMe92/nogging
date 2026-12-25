@@ -4,7 +4,7 @@ area: planning
 skills:
   - nogging-planning
 origin: "PR #1060"  # the task lines of a plan were unreadable (a colon after the id, no numbered section headings); fixed in 716f62fa
-repo: fixtures/planning-repo.bundle
+repo: effect/fixtures/planning-repo.bundle
 base_commit: c114454933989aec9fb1ad82cdd82bae0cd6e362
 reference_commit: 06795fc3318e342dca886dfe7a4b099fa1583027
 issue: issue.md

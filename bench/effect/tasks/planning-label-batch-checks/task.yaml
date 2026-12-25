@@ -4,7 +4,7 @@ area: planning
 skills:
   - nogging-planning
 origin: "synthetic: a Check line has to name a command and files the repository has; no past failure found for it"
-repo: fixtures/planning-repo.bundle
+repo: effect/fixtures/planning-repo.bundle
 base_commit: c114454933989aec9fb1ad82cdd82bae0cd6e362
 reference_commit: a4fc8bd5d813b7c41f41539730f4f6c9b46fb45b
 issue: issue.md

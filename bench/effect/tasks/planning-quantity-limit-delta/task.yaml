@@ -4,7 +4,7 @@ area: planning
 skills:
   - nogging-planning
 origin: "synthetic: a changed requirement has to be a MODIFIED delta that keeps its scenarios; no past failure found for it"
-repo: fixtures/planning-repo.bundle
+repo: effect/fixtures/planning-repo.bundle
 base_commit: c114454933989aec9fb1ad82cdd82bae0cd6e362
 reference_commit: bf58ed13e665682e68ff90627254e0baa474661e
 issue: issue.md
