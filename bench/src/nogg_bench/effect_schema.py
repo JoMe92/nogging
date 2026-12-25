@@ -433,7 +433,9 @@ def check_verdict(data: Any) -> list[Problem]:
         if block is None:
             continue
         keys = ("outcome", "p_value", "interval90", "n_pairs")
-        extra = ("difference_points", "after_only", "before_only") if name == "passing" else ("ratio", "interval95")
+        # score_interval90 (Decision 18) is optional, so verdict files written before it still validate.
+        extra = (("difference_points", "after_only", "before_only", "score_interval90") if name == "passing"
+                 else ("ratio", "interval95"))
         c.unknown_keys(block, name, (*keys, *extra))
         c.choice(block, name, "outcome", outcomes)
         _optional_number(c, block, name, "p_value", maximum=1.0)
@@ -442,6 +444,7 @@ def check_verdict(data: Any) -> list[Problem]:
             c.integer(block, name, "n_pairs")
         if name == "passing":
             _optional_number(c, block, name, "difference_points", minimum=-100.0, maximum=100.0)
+            _interval(c, block, name, "score_interval90")
             for key in ("after_only", "before_only"):
                 if key in block:
                     c.integer(block, name, key)

@@ -15,6 +15,13 @@ primary tasks, cost and tokens on all tasks.
 - **Intervals**: a stratified bootstrap (repetitions resampled within each task), 10,000 seeded
   resamples, percentile intervals: 95 percent for display, 90 percent for equivalence (two
   one-sided tests at 5 percent each).
+- **Passing equivalence needs a second interval** (Decision 18, item 1): the 90 percent score
+  interval for a paired difference of proportions (Tango 1998) over the complete primary pairs,
+  found by bisection. With every pair agreeing the bootstrap has zero width; the score interval
+  does not (about ±25 points at 8 pairs, ±12 at 20), so passing is ``same`` only when both lie
+  within the margin.
+- **Rule 1 looks at the arm that has the skill** (Decision 18, item 2): the caller says per skill
+  which arm offered it (``skill_arms``), the after arm unless told otherwise.
 - **Smallest detectable effects** at 80 percent power, ``(z(1 - a'/2) + z(0.8)) * SE`` with
   ``a' = alpha / 2``, from the observed spread of the pairs.
 
@@ -107,6 +114,7 @@ class PassingResult:
     interval90: Interval | None
     interval95: Interval | None
     p_value: float
+    score_interval90: Interval | None = None  # Tango's score interval, points (Decision 18)
 
 
 @dataclass(frozen=True)
@@ -240,6 +248,71 @@ def percentile_interval(ordered: Sequence[float], level: float) -> Interval:
     return quantile(ordered, tail), quantile(ordered, 1 - tail)
 
 
+# ------------------------------------------------------------- score interval
+
+
+def restricted_before_only(n: int, after_only: int, before_only: int, d: float) -> float:
+    """Maximum-likelihood estimate of the before-only probability with the difference held at ``d``.
+
+    Decision 18: ``q = (sqrt(B^2 - 4AC) - B) / (2A)`` with ``A = 2n``,
+    ``B = -b - c + (2n - b + c) d`` and ``C = -c d (1 - d)``.
+    """
+    b, c = after_only, before_only
+    a_ = 2 * n
+    b_ = -b - c + (2 * n - b + c) * d
+    c_ = -c * d * (1 - d)
+    return (math.sqrt(max(b_ * b_ - 4 * a_ * c_, 0.0)) - b_) / (2 * a_)
+
+
+def score_statistic(n: int, after_only: int, before_only: int, d: float) -> float:
+    """Tango's ``T(d) = (b - c - n d) / sqrt(n (2q + d (1 - d)))``; infinite where the variance vanishes."""
+    numerator = after_only - before_only - n * d
+    variance = n * (2 * restricted_before_only(n, after_only, before_only, d) + d * (1 - d))
+    if variance <= _EPS * n:
+        return 0.0 if abs(numerator) <= _EPS * n else math.copysign(math.inf, numerator)
+    return numerator / math.sqrt(variance)
+
+
+def score_interval(after_only: int, before_only: int, n: int, level: float = 0.90) -> Interval | None:
+    """The score interval for a paired difference after minus before (Tango 1998), in points.
+
+    Every ``d`` in [-1, 1] with ``|T(d)| <= z``; ``T`` falls as ``d`` rises, so each bound is found by
+    bisection on its side of ``(b - c) / n``. None without pairs.
+    """
+    if after_only < 0 or before_only < 0 or after_only + before_only > n:
+        raise ValueError(f"score_interval needs 0 <= b, c and b + c <= n, got b={after_only}, c={before_only}, n={n}")
+    if n <= 0:
+        return None
+    z = NormalDist().inv_cdf(1 - (1 - level) / 2)
+    t = lambda d: score_statistic(n, after_only, before_only, d)  # noqa: E731
+    centre = (after_only - before_only) / n
+
+    def root(inside: float, outside: float, beyond) -> float:
+        if not beyond(t(outside)):
+            return outside  # the interval reaches -1 or +1
+        for _ in range(200):
+            middle = (inside + outside) / 2
+            if beyond(t(middle)):
+                outside = middle
+            else:
+                inside = middle
+            if abs(outside - inside) < 1e-12:
+                break
+        return (inside + outside) / 2
+
+    low = root(centre, -1.0, lambda value: value > z)
+    high = root(centre, 1.0, lambda value: value < -z)
+    return 100 * low, 100 * high
+
+
+def fewest_agreeing_pairs(margin_points: float, level: float = 0.90) -> int:
+    """The fewest primary pairs, all agreeing, whose score interval ``±z^2 / (n + z^2)`` lies within the margin."""
+    z2 = NormalDist().inv_cdf(1 - (1 - level) / 2) ** 2
+    if margin_points >= 100:
+        return 1
+    return max(1, math.ceil(z2 * (100 / margin_points - 1) - _EPS))
+
+
 # ------------------------------------------------------- smallest detectable effects
 
 
@@ -279,10 +352,15 @@ def smallest_cost_effect(log_ratios: Sequence[float], alpha: float, spread: floa
 # ----------------------------------------------------------------- outcomes
 
 
+def _within(interval: Interval | None, margin: float) -> bool:
+    return interval is not None and interval[0] >= -margin - _EPS and interval[1] <= margin + _EPS
+
+
 def passing_outcome(interval90: Interval | None, p_value: float, after_only: int, before_only: int, *,
-                    margin: float, alpha: float) -> str:
-    """Decision 10: ``same`` when the 90 percent interval lies within the margin, before any test."""
-    if interval90 is not None and interval90[0] >= -margin - _EPS and interval90[1] <= margin + _EPS:
+                    margin: float, alpha: float, score90: Interval | None) -> str:
+    """Decisions 10 and 18: ``same`` when the 90 percent bootstrap interval and the 90 percent score
+    interval both lie within the margin, before any test."""
+    if _within(interval90, margin) and _within(score90, margin):
         return "same"
     if p_value < alpha / 2 and after_only != before_only:
         return "better" if after_only > before_only else "worse"
@@ -359,8 +437,9 @@ def _passing(pairs: Sequence[PairResult], s: Settings) -> PassingResult:
                             seed=f"{s.seed}:passing", resamples=s.resamples)
     i90 = _scale(percentile_interval(means, 0.90), 100)
     i95 = _scale(percentile_interval(means, 0.95), 100)
-    outcome = passing_outcome(i90, p_value, after_only, before_only, margin=s.passed_points, alpha=s.alpha)
-    return PassingResult(outcome, len(diffs), after_only, before_only, 100 * mean(diffs), i90, i95, p_value)
+    score = score_interval(after_only, before_only, len(diffs))
+    outcome = passing_outcome(i90, p_value, after_only, before_only, margin=s.passed_points, alpha=s.alpha, score90=score)
+    return PassingResult(outcome, len(diffs), after_only, before_only, 100 * mean(diffs), i90, i95, p_value, score)
 
 
 def _ratio(pairs: Sequence[PairResult], s: Settings, what: str, label: str, floor: float) -> tuple[RatioResult, list[float]]:
@@ -403,12 +482,15 @@ def _directions(pairs: Sequence[PairResult], floor: float) -> Directions:
 
 
 def analyse(pairs: Sequence[PairResult], *, settings: Settings, planned: int | None = None, stopped: bool = False,
-            exercised_skills: Sequence[str] = (), skills_only: bool = False) -> Analysis:
+            exercised_skills: Sequence[str] = (), skills_only: bool = False,
+            skill_arms: Mapping[str, str] | None = None) -> Analysis:
     """Every number of the report and the one verdict, from the planned pairs.
 
     ``planned`` defaults to ``len(pairs)``; ``stopped`` says the run ended before every pair ran
     (the ceiling, or not finished); ``skills_only`` says the change touches only skills, which
-    together with ``exercised_skills`` decides rule 1.
+    together with ``exercised_skills`` decides rule 1. ``skill_arms`` names, per skill, the arm
+    whose layer has it (``before`` or ``after``; the after arm when not named): rule 1 and the
+    load rate look at that arm's runs.
     """
     s = settings
     planned = len(pairs) if planned is None else planned
@@ -421,14 +503,18 @@ def analyse(pairs: Sequence[PairResult], *, settings: Settings, planned: int | N
     primary_diffs = [int(p.after.passed) - int(p.before.passed) for p in complete if p.primary]  # type: ignore[union-attr]
     smallest = Effects(smallest_passing_effect(primary_diffs, s.alpha), smallest_cost_effect(cost_values, s.alpha, s.spread))
 
-    after_runs = [p.after for p in pairs if p.after is not None]
+    runs = {arm: [r for p in pairs if (r := getattr(p, arm)) is not None] for arm in ("before", "after")}
+    arms = {skill: (skill_arms or {}).get(skill, "after") for skill in exercised_skills}
+    unknown = {skill: arm for skill, arm in arms.items() if arm not in runs}
+    if unknown:
+        raise ValueError(f"skill_arms must name before or after: {unknown}")
     load_rates = {
-        skill: (sum(1 for r in after_runs if r.skills_loaded.get(skill)) / len(after_runs) if after_runs else 0.0)
-        for skill in exercised_skills
+        skill: (sum(1 for r in runs[arm] if r.skills_loaded.get(skill)) / len(runs[arm]) if runs[arm] else 0.0)
+        for skill, arm in arms.items()
     }
-    # Rule 1 needs after runs to look at: with none, the run is incomplete, not unexercised.
-    not_exercised = bool(exercised_skills) and skills_only and bool(after_runs) and not any(
-        r.skills_loaded.get(skill) for r in after_runs for skill in exercised_skills)
+    # Rule 1 needs runs of each arm it looks at: with none, the run is incomplete, not unexercised.
+    not_exercised = bool(exercised_skills) and skills_only and all(runs[arm] for arm in arms.values()) and not any(
+        r.skills_loaded.get(skill) for skill, arm in arms.items() for r in runs[arm])
     share = len(complete) / planned if planned else 0.0
     verdict = verdict_rule(not_exercised=not_exercised, complete_share=share, stopped=stopped,
                            passing=passing.outcome, cost=cost.outcome)

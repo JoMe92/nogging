@@ -13,7 +13,7 @@ import math
 from collections import defaultdict
 from fractions import Fraction
 from math import comb
-from statistics import stdev
+from statistics import NormalDist, stdev
 
 import pytest
 from conftest import FIXTURES
@@ -263,11 +263,12 @@ def test_pass_hat_k_and_pass_at_k_on_the_fixture():
 
 def test_the_margin_comes_before_significance_at_the_boundary():
     # An interval that just touches the margin is within it: same, however small the p-value.
-    assert es.passing_outcome((-15.0, 15.0), 0.0001, 9, 0, margin=15, alpha=0.05) == "same"
-    assert es.passing_outcome((-15.0, 15.01), 0.0001, 9, 0, margin=15, alpha=0.05) == "better"
-    assert es.passing_outcome((-15.01, 15.0), 0.0001, 0, 9, margin=15, alpha=0.05) == "worse"
+    inside = (-15.0, 15.0)
+    assert es.passing_outcome((-15.0, 15.0), 0.0001, 9, 0, margin=15, alpha=0.05, score90=inside) == "same"
+    assert es.passing_outcome((-15.0, 15.01), 0.0001, 9, 0, margin=15, alpha=0.05, score90=inside) == "better"
+    assert es.passing_outcome((-15.01, 15.0), 0.0001, 0, 9, margin=15, alpha=0.05, score90=inside) == "worse"
     # A direction needs p below half of alpha; exactly half is not enough.
-    assert es.passing_outcome((-30.0, 40.0), 0.025, 9, 0, margin=15, alpha=0.05) == "unclear"
+    assert es.passing_outcome((-30.0, 40.0), 0.025, 9, 0, margin=15, alpha=0.05, score90=inside) == "unclear"
     low, high = 1 / 1.1, 1.1
     assert es.cost_outcome((low, high), 0.0001, 1.05, margin=0.10, alpha=0.05) == "same"
     assert es.cost_outcome((low, high + 0.001), 0.0001, 1.05, margin=0.10, alpha=0.05) == "higher"
@@ -355,3 +356,138 @@ def test_passing_is_analysed_on_the_primary_tasks_and_cost_on_all():
     assert result.passing.n_pairs == 4 and result.passing.after_only == 0
     assert result.cost.n_pairs == 8
     assert result.overhead_cost.n_pairs == 4 and result.overhead_cost.ratio == pytest.approx(2.0)
+
+
+# ------------------------------------------- the score interval (Decision 18, item 1)
+
+
+Z2 = NormalDist().inv_cdf(0.95) ** 2
+
+
+@pytest.mark.parametrize(("n", "bound"), [(8, 25.3), (16, 14.5), (18, 13.1), (20, 11.9), (48, 5.3)])
+def test_the_score_interval_with_zero_discordant_pairs_matches_decision_18(n, bound):
+    low, high = es.score_interval(0, 0, n)
+    assert (low, high) == (pytest.approx(-bound, abs=0.05), pytest.approx(bound, abs=0.05))
+    # The closed form for b = c = 0: plus or minus z squared over (n + z squared).
+    assert high == pytest.approx(100 * Z2 / (n + Z2), abs=1e-6) == pytest.approx(-low, abs=1e-6)
+
+
+@pytest.mark.parametrize(("n", "after_only", "before_only", "low", "high"), [
+    (20, 1, 0, -7.5, 19.6),
+    (20, 0, 1, -19.6, 7.5),
+    (20, 1, 1, -15.7, 15.7),
+    (20, 2, 2, -18.8, 18.8),
+    (18, 0, 7, -58.0, -20.7),
+    (48, 6, 6, -12.4, 12.4),
+    (48, 10, 10, -15.5, 15.5),
+])
+def test_the_score_interval_matches_the_hand_values_of_decision_18(n, after_only, before_only, low, high):
+    assert es.score_interval(after_only, before_only, n) == (pytest.approx(low, abs=0.05), pytest.approx(high, abs=0.05))
+
+
+def test_the_restricted_estimate_matches_its_numerical_maximum():
+    # Decision 18 checked the closed form against a numerical maximisation of the restricted likelihood.
+    assert es.restricted_before_only(20, 3, 1, 0.05) == pytest.approx(0.069569, abs=1e-6)
+    assert es.restricted_before_only(48, 10, 12, 0.02) == pytest.approx(0.219892, abs=1e-6)
+    assert es.restricted_before_only(8, 0, 0, 0.1) == 0.0
+    assert es.restricted_before_only(8, 0, 0, -0.1) == pytest.approx(0.1)
+
+
+def test_the_fewest_agreeing_pairs_follow_the_margin():
+    assert es.fewest_agreeing_pairs(15.0) == 16
+    assert es.fewest_agreeing_pairs(10.0) == 25
+    assert es.score_interval(0, 0, 16)[1] <= 15 < es.score_interval(0, 0, 15)[1]
+
+
+def test_the_score_interval_at_its_edges():
+    assert es.score_interval(0, 0, 0) is None
+    for bad in ((-1, 0, 5), (0, -1, 5), (3, 3, 5)):
+        with pytest.raises(ValueError, match="b \\+ c <= n"):
+            es.score_interval(*bad)
+    # Every pair only before passed: the interval reaches -100 points.
+    low, high = es.score_interval(0, 10, 10)
+    assert low == pytest.approx(-100.0) and -100 < high < 0
+    low, high = es.score_interval(10, 0, 10)
+    assert 0 < low < 100 and high == pytest.approx(100.0)
+
+
+def test_the_score_interval_is_the_second_condition_at_the_boundary():
+    # Zero-width bootstrap (every pair agrees) is not enough on its own.
+    assert es.passing_outcome((0.0, 0.0), 1.0, 0, 0, margin=15, alpha=0.05, score90=(-25.3, 25.3)) == "unclear"
+    assert es.passing_outcome((0.0, 0.0), 1.0, 0, 0, margin=15, alpha=0.05, score90=(-15.0, 15.0)) == "same"
+    assert es.passing_outcome((0.0, 0.0), 1.0, 0, 0, margin=15, alpha=0.05, score90=(-15.0, 15.01)) == "unclear"
+    assert es.passing_outcome((0.0, 0.0), 1.0, 0, 0, margin=15, alpha=0.05, score90=(-15.01, 15.0)) == "unclear"
+    # A score interval within the margin does not rescue a bootstrap interval outside it.
+    assert es.passing_outcome((-16.0, 10.0), 1.0, 0, 0, margin=15, alpha=0.05, score90=(-10.0, 10.0)) == "unclear"
+    assert es.passing_outcome((0.0, 0.0), 1.0, 0, 0, margin=15, alpha=0.05, score90=None) == "unclear"
+
+
+def _agreeing(n: int) -> list[es.PairResult]:
+    return pairs([(i % 2 == 0, i % 2 == 0, noisy(1.0, i, 0.002), noisy(1.0, i + 2, 0.002)) for i in range(n)])
+
+
+def test_agreeing_pairs_alone_do_not_show_the_same():
+    result = es.analyse(_agreeing(8), settings=FAST)
+    assert result.passing.interval90 == (0.0, 0.0)  # the bootstrap alone would say same
+    assert result.passing.score_interval90 == (pytest.approx(-25.3, abs=0.05), pytest.approx(25.3, abs=0.05))
+    assert (result.passing.outcome, result.cost.outcome) == ("unclear", "same")
+    assert result.verdict == "inconclusive"
+
+
+def test_enough_agreeing_pairs_show_the_same():
+    result = es.analyse(_agreeing(20), settings=FAST)
+    assert result.passing.score_interval90 == (pytest.approx(-11.9, abs=0.05), pytest.approx(11.9, abs=0.05))
+    assert (result.passing.outcome, result.cost.outcome) == ("same", "same")
+    assert result.verdict == "no difference shown within the margin"
+
+
+def test_the_score_interval_covers_the_complete_primary_pairs_only():
+    primary = _agreeing(20)
+    overhead = pairs([(False, True, 1.0, 1.0)] * 6, primary=False, task_prefix="o")
+    incomplete = [es.PairResult("t99", 1, True, run(True), None)]
+    result = es.analyse(primary + overhead + incomplete, settings=FAST)
+    assert result.passing.score_interval90 == es.score_interval(0, 0, 20)
+
+
+# ------------------------------------- rule 1 looks at the arm that has the skill (item 2)
+
+
+def _loaded_in(before_loaded: list[bool], after_loaded: list[bool]) -> list[es.PairResult]:
+    return [es.PairResult(f"t{i // 2}", i % 2 + 1, True,
+                          es.RunResult(False, 1.0, 1000.0, {"skill-x": b}), es.RunResult(True, 0.5, 500.0, {"skill-x": a}))
+            for i, (b, a) in enumerate(zip(before_loaded, after_loaded))]
+
+
+def test_a_removed_skill_is_looked_for_where_it_is_installed():
+    some_before = _loaded_in([False] * 9 + [True] + [False] * 10, [False] * 20)
+    none_before = _loaded_in([False] * 20, [False] * 20)
+    kw = dict(settings=FAST, exercised_skills=["skill-x"], skills_only=True)
+    result = es.analyse(some_before, skill_arms={"skill-x": "before"}, **kw)
+    assert result.not_exercised is False and result.verdict == "better"
+    assert result.load_rates == {"skill-x": pytest.approx(0.05)}
+    result = es.analyse(none_before, skill_arms={"skill-x": "before"}, **kw)
+    assert result.verdict == "not exercised"
+
+
+def test_a_skill_both_arms_have_is_looked_for_in_the_after_arm():
+    loaded_before_only = _loaded_in([True] * 20, [False] * 20)
+    kw = dict(settings=FAST, exercised_skills=["skill-x"], skills_only=True)
+    assert es.analyse(loaded_before_only, **kw).verdict == "not exercised"
+    assert es.analyse(loaded_before_only, skill_arms={"skill-x": "after"}, **kw).verdict == "not exercised"
+    loaded_after = _loaded_in([False] * 20, [False] * 19 + [True])
+    assert es.analyse(loaded_after, **kw).verdict == "better"
+
+
+def test_an_arm_without_runs_is_incomplete_not_unexercised():
+    full = _loaded_in([False] * 10, [False] * 10)
+    no_before = [es.PairResult(p.task, p.repetition, p.primary, None, p.after) for p in full]
+    result = es.analyse(no_before, settings=FAST, exercised_skills=["skill-x"], skills_only=True,
+                        skill_arms={"skill-x": "before"})
+    assert result.not_exercised is False
+    assert result.verdict == "inconclusive (incomplete)"
+
+
+def test_an_unknown_arm_for_a_skill_is_refused():
+    with pytest.raises(ValueError, match="skill-x"):
+        es.analyse(_agreeing(4), settings=FAST, exercised_skills=["skill-x"], skills_only=True,
+                   skill_arms={"skill-x": "middle"})

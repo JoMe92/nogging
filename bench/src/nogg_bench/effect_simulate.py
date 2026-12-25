@@ -11,7 +11,13 @@ draws it prints the operating characteristics:
   least 80 percent of the draws;
 - **a passing effect** of 40 points, up and down: ``better`` or ``worse`` in the right direction in
   at least 80 percent of the draws (a bound only from 50 primary pairs on, where Decision 11 states it);
-- **a skill that never loaded**: ``not exercised`` in every draw.
+- **a skill that never loaded**: ``not exercised`` in every draw;
+- **every primary pair agrees** (both arms pass, or both fail; Decision 18, item 1): passing is
+  ``same`` in no draw below the fewest agreeing pairs whose score interval fits the margin (16 at
+  15 points), and in every draw from there on.
+
+:data:`CALIBRATION_SHAPES` are the three calibration records of Decision 18 (A/A, bloated, damaged
+at 5 repetitions), on which the same checks hold.
 
 A rate that misses its bound is never loosened here: the command exits 1 and names the rule, for a
 blocking discovery on the Bead. ``--change <record>`` takes the shape (tasks, repetitions), the
@@ -70,17 +76,24 @@ class Shape:
 
 
 DEFAULT_SHAPE = Shape(primary=10, overhead=0, repetitions=5)  # one skill at tier 2: 50 pairs
+CALIBRATION_SHAPES = {  # Decision 18: the A/A and the two sensitivity records
+    "a-a": Shape(primary=24, overhead=6, repetitions=2),
+    "bloated": Shape(primary=4, overhead=6, repetitions=2),
+    "damaged": Shape(primary=6, overhead=0, repetitions=5),
+}
 
 
 @dataclass(frozen=True)
 class Scenario:
-    """What is true in the draws: pass probabilities per arm, the cost ratio after/before, whether the skill loads."""
+    """What is true in the draws: pass probabilities per arm, the cost ratio after/before, whether the
+    skill loads, and whether every pair agrees (the after run passes exactly when the before run does)."""
 
     name: str
     pass_before: float = 0.6
     pass_after: float = 0.6
     cost_ratio: float = 1.0
     loaded: bool = True
+    agree: bool = False
 
 
 @dataclass(frozen=True)
@@ -135,7 +148,8 @@ def draw_pairs(shape: Shape, scenario: Scenario, spread: float, rng: random.Rand
             after_tokens = math.exp(base + shift + rng.gauss(0, spread))
             before = es.RunResult(rng.random() < _sigmoid(_logit(scenario.pass_before) + difficulty),
                                   before_tokens * PRICE_PER_TOKEN, before_tokens)
-            after = es.RunResult(rng.random() < _sigmoid(_logit(scenario.pass_after) + difficulty),
+            after_passed = rng.random() < _sigmoid(_logit(scenario.pass_after) + difficulty)  # drawn either way
+            after = es.RunResult(before.passed if scenario.agree else after_passed,
                                  after_tokens * PRICE_PER_TOKEN, after_tokens, {SKILL: scenario.loaded})
             pairs.append(es.PairResult(task, repetition, primary, before, after))
     return pairs
@@ -168,6 +182,7 @@ def operating_characteristics(shape: Shape, *, settings: es.Settings, draws: int
     better = go(Scenario("pass-up", pass_before=0.6 - PASS_EFFECT / 2, pass_after=0.6 + PASS_EFFECT / 2))
     worse = go(Scenario("pass-down", pass_before=0.6 + PASS_EFFECT / 2, pass_after=0.6 - PASS_EFFECT / 2))
     unloaded = go(Scenario("never-loaded", loaded=False))
+    agreeing = go(Scenario("agreeing", agree=True))
 
     bound = s.alpha + tolerance(s.alpha, draws)
     enforced = shape.primary_pairs >= PASS_BOUND_PAIRS
@@ -188,8 +203,20 @@ def operating_characteristics(shape: Shape, *, settings: es.Settings, draws: int
         Check("a skill never loaded: not exercised in every repetition",
               "skill never loaded: verdict not exercised",
               count(unloaded, lambda a: a.verdict == "not exercised"), draws, 1.0, False),
+        _agreeing_check(shape, agreeing, s, draws),
     ]
     return checks, {"smallest_cost_percent": smallest.cost_percent, "smallest_pass_points": smallest.passing_points, "ratio": ratio}
+
+
+def _agreeing_check(shape: Shape, results: Sequence[es.Analysis], s: es.Settings, draws: int) -> Check:
+    """Every primary pair agrees: the bootstrap has zero width, so only the score interval decides."""
+    fewest = es.fewest_agreeing_pairs(s.passed_points)
+    same = sum(1 for a in results if a.passing.outcome == "same")
+    if shape.primary_pairs < fewest:
+        return Check(f"every primary pair agrees: passing same in no draw below {fewest} primary pairs",
+                     f"every primary pair agrees, {shape.primary_pairs} primary pairs: passing same", same, draws, 0.0, True)
+    return Check(f"every primary pair agrees: passing same in every draw from {fewest} primary pairs on",
+                 f"every primary pair agrees, {shape.primary_pairs} primary pairs: passing same", same, draws, 1.0, False)
 
 
 def render(shape: Shape, checks: Sequence[Check], facts: dict[str, Any], *, settings: es.Settings, draws: int, seed: int,

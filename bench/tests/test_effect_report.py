@@ -20,6 +20,7 @@ from conftest import BENCH, FIXTURES
 
 from nogg_bench import cli
 from nogg_bench import effect_report as rep
+from nogg_bench import effect_stats as es
 from nogg_bench.effect_schema import check_verdict
 from nogg_bench.validate import validate
 
@@ -419,6 +420,117 @@ def test_a_change_outside_the_skills_is_never_not_exercised(project):
     report = project.build()
     assert "AGENTS.md" in report.changed_paths
     assert report.analysis.verdict != "not exercised"
+
+
+def _recommit(project: Project, change, date: str) -> None:
+    project.edit_record(change)
+    project.commit("record changed", date=date)
+    record_hash = project.record_hash()
+    project.edit_lines(lambda lines: [line.update(record_hash=record_hash) for line in lines])
+
+
+def _loaded(project: Project, before: list[bool], after: list[bool]) -> None:
+    """Set the skill's load flag per arm, in file order of each arm's lines."""
+    def change(lines):
+        flags = {"before": iter(before), "after": iter(after)}
+        for line in lines:
+            line["skills_loaded"] = {"nogging-debugging": next(flags[line["arm"]])}
+    project.edit_lines(change)
+
+
+def test_a_removed_skill_is_looked_for_where_it_is_installed(project):
+    _recommit(project, lambda data: data["after"].update(without_skills=["nogging-debugging"]), "2026-12-25T11:05:00Z")
+    _loaded(project, [False, True, False, False], [False] * 4)
+    report = project.build()
+    assert report.skill_arms == {"nogging-debugging": "before"}
+    assert report.analysis.verdict != "not exercised"
+    assert report.verdict["exercised_skills"] == {"nogging-debugging": 0.25}  # the rate in the arm that has it
+    assert "looked for in the before arm" in rep.render(report)
+    _loaded(project, [False] * 4, [False] * 4)
+    report = project.build()
+    assert report.analysis.verdict == "not exercised"
+    assert "loaded in any before run" in report.summary
+
+
+def test_a_skill_missing_from_one_commit_is_looked_for_in_the_other(project):
+    (project.root / "templates/skills/nogging-debugging/SKILL.md").unlink()
+    third = project.commit("drop the skill", date="2026-12-25T11:10:00Z")
+    _recommit(project, lambda data: data["after"].update(commit=third), "2026-12-25T11:20:00Z")
+    _loaded(project, [True, False, False, False], [False] * 4)
+    report = project.build()
+    assert report.skill_arms == {"nogging-debugging": "before"}
+    assert report.analysis.verdict != "not exercised"
+
+
+def test_the_shipped_direction_is_unchanged(project):
+    # As the example record: before leaves the skill out, after has it; it is looked for in the after arm.
+    _recommit(project, lambda data: data["before"].update(without_skills=["nogging-debugging"]), "2026-12-25T11:05:00Z")
+    _loaded(project, [True] * 4, [False] * 4)
+    report = project.build()
+    assert report.skill_arms == {"nogging-debugging": "after"}
+    assert report.analysis.verdict == "not exercised"
+    assert "loaded in any after run" in report.summary
+    _loaded(project, [True] * 4, [False, False, True, False])
+    assert project.build().analysis.verdict != "not exercised"
+
+
+def test_uneven_exclusion_is_visible(project):
+    assert project.report() == 0
+    runs = project.md().split("## Runs")[1]
+    assert "- Infrastructure errors per arm: before 0, after 0." in runs
+    assert "different numbers of runs" not in runs
+
+    def one_before(lines):
+        _infra(next(l for l in lines if l["arm"] == "before"))
+    project.edit_lines(one_before)
+    assert project.report() == 0
+    runs = project.md().split("## Runs")[1].split("## Method")[0]
+    assert "- Infrastructure errors per arm: before 1, after 0." in runs
+    assert "The arms lost different numbers of runs to infrastructure errors" in runs
+
+    def one_after(lines):
+        _infra(next(l for l in lines if l["arm"] == "after"))
+    project.edit_lines(one_after)
+    assert project.report() == 0
+    runs = project.md().split("## Runs")[1].split("## Method")[0]
+    assert "- Infrastructure errors per arm: before 1, after 1." in runs
+    assert "different numbers of runs" not in runs
+
+
+def test_the_score_interval_is_shown_beside_the_bootstrap_interval(project):
+    assert project.report() == 0
+    verdict = project.verdict()
+    passing = verdict["passing"]
+    low, high = es.score_interval(passing["after_only"], passing["before_only"], passing["n_pairs"])
+    assert passing["score_interval90"] == [pytest.approx(low, rel=1e-5), pytest.approx(high, rel=1e-5)]
+    assert "| 90% interval | 90% score interval |" in project.md()
+
+
+def test_the_shown_score_interval_is_rounded_outward():
+    assert rep._points1((-15.04, 15.04)) == "-15.1 to +15.1"
+    assert rep._points1((-14.46, 25.3)) == "-14.5 to +25.3"
+    assert rep._points1(None) == "n/a"
+
+
+def test_a_patch_that_deletes_the_skill_sends_rule_1_to_the_other_arm(project):
+    patch = project.record_dir / "drop-skill.patch"
+    patch.write_text("--- a/.claude/skills/nogging-debugging/SKILL.md\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n")
+    _recommit(project, lambda data: data["after"].update(patch="drop-skill.patch"), "2026-12-25T11:05:00Z")
+    _loaded(project, [True, False, False, False], [False] * 4)
+    report = project.build()
+    assert report.skill_arms == {"nogging-debugging": "before"}
+    assert report.analysis.verdict != "not exercised"
+    # A patch that only edits the skill leaves it in both arms: looked for in the after arm.
+    patch.write_text("--- a/.claude/skills/nogging-debugging/SKILL.md\n+++ b/.claude/skills/nogging-debugging/SKILL.md\n"
+                     "@@ -1 +1 @@\n-x\n+y\n")
+    project.commit("patch edits the skill", date="2026-12-25T11:06:00Z")
+    assert project.build().skill_arms == {"nogging-debugging": "after"}
+
+
+def test_a_skill_neither_arm_has_is_looked_for_in_the_after_arm(project):
+    _recommit(project, lambda data: data.update(exercised_skills=["nogging-ui"]), "2026-12-25T11:05:00Z")
+    report = project.build()
+    assert report.skill_arms == {"nogging-ui": "after"}
 
 
 def test_skills_in_names_the_directory_below_skills():

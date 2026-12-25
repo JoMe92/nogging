@@ -16,8 +16,16 @@ agent; that is the impact benchmark (tier 3).
   is an assumption. `plan` says "instrument not yet calibrated"; believe it.
 - **With few pairs, "no difference shown" is weak.** It does not mean there is no difference. Read
   the smallest detectable effect that `plan` and `report` print before you read the verdict: if it
-  is larger than any change you care about, the run could not have seen it. A rule change for very
-  small samples is planned, so this page quotes no exact bounds.
+  is larger than any change you care about, the run could not have seen it.
+- **Passing is `same` only with enough pairs that agree.** Passing counts as `same` only when two
+  90 percent intervals of the after-minus-before difference both lie within the margin: the
+  bootstrap interval, and a score interval for paired results (Tango). When every primary pair
+  agrees (both arms pass, or both fail), the bootstrap interval has no width, but the score interval
+  does: about ±25 points at 8 pairs and ±12 at 20. With the default 15-point margin, passing can be
+  `same` from 16 primary pairs on. **With 20 primary pairs, passing is `same` only when every pair
+  agrees**: one pair that differs already gives −7.5 to +19.6 points. At 48 pairs, nine pairs
+  differing each way (nine where only after passed, nine where only before passed) still fit, but
+  four that all differ in one direction do not.
 - **The verdict holds for the suite's tasks only.** The report says "on these N tasks"; it is not a
   claim about all software work.
 
@@ -108,17 +116,22 @@ the report so a reviewer can see them.
 
 | Verdict | Means |
 | --- | --- |
-| not exercised | none of the skills you changed loaded in any after run; the run says nothing about the change |
+| not exercised | none of the skills you changed loaded in any run of the arm that has the skill (the after arm, unless the after arm removes the skill or lacks it); the run says nothing about the change |
 | inconclusive (incomplete) | too few complete pairs, or the ceiling stopped the run |
 | worse | the after arm passed significantly fewer primary runs |
 | better | the after arm passed significantly more primary runs |
-| same result for less | passing stayed within its margin and cost fell |
+| same result for less | passing was `same` (see below) and cost fell |
 | only more expensive | cost rose and passing stayed the same, or no gain was shown |
-| no difference shown within the margin | passing and cost both stayed within their margins |
+| no difference shown within the margin | passing was `same` (both of its intervals within the margin) and cost stayed within its margin |
 | inconclusive | none of the above; the run could not tell |
 
 "Within the margin" and "no difference shown" are weak with few pairs: see the smallest detectable
-effect. A stub run is labelled "stub run, not evidence" and cannot be cited.
+effect. Passing is `same` only when its bootstrap interval and its score interval both lie within
+the margin, so a run with fewer than 16 primary pairs (at the default 15-point margin) never shows
+"no difference" for passing, and with 20 primary pairs only when every pair agrees. The report
+prints both intervals. Its runs section counts infrastructure errors per arm and says when the arms
+lost different numbers of runs: such pairs are left out, so uneven losses can bias the comparison.
+A stub run is labelled "stub run, not evidence" and cannot be cited.
 
 ## Worked example: a skill change, without cost
 

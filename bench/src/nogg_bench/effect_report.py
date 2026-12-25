@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -304,6 +305,20 @@ def _patch_paths(patch: Path) -> set[str]:
     return out
 
 
+def _deleted_skills(patch: Path) -> set[str]:
+    """The skills whose ``SKILL.md`` the patch deletes (its ``+++`` side is ``/dev/null``)."""
+    out: set[str] = set()
+    old = None
+    for line in patch.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("--- "):
+            old = line[4:].split("\t", 1)[0].strip()
+        elif line.startswith("+++ ") and old and line[4:].split("\t", 1)[0].strip() == "/dev/null":
+            name = old[2:] if old.startswith("a/") else old
+            if PurePosixPath(name).name == "SKILL.md":
+                out |= set(skills_in({name}))
+    return out
+
+
 def touches_only_skills(paths: set[str]) -> bool:
     return bool(paths) and all("skills" in PurePosixPath(p).parts for p in paths)
 
@@ -318,6 +333,36 @@ def skills_in(paths: set[str]) -> list[str]:
                 names.add(parts[i + 1])
                 break
     return sorted(names)
+
+
+def skills_at(root: Path, bench: Path, commit: str) -> set[str]:
+    """The skills a commit holds under the watched instruction paths."""
+    watched = effect_guard.read_watched_paths(bench)
+    done = er._git(root, "ls-tree", "-r", "--name-only", commit, "--", *watched)
+    if done.returncode != 0:
+        raise ReportError(f"git cannot list the instruction files of {commit}: {done.stderr.strip()}")
+    return set(skills_in({p for p in done.stdout.splitlines() if p and _is_watched(p, watched)}))
+
+
+def skill_arms(root: Path, bench: Path, record: Mapping[str, Any], directory: Path, skills: Sequence[str]) -> dict[str, str]:
+    """Rule 1 (Decision 18, item 2): per skill, the arm whose layer has it.
+
+    An arm has a skill when its commit holds it, its ``without_skills`` does not remove it, and its
+    patch does not delete the skill's ``SKILL.md`` (without it the skill cannot load). A patch never
+    adds a skill: the layer refuses a patch path it does not install. A skill only the before arm
+    has is looked for in the before arm; every other skill (both arms have it, only the after arm
+    has it, or neither) in the after arm.
+    """
+    has = {}
+    commits = {arm: record[arm]["commit"] for arm in ARMS}
+    held_at = {commit: skills_at(root, bench, commit) for commit in set(commits.values())}
+    for arm in ARMS:
+        side = record[arm]
+        removed = set(side.get("without_skills") or [])
+        if side.get("patch"):
+            removed |= _deleted_skills(directory / side["patch"])
+        has[arm] = held_at[commits[arm]] - removed
+    return {s: "before" if s in has["before"] and s not in has["after"] else "after" for s in skills}
 
 
 def calibration_state(bench: Path, root: Path) -> tuple[bool, float | None, str]:
@@ -357,6 +402,7 @@ class Report:
     calibration_note: str
     skills: list[str]  # shown with load rates
     exercised: list[str]  # rule 1: named by the record, else those whose files differ between the arms
+    skill_arms: dict[str, str]  # rule 1: per exercised skill, the arm whose layer has it
     changed_paths: set[str]
     notes: list[str]
     metrics: dict[str, dict[str, dict[str, Any]]]
@@ -391,14 +437,16 @@ def build(bench: Path, change: str, *, settings: Mapping[str, Any] | None = None
         **(settings or {}),
     }
     s = es.Settings(**chosen)
+    arms = skill_arms(root, bench, record, files.directory, named)
     analysis = es.analyse(pairs, settings=s, stopped=bool(missing), exercised_skills=named,
-                          skills_only=touches_only_skills(changed))
+                          skills_only=touches_only_skills(changed), skill_arms=arms)
     first = first_commit_time(root, files.path)
     groups = {"all tasks": _task_ids(record), "primary tasks": record["tasks"]["primary"],
               "overhead tasks": record["tasks"]["overhead"]}
     metrics = {g: arm_metrics(selection.analysed, t, skills) for g, t in groups.items() if t}
     report = Report(files.name, files.directory, record, record_hash, analysis, selection, lines, missing,
-                    older_than(lines, first), first, calibrated, calibration_note, skills, named, changed, notes, metrics)
+                    older_than(lines, first), first, calibrated, calibration_note, skills, named, arms, changed, notes,
+                    metrics)
     report.summary = summary(report)
     report.verdict = verdict_data(report)
     problems = check_verdict(report.verdict)
@@ -418,7 +466,9 @@ def summary(report: Report) -> str:
     could = _could_have_seen(a)
     p, c = a.passing, a.cost
     if a.verdict == "not exercised":
-        text = (f"None of the exercised skills ({', '.join(report.exercised)}) loaded in any after run, "
+        looked = set(report.skill_arms.values())
+        where = f"any {looked.pop()} run" if len(looked) == 1 else "any run of the arm that has it"
+        text = (f"None of the exercised skills ({', '.join(report.exercised)}) loaded in {where}, "
                 f"so this run says nothing about the change {on}.")
     elif a.verdict == "inconclusive (incomplete)":
         why = (f"only {a.complete} of {a.planned} planned pairs are complete, below 90 percent"
@@ -485,6 +535,13 @@ def _points(interval: es.Interval | None) -> str:
     return "n/a" if interval is None else f"{interval[0]:+.0f} to {interval[1]:+.0f}"
 
 
+def _points1(interval: es.Interval | None) -> str:
+    """One decimal, rounded outward, so a shown bound inside the margin is inside it."""
+    if interval is None:
+        return "n/a"
+    return f"{math.floor(interval[0] * 10 + 1e-9) / 10:+.1f} to {math.ceil(interval[1] * 10 - 1e-9) / 10:+.1f}"
+
+
 def _ratios(interval: es.Interval | None) -> str:
     return "n/a" if interval is None else f"{interval[0]:.2f}x to {interval[1]:.2f}x"
 
@@ -515,9 +572,11 @@ def _ri(interval: es.Interval | None) -> list[float] | None:
 
 def verdict_data(report: Report) -> dict[str, Any]:
     a = report.analysis
-    after_runs = [l for l in report.selection.analysed if l["arm"] == "after" and l["status"] != "infra_error"]
-    rates = {s: _r(sum(1 for l in after_runs if (l.get("skills_loaded") or {}).get(s)) / len(after_runs))
-             for s in report.skills} if after_runs else {s: 0.0 for s in report.skills}
+    rates = {}
+    for skill in report.skills:  # the load rate in the arm rule 1 looks at (Decision 18, item 2)
+        arm = report.skill_arms.get(skill, "after")
+        runs = [l for l in report.selection.analysed if l["arm"] == arm and l["status"] != "infra_error"]
+        rates[skill] = _r(sum(1 for l in runs if (l.get("skills_loaded") or {}).get(skill)) / len(runs)) if runs else 0.0
     return {
         "schema": 1,
         "record": report.name,
@@ -532,7 +591,8 @@ def verdict_data(report: Report) -> dict[str, Any]:
         "pairs": {"planned": a.planned, "complete": a.complete},
         "passing": {
             "outcome": a.passing.outcome, "difference_points": _r(a.passing.difference_points),
-            "interval90": _ri(a.passing.interval90), "p_value": _r(a.passing.p_value),
+            "interval90": _ri(a.passing.interval90), "score_interval90": _ri(a.passing.score_interval90),
+            "p_value": _r(a.passing.p_value),
             "after_only": a.passing.after_only, "before_only": a.passing.before_only, "n_pairs": a.passing.n_pairs,
         },
         "cost": {
@@ -572,10 +632,16 @@ def render(report: Report) -> str:
         f"- record hash {report.record_hash}; first committed {report.first_commit.isoformat() if report.first_commit else 'n/a'} (author date)",
         "",
         "## Passing (primary tasks)", "",
-        "| pairs | only after passed | only before passed | difference | 95% interval | 90% interval | exact McNemar p | outcome |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| pairs | only after passed | only before passed | difference | 95% interval | 90% interval | 90% score interval "
+        "| exact McNemar p | outcome |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
         f"| {a.passing.n_pairs} | {a.passing.after_only} | {a.passing.before_only} | {_signed(a.passing.difference_points)} points "
-        f"| {_points(a.passing.interval95)} | {_points(a.passing.interval90)} | {_p(a.passing.p_value)} | {a.passing.outcome} |",
+        f"| {_points(a.passing.interval95)} | {_points(a.passing.interval90)} | {_points1(a.passing.score_interval90)} "
+        f"| {_p(a.passing.p_value)} | {a.passing.outcome} |",
+        "",
+        f"Passing is `same` only when the 90 percent bootstrap interval and the 90 percent score interval both lie "
+        f"within ±{s.passed_points:g} points. With every pair agreeing the bootstrap interval has no width; the score "
+        f"interval does, so that takes at least {es.fewest_agreeing_pairs(s.passed_points)} agreeing primary pairs.",
         "",
         "## Cost and tokens, after / before", "",
         "| measure | pairs | ratio | 95% interval | 90% interval | sign-flip p | outcome |",
@@ -613,6 +679,9 @@ def render(report: Report) -> str:
         else:
             out.append(f"Not named by the record and no skill file differs; seen in the lines: {', '.join(report.skills)}.")
         out.append(f"The arms differ in: {', '.join(sorted(report.changed_paths)) or 'no instruction path'}.")
+        if report.exercised and touches_only_skills(report.changed_paths):
+            out.append("Rule 1 looks for each skill in the arm that has it: "
+                       + ", ".join(f"{skill} looked for in the {arm} arm" for skill, arm in report.skill_arms.items()) + ".")
     for group, metrics in report.metrics.items():
         out += ["", f"## Per arm, {group}", "", "| metric | before | after |", "| --- | --- | --- |"]
         out += [f"| {name} | {fmt(metrics['before'])} | {fmt(metrics['after'])} |" for name, fmt in _metric_rows(report.skills)]
@@ -623,7 +692,10 @@ def render(report: Report) -> str:
         f"Cost and tokens: an exact sign-flip test on the pair log ratios (every sign pattern up to {s.exact_limit} pairs, "
         f"else {s.flips:,} seeded flips). Intervals: stratified bootstrap, repetitions resampled within each task "
         f"(tasks with one complete pair resampled together), {s.resamples:,} resamples with seed {s.seed}. "
-        "An outcome is `same` when its 90 percent interval lies within the margin, before any test; a direction needs "
+        "Passing also has a 90 percent score interval for a paired difference of proportions (Tango 1998) over the "
+        "complete primary pairs, found by bisection. "
+        "An outcome is `same` when its 90 percent interval lies within the margin (for passing, the bootstrap and the "
+        "score interval both), before any test; a direction needs "
         f"p below {s.alpha / 2:g}. A zero counts as half the smallest positive value of its metric (here cost USD "
         f"{a.cost.floor:.4g}, tokens {a.tokens.floor:,.0f}); a timeout or agent error never passes.",
         "",
@@ -660,6 +732,11 @@ def _runs_section(report: Report) -> list[str]:
     out = ["", "## Runs", "", f"- {a.complete} of {a.planned} planned pairs are complete."]
     infra = [l for l in sel.analysed if l["status"] == "infra_error"]
     failed = [l for l in sel.analysed if l["status"] in ("timeout", "agent_error")]
+    per_arm = {arm: sum(1 for l in infra if l["arm"] == arm) for arm in ARMS}
+    out.append(f"- Infrastructure errors per arm: before {per_arm['before']}, after {per_arm['after']}.")
+    if per_arm["before"] != per_arm["after"]:
+        out.append("  The arms lost different numbers of runs to infrastructure errors, so the complete pairs may not "
+                   "be a fair sample of both arms: read the reasons below before the verdict.")
     if infra:
         out.append(f"- Infrastructure errors, their pairs left out ({len(infra)}):")
         out += [f"  - {l['run_id']} ({l['task']} rep {l['repetition']}, {l['arm']}): {l.get('reason', '')}" for l in infra]
