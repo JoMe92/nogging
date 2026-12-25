@@ -79,7 +79,7 @@ _RESULT_KEYS = (
     "schema", "record", "record_hash", "run_id", "pair", "task", "arm", "repetition", "started_at",
     "ended_at", "wall_clock_seconds", "status", "reason", "passed", "tests", "usage", "cost_usd",
     "turns", "tool_calls", "skills_loaded", "layer_digest", "stub", "diff_stats", "diff_path",
-    "agent_cli_version", "image_digest", "bench_commit", "unreadable_lines",
+    "agent_cli_version", "image_digest", "bench_commit", "unreadable_lines", "inputs_digest",
 )
 _VERDICT_KEYS = (
     "schema", "record", "record_hash", "kind", "before_commit", "after_commit", "verdict", "summary",
@@ -398,6 +398,8 @@ def check_effect_result(data: Any) -> list[Problem]:
             c.string(data, "", key)
     if "unreadable_lines" in data:
         c.integer(data, "", "unreadable_lines")
+    if "inputs_digest" in data:  # optional: what both arms share (TASK-CEM-003); report refuses a mix
+        c.string(data, "", "inputs_digest")
     return c.problems
 
 
