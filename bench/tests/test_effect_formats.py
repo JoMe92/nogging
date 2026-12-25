@@ -523,12 +523,8 @@ def test_the_example_stub_record_and_task_validate_and_agree():
     assert es.check_effect_task(task, dir_name="example-slugify") == []
     assert record["tasks"]["primary"] == [task["id"]]
     assert task["repo"] == "examples/fixture-repo.bundle"
-    done = subprocess.run(
-        ["git", "cat-file", "-t", record["before"]["commit"]], cwd=REPO_ROOT, capture_output=True, text=True
-    )
-    if done.returncode != 0:
-        pytest.skip("this checkout does not hold the example record's commit (shallow clone without tags)")
-    assert done.stdout.strip() == "commit"
+    # Its commit is a full SHA; `plan` checks that the repository holds it (a shallow clone may not).
+    assert len(record["before"]["commit"]) == 40 and record["after"]["commit"] == record["before"]["commit"]
 
 
 def test_the_example_task_fails_on_its_base_and_passes_on_its_reference(tmp_path):
