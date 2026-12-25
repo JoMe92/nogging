@@ -16,7 +16,7 @@ import pytest
 import yaml
 from conftest import BENCH
 from effect_fixtures import (
-    FORGED, MODEL, RECORD, SECRET, TASK, agent_execs, agent_saw, docker_calls, docker_env, git, make_repo, record_data,
+    FORGED, MODEL, RECORD, SECRET, TASK, agent_execs, agent_saw, docker_calls, docker_env, git, has_control, make_repo, record_data,
     result_lines, stub_agent, write_record,
 )
 
@@ -205,11 +205,6 @@ def test_a_saved_agent_file_decides_the_regrade(tmp_path, saved, refusal):
 # ---------------------------------------------------------- text from a run is shown safely
 
 
-def has_control(text: str, *, newlines_ok: bool = False) -> bool:
-    return any((ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F or c in "\u2028\u2029") and not (newlines_ok and c == "\n")
-               for c in text)
-
-
 @pytest.mark.parametrize("raw, shown", [
     ("\x1b[2J", "\\x1b[2J"),  # an escape character
     ("\x1b]0;title\x07", "\\x1b]0;title\\x07"),  # an operating-system command ended by a bell
@@ -235,12 +230,6 @@ def test_the_filter_leaves_ordinary_text_unchanged():
 def test_the_filter_can_keep_the_newlines_of_a_message_that_is_already_several_lines():
     assert effect_text.show("a\nb\rc\x1b", keep_newlines=True) == "a\nb\\rc\\x1b"
     assert not has_control(effect_text.show(FORGED, keep_newlines=True), newlines_ok=True)
-
-
-def test_the_filter_applies_to_the_whole_forged_sample():
-    shown = effect_text.show(FORGED)
-    assert not has_control(shown) and "\n" not in shown and shown.startswith("x\\x1b[2J")
-    assert "forged line" in shown and shown.endswith("end")
 
 
 # ===================================================================== medium

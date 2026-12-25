@@ -14,7 +14,7 @@ from statistics import median
 import pytest
 import yaml
 from conftest import BENCH, FIXTURES
-from effect_fixtures import FORGED
+from effect_fixtures import FORGED, has_control
 
 from nogg_bench import cli
 from nogg_bench import effect_plan as ep
@@ -321,16 +321,12 @@ def test_a_model_without_a_price_is_refused_by_plan(project, capsys):
     assert "claude-future-9" in _out(capsys)[1]
 
 
-def _control(text: str) -> list[str]:
-    return [c for c in text if (ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F or c in "\u2028\u2029") and c != "\n"]
-
-
 def test_forged_text_in_a_refusal_does_not_reach_the_terminal(project, capsys):
     project.edit(lambda d: d["agent"].update(model=FORGED))
     project.commit("record")
     assert project.plan() == 1
     err = _out(capsys)[1]
-    assert _control(err) == [] and effect_text.show(FORGED) in err
+    assert not has_control(err, newlines_ok=True) and effect_text.show(FORGED) in err
     assert not any(l.startswith("forged line") for l in err.splitlines())
 
 
@@ -340,7 +336,7 @@ def test_forged_text_in_a_planned_record_does_not_reach_the_terminal(project, ca
     project.commit("record")
     assert project.plan("--draft") == 0
     out = _out(capsys)[0]
-    assert _control(out) == [] and effect_text.show(FORGED) in out
+    assert not has_control(out, newlines_ok=True) and effect_text.show(FORGED) in out
     assert not any(l.startswith("forged line") for l in out.splitlines())
 
 

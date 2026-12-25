@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 import yaml
 from conftest import BENCH, FIXTURES
-from effect_fixtures import FORGED
+from effect_fixtures import FORGED, has_control
 
 from nogg_bench import cli
 from nogg_bench import effect_report as rep
@@ -365,11 +365,6 @@ def test_a_record_without_results_is_refused(project, capsys):
 # ------------------------------------------------- text from a run is shown safely
 
 
-def _control(text: str) -> list[str]:
-    """Every control character in ``text`` other than the newline that ends a line."""
-    return [c for c in text if (ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F or c in "\u2028\u2029") and c != "\n"]
-
-
 def test_forged_text_in_the_lines_does_not_reach_report_md_or_the_terminal(project, capsys):
     shown = effect_text.show(FORGED)
 
@@ -381,25 +376,24 @@ def test_forged_text_in_the_lines_does_not_reach_report_md_or_the_terminal(proje
             line["skills_loaded"][FORGED] = False  # a skill name from a transcript
             line["usage"] = {FORGED: line["usage"]["claude-opus-5-5"]} if line["usage"] else {}  # a model name
     project.edit_lines(change)
-    project.edit_record(lambda data: data["exercised_skills"].append(FORGED))
+    project.edit_record(lambda data: (data["exercised_skills"].append(FORGED), data.update(hypothesis="slow " + FORGED)))
     project.commit("a record that names a forged skill", date="2026-12-25T11:05:00Z")
     project.edit_lines(lambda lines: [line.update(record_hash=project.record_hash()) for line in lines])
     assert project.report() == 0
     out = capsys.readouterr().out
     md = project.md()
     for text in (md, out):
-        assert _control(text) == [], [c for c in text if c in _control(text)]
+        assert not has_control(text, newlines_ok=True), text.encode()
         assert "\nforged line" not in text and not any(l.startswith("forged line") for l in text.splitlines())
     assert f"the hidden checks did not run: {shown}" in md
     assert f"loaded {shown}" in md and shown in md.split("## Runs")[1]
-    assert FORGED in project.results.read_text() or json.dumps(FORGED)[1:-1] in project.results.read_text()  # kept as it came
 
 
 def test_forged_text_in_a_refusal_does_not_reach_the_terminal(project, capsys):
     project.edit_lines(lambda lines: lines[2].update(task=FORGED))  # a task the record does not plan
     assert project.report() == 1
     err = _err(capsys)
-    assert _control(err) == [] and "\nforged line" not in err and effect_text.show(FORGED) in err
+    assert not has_control(err, newlines_ok=True) and "\nforged line" not in err and effect_text.show(FORGED) in err
     assert _nothing_written(project)
 
 

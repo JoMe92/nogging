@@ -452,7 +452,7 @@ def build(bench: Path, change: str, *, settings: Mapping[str, Any] | None = None
     report.verdict = verdict_data(report)
     problems = check_verdict(report.verdict)
     if problems:  # a bug here, never the maintainer's record: refuse rather than write a bad file
-        raise ReportError("the verdict does not match its format: " + "; ".join(str(p) for p in problems))
+        raise ReportError("the verdict does not match its format: " + "; ".join(show(str(p)) for p in problems))
     return report
 
 
@@ -628,11 +628,12 @@ def render(report: Report) -> str:
     out += [f"- {show(n)}" for n in report.notes]
     out += [
         "## Record", "",
-        f"- kind {r['kind']}, tier {r['tier']}; hypothesis: {r['hypothesis']}",
-        f"- metric: {r['metric']['name']} should be {r['metric']['direction']}",
-        f"- before: {r['before']['ref']} -> {r['before']['commit']}{_variation(r['before'])}",
-        f"- after: {r['after']['ref']} -> {r['after']['commit']}{_variation(r['after'])}",
-        f"- agent: {r['agent']['cli']} {r['agent']['version']}, model {r['agent']['model']}, effort {r['agent']['effort']}",
+        f"- kind {show(r['kind'])}, tier {show(r['tier'])}; hypothesis: {show(r['hypothesis'])}",
+        f"- metric: {show(r['metric']['name'])} should be {show(r['metric']['direction'])}",
+        f"- before: {show(r['before']['ref'])} -> {show(r['before']['commit'])}{_variation(r['before'])}",
+        f"- after: {show(r['after']['ref'])} -> {show(r['after']['commit'])}{_variation(r['after'])}",
+        f"- agent: {show(r['agent']['cli'])} {show(r['agent']['version'])}, model {show(r['agent']['model'])}, "
+        f"effort {show(r['agent']['effort'])}",
         f"- {r['repetitions']} repetitions per task and arm; margins ±{s.passed_points:g} points and "
         f"{100 * s.cost_ratio:g} percent cost; alpha {s.alpha:g} ({s.alpha / 2:g} for passing, {s.alpha / 2:g} for cost); seed {s.seed}",
         f"- record hash {report.record_hash}; first committed {report.first_commit.isoformat() if report.first_commit else 'n/a'} (author date)",

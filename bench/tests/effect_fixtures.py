@@ -177,6 +177,12 @@ if mode == "latin1":  # a file whose name and content are not UTF-8
 '''
 
 
+def has_control(text: str, *, newlines_ok: bool = False) -> bool:
+    """Whether ``text`` holds a C0 or C1 control character, DEL or U+2028 and U+2029 (a newline may end a line)."""
+    return any((ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F or c in "\u2028\u2029") and not (newlines_ok and c == "\n")
+               for c in text)
+
+
 def git(repo: Path, *args: str, env: dict | None = None) -> str:
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True,
                           env=env).stdout

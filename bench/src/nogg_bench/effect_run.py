@@ -929,7 +929,7 @@ def _execute(runner: Runner, lines: list[dict], est: effect_plan.Estimate, ceili
         append(runner.results, line)
         lines.append(line)
         cost = f", USD {line['cost_usd']:.4f}" if isinstance(line.get("cost_usd"), (int, float)) else ""
-        print(f"effect run: {line['run_id']}: {line['status']}, passed={str(line['passed']).lower()}{cost}"
+        print(f"effect run: {show(line['run_id'])}: {show(line['status'])}, passed={str(line['passed']).lower()}{cost}"
               + (f" ({show(line['reason'])})" if line.get("reason") else ""))
         if line["status"] == "infra_error":
             status = EXIT_INFRA
@@ -937,7 +937,7 @@ def _execute(runner: Runner, lines: list[dict], est: effect_plan.Estimate, ceili
     progress = Progress.of(lines, runner.runs_dir)
     for key, line in progress.infra.items():
         if (line.get("reason") or "").startswith(GRADING_FAILED):
-            print(f"effect run: {line['run_id']} cannot be graded again from its saved files: "
+            print(f"effect run: {show(line['run_id'])} cannot be graded again from its saved files: "
                   f"{show(regrade_refusal(line, runner.runs_dir))}; it stays infra_error and runs again with --retry-infra")
     for slot in slots:
         key = (slot.task, slot.repetition, slot.arm)
