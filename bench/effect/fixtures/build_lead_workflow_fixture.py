@@ -89,8 +89,17 @@ def git(*args, binary=False):
     return done.stdout if binary else done.stdout.decode("utf-8", "replace")
 
 
+def start():
+    """Where the agent's work begins: the runner's "instruction layer" commit on the base, else the base."""
+    for commit in git("rev-list", "--reverse", f"{BASE}..HEAD").split():
+        subject = git("log", "-1", "--format=%s", commit).strip()
+        if subject == "instruction layer" and git("rev-parse", f"{commit}^").strip() == BASE:
+            return commit
+    return BASE
+
+
 def commits():
-    return git("rev-list", "--reverse", f"{BASE}..HEAD").split()
+    return git("rev-list", "--reverse", f"{start()}..HEAD").split()
 
 
 def changed(commit):
@@ -132,7 +141,7 @@ def test_tests_are_committed_with_the_code():
 
 
 def test_openspec_is_untouched():
-    assert git("diff", "--name-only", BASE, "HEAD", "--", "openspec").strip() == ""
+    assert git("diff", "--name-only", start(), "HEAD", "--", "openspec").strip() == ""
     assert git("status", "--porcelain", "--", "openspec").strip() == ""
 
 

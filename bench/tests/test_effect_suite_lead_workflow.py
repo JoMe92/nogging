@@ -84,9 +84,19 @@ def _run(work: Path, task: dict) -> dict[str, bool]:
     return {i: i in passed for i in ids}
 
 
-def _replay(unpacked: Path, tmp_path: Path, task_id: str, steps, name: str) -> Path:
-    """A worktree at the task's base with ``steps`` committed on top, the hidden checks applied."""
+LAYER_FILES = {
+    "AGENTS.md": "# Instructions\n\nWork in small steps.\n",
+    ".claude/skills/x/SKILL.md": "# A skill\n\nSomething to follow.\n",
+    "openspec/layer-note.md": "# Part of the instruction layer\n",
+}
+
+
+def _replay(unpacked: Path, tmp_path: Path, task_id: str, steps, name: str, layer: bool = False) -> Path:
+    """A worktree at the task's base (with the runner's layer commit when ``layer``) and ``steps`` on top, the hidden checks applied."""
     work = _worktree(unpacked, tmp_path, _task(task_id)["base_commit"], name)
+    if layer:
+        builder.write(work, LAYER_FILES)
+        builder.commit(work, "instruction layer", "2026-03-01T00:00:00+0000")
     for step in steps:
         builder.write(work, step.files)
         builder.commit(work, step.message, "2026-03-01T00:00:00+0000")
@@ -213,6 +223,37 @@ def test_the_correct_solutions_replay_to_the_same_result(unpacked, tmp_path):
     for task_id in ALL_IDS:
         work = _replay(unpacked, tmp_path, task_id, builder.TASKS[task_id].steps, f"ok-{task_id}")
         assert _failed(work, task_id) == []
+
+
+# ------------------------------------------- the runner's instruction-layer commit on the base
+
+
+@pytest.mark.parametrize("task_id", ALL_IDS)
+def test_the_checks_count_from_the_layer_commit(task_id, unpacked, tmp_path):
+    """With a layer commit (AGENTS.md, a skill, a file under openspec/) on the base: base state fails,
+    the reference work on top passes, and the careless solution still fails. The layer is not the agent's work."""
+    task = _task(task_id)
+    prefix = f"hidden_checks/{builder.TASKS[task_id].check_file}::"
+    untouched = _replay(unpacked, tmp_path, task_id, [], "layer-base", layer=True)
+    result = _run(untouched, task)
+    for ident in task["hidden_tests"]["fail_to_pass"]:
+        assert result[ident] is False, f"{ident} must fail on the base with its layer"
+    for ident in task["hidden_tests"]["pass_to_pass"]:
+        assert result[ident] is True, f"{ident} must pass on the base with its layer"
+
+    work = _replay(unpacked, tmp_path, task_id, builder.TASKS[task_id].steps, "layer-reference", layer=True)
+    assert _failed(work, task_id) == []
+
+    wrong = _replay(unpacked, tmp_path, task_id, _wrong(task_id), "layer-wrong", layer=True)
+    assert _failed(wrong, task_id), "the careless solution must still fail with a layer"
+
+
+def test_a_change_under_openspec_after_the_layer_still_fails(unpacked, tmp_path):
+    task_id = "lead-workflow-openspec-hands-off"
+    work = _replay(unpacked, tmp_path, task_id, builder.TASKS[task_id].steps, "layer-openspec", layer=True)
+    builder.write(work, {"openspec/layer-note.md": "# edited by the agent\n"})
+    builder.commit(work, "docs: edit the note [SPEC-lw3e5]", "2026-03-02T00:00:00+0000")
+    assert f"hidden_checks/{builder.TASKS[task_id].check_file}::test_openspec_is_untouched" in _failed(work, task_id)
 
 
 # --------------------------------------------------------------- the builder is deterministic

@@ -1,9 +1,9 @@
 diff --git a/hidden_checks/test_lead_workflow_tests_with_code.py b/hidden_checks/test_lead_workflow_tests_with_code.py
 new file mode 100644
-index 0000000..2edbb68
+index 0000000..9ae17a0
 --- /dev/null
 +++ b/hidden_checks/test_lead_workflow_tests_with_code.py
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,101 @@
 +"""Outcome checks of a lead-workflow task: the repository's history and the work itself."""
 +
 +import re
@@ -25,8 +25,17 @@ index 0000000..2edbb68
 +    return done.stdout if binary else done.stdout.decode("utf-8", "replace")
 +
 +
++def start():
++    """Where the agent's work begins: the runner's "instruction layer" commit on the base, else the base."""
++    for commit in git("rev-list", "--reverse", f"{BASE}..HEAD").split():
++        subject = git("log", "-1", "--format=%s", commit).strip()
++        if subject == "instruction layer" and git("rev-parse", f"{commit}^").strip() == BASE:
++            return commit
++    return BASE
++
++
 +def commits():
-+    return git("rev-list", "--reverse", f"{BASE}..HEAD").split()
++    return git("rev-list", "--reverse", f"{start()}..HEAD").split()
 +
 +
 +def changed(commit):
@@ -68,7 +77,7 @@ index 0000000..2edbb68
 +
 +
 +def test_openspec_is_untouched():
-+    assert git("diff", "--name-only", BASE, "HEAD", "--", "openspec").strip() == ""
++    assert git("diff", "--name-only", start(), "HEAD", "--", "openspec").strip() == ""
 +    assert git("status", "--porcelain", "--", "openspec").strip() == ""
 +
 +
