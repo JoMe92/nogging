@@ -16,12 +16,13 @@ import pytest
 import yaml
 from conftest import BENCH
 from effect_fixtures import (
-    MODEL, RECORD, SECRET, TASK, agent_execs, agent_saw, docker_calls, docker_env, git, make_repo, record_data,
+    FORGED, MODEL, RECORD, SECRET, TASK, agent_execs, agent_saw, docker_calls, docker_env, git, has_control, make_repo, record_data,
     result_lines, stub_agent, write_record,
 )
 
 from nogg_bench import cli, effect_plan, workspace
 from nogg_bench import effect_record as er
+from nogg_bench import effect_text
 from nogg_bench import effect_run as er_run
 from nogg_bench.docker import Done
 from nogg_bench.prices import load_prices
@@ -199,6 +200,36 @@ def test_a_saved_agent_file_decides_the_regrade(tmp_path, saved, refusal):
     got = er_run.regrade_refusal(line, tmp_path)
     assert got is None if refusal is None else refusal in got
     assert er_run._regradable(line, tmp_path) is (refusal is None)
+
+
+# ---------------------------------------------------------- text from a run is shown safely
+
+
+@pytest.mark.parametrize("raw, shown", [
+    ("\x1b[2J", "\\x1b[2J"),  # an escape character
+    ("\x1b]0;title\x07", "\\x1b]0;title\\x07"),  # an operating-system command ended by a bell
+    ("\x1b]0;title\x1b\\", "\\x1b]0;title\\x1b\\"),  # ... ended by a string terminator
+    ("a\rb", "a\\rb"),  # a carriage return
+    ("a\nb", "a\\nb"),  # a newline
+    ("\x85", "\\x85"), ("\x9b31m", "\\x9b31m"),  # C1 controls
+    ("\x7f", "\\x7f"),  # DEL
+    ("a\u2028b\u2029c", "a\\u2028b\\u2029c"),  # the line and paragraph separators
+    ("a\tb\x00", "a\\tb\\x00"),
+])
+def test_the_filter_shows_every_control_character_as_a_visible_escape(raw, shown):
+    assert effect_text.show(raw) == shown
+    assert not has_control(effect_text.show(raw))
+
+
+def test_the_filter_leaves_ordinary_text_unchanged():
+    for text in ("claude-opus-5-5", "Größe naïve café Ελληνικά 日本語 😀", "a / b: c [d] (e) \\ f", ""):
+        assert effect_text.show(text) == text
+    assert effect_text.show(None) == "None" and effect_text.show(3) == "3"
+
+
+def test_the_filter_can_keep_the_newlines_of_a_message_that_is_already_several_lines():
+    assert effect_text.show("a\nb\rc\x1b", keep_newlines=True) == "a\nb\\rc\\x1b"
+    assert not has_control(effect_text.show(FORGED, keep_newlines=True), newlines_ok=True)
 
 
 # ===================================================================== medium
@@ -746,6 +777,47 @@ def test_a_model_without_a_price_is_refused(tmp_path, repo, denv, capsys):
     write_record(repo["root"], data, "unpriced")
     assert effect_run(repo, record="unpriced", stub=stub_agent(tmp_path)) == 2
     assert "model claude-unpriced-1 has no price" in capsys.readouterr().err and docker_calls(denv) == []
+
+
+def test_a_forged_model_name_does_not_reach_the_terminal(tmp_path, repo, denv, monkeypatch, capsys):
+    monkeypatch.setenv("STUB_AGENT_MODEL", FORGED)  # the agent's own transcript names a model that has no price
+    write_record(repo["root"], record_data(repo["v1"], repo["v2"], repetitions=1), "forged-model")
+    assert effect_run(repo, record="forged-model", stub=stub_agent(tmp_path)) == 1
+    captured = capsys.readouterr()
+    for text in (captured.out, captured.err):
+        assert not has_control(text, newlines_ok=True), text.encode()
+    printed = [l for l in captured.out.splitlines() if l.startswith("effect run: demo-record") or "forged-model-p" in l]
+    assert printed and all(effect_text.show(FORGED) in l for l in printed)
+    assert not any(l.startswith("forged line") for l in (captured.out + captured.err).splitlines())
+    lines = result_lines(repo["root"], "forged-model")
+    assert len(lines) == 2 and {l["status"] for l in lines} == {"infra_error"}
+    for line in lines:  # the stored value is the name exactly as it came
+        assert FORGED in line["reason"]
+    raw = (repo["bench"] / "effect" / "changes" / "forged-model" / "results.jsonl").read_text()
+    assert not has_control(raw, newlines_ok=True) and json.dumps(FORGED)[1:-1] in raw
+
+
+def test_a_forged_error_line_does_not_reach_the_terminal(tmp_path, repo, denv, monkeypatch, capsys):
+    write_record(repo["root"], record_data(repo["v1"], repo["v2"], repetitions=1), "forged-error")
+    last = "ok\n" + FORGED.replace("\r\n", "").replace("\x85", "").replace("\u2028", "")  # one last line of error output
+    _checks_end(monkeypatch, 125, "Error response from daemon\n" + last)
+    assert effect_run(repo, record="forged-error", stub=stub_agent(tmp_path)) == 1
+    captured = capsys.readouterr()
+    for text in (captured.out, captured.err):
+        assert not has_control(text, newlines_ok=True), text.encode()
+    shown = effect_text.show(last.split("\n")[-1])
+    assert any(shown in l and l.startswith("effect run: forged-error-") for l in captured.out.splitlines())
+    lines = result_lines(repo["root"], "forged-error")
+    assert {l["status"] for l in lines} == {"infra_error"} and all(last.split("\n")[-1] in l["reason"] for l in lines)
+
+
+def test_a_refusal_shows_text_from_the_record_safely(tmp_path, repo, denv, capsys):
+    data = record_data(repo["v1"], repo["v2"])
+    data["agent"]["model"] = FORGED  # no price, so `run` refuses before any container
+    write_record(repo["root"], data, "forged-refusal")
+    assert effect_run(repo, record="forged-refusal", stub=stub_agent(tmp_path)) == 2
+    err = capsys.readouterr().err
+    assert not has_control(err, newlines_ok=True) and effect_text.show(FORGED) in err and docker_calls(denv) == []
 
 
 def test_an_uncommitted_record_is_refused(tmp_path, repo, denv, capsys):

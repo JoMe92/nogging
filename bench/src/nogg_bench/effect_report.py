@@ -40,6 +40,7 @@ from nogg_bench import effect_guard
 from nogg_bench import effect_record as er
 from nogg_bench import effect_stats as es
 from nogg_bench.effect_schema import ARMS, check_effect_result, check_verdict
+from nogg_bench.effect_text import show
 from nogg_bench.records import RecordError, load_yaml, read_jsonl
 from nogg_bench.validate import find_bench_dir, validate_file
 
@@ -95,7 +96,7 @@ def read_lines(path: Path, record_name: str) -> list[Line]:
             lines.append(Line(number, data))
     if problems:
         shown = problems[:10] + ([f"... and {len(problems) - 10} more"] if len(problems) > 10 else [])
-        raise ReportError("invalid result lines:\n" + "\n".join(shown))
+        raise ReportError("invalid result lines:\n" + "\n".join(show(p) for p in shown))
     if not lines:
         raise ReportError(f"no results yet: {path} holds no result line")
     return lines
@@ -106,26 +107,26 @@ def check_consistency(lines: Sequence[Line], record_hash: str, record: Mapping[s
     hashes = _group(lines, "record_hash")
     if len(hashes) > 1:
         raise ReportError("the result lines mix record hashes, so the record changed between runs: "
-                          + "; ".join(f"{h} on lines {_numbers(ls)}" for h, ls in hashes.items())
+                          + "; ".join(f"{show(h)} on lines {_numbers(ls)}" for h, ls in hashes.items())
                           + ". Results of different records are never mixed; start a new record")
     (only,) = hashes
     if only != record_hash:
-        raise ReportError(f"the result lines carry record hash {only}, but the committed record.yaml has {record_hash}: "
+        raise ReportError(f"the result lines carry record hash {show(only)}, but the committed record.yaml has {record_hash}: "
                           "the record was edited after its runs. Restore it, or start a new record")
     for stub in (False, True):  # a stub agent may give stub lines inputs of their own; they are kept apart anyway
         digests = _group([l for l in lines if l.get("inputs_digest") is not None and l["stub"] is stub], "inputs_digest")
         if len(digests) > 1:
             raise ReportError(f"the {'stub' if stub else 'result'} lines mix inputs digests (tasks, prompt or agent "
-                              "changed between runs): " + "; ".join(f"{d} on lines {_numbers(ls)}" for d, ls in digests.items()))
+                              "changed between runs): " + "; ".join(f"{show(d)} on lines {_numbers(ls)}" for d, ls in digests.items()))
     for arm in ARMS:
         layers = _group([line for line in lines if line["arm"] == arm], "layer_digest")
         if len(layers) > 1:
             raise ReportError(f"the {arm} arm's lines mix layer digests (its instruction set changed between runs): "
-                              + "; ".join(f"{d} on lines {_numbers(ls)}" for d, ls in layers.items()))
+                              + "; ".join(f"{show(d)} on lines {_numbers(ls)}" for d, ls in layers.items()))
     tasks = set(_task_ids(record))
     for line in lines:
         if line["task"] not in tasks or line["repetition"] > record["repetitions"]:
-            raise ReportError(f"line {line.number} ({line['run_id']}) names task {line['task']} repetition "
+            raise ReportError(f"line {line.number} ({show(line['run_id'])}) names task {show(line['task'])} repetition "
                               f"{line['repetition']}, which the record does not plan")
 
 
@@ -451,7 +452,7 @@ def build(bench: Path, change: str, *, settings: Mapping[str, Any] | None = None
     report.verdict = verdict_data(report)
     problems = check_verdict(report.verdict)
     if problems:  # a bug here, never the maintainer's record: refuse rather than write a bad file
-        raise ReportError("the verdict does not match its format: " + "; ".join(str(p) for p in problems))
+        raise ReportError("the verdict does not match its format: " + "; ".join(show(str(p)) for p in problems))
     return report
 
 
@@ -468,7 +469,7 @@ def summary(report: Report) -> str:
     if a.verdict == "not exercised":
         looked = set(report.skill_arms.values())
         where = f"any {looked.pop()} run" if len(looked) == 1 else "any run of the arm that has it"
-        text = (f"None of the exercised skills ({', '.join(report.exercised)}) loaded in {where}, "
+        text = (f"None of the exercised skills ({_names(report.exercised)}) loaded in {where}, "
                 f"so this run says nothing about the change {on}.")
     elif a.verdict == "inconclusive (incomplete)":
         why = (f"only {a.complete} of {a.planned} planned pairs are complete, below 90 percent"
@@ -494,6 +495,11 @@ def summary(report: Report) -> str:
     else:
         text = f"No difference could be shown {on}; {could}."
     return f"{STUB_LABEL}: {text}" if report.selection.stub else text
+
+
+def _names(names: Sequence[str]) -> str:
+    """Skill or path names for the terminal and ``report.md``: text from a run is shown through the one filter."""
+    return ", ".join(show(n) for n in names)
 
 
 def _could_have_seen(a: es.Analysis) -> str:
@@ -615,18 +621,19 @@ def render(report: Report) -> str:
     if report.selection.stub:
         out += [f"**{STUB_LABEL}.** Every analysed line comes from a stub agent.", ""]
     if not report.calibrated:
-        out += [f"**{UNCALIBRATED}** ({report.calibration_note}).", ""]
+        out += [f"**{UNCALIBRATED}** ({show(report.calibration_note)}).", ""]
     out += [f"The result holds for the work these {_plural(a.tasks, 'task')} represent, not for all software tasks. "
             f"Passing is analysed on the {_plural(len(r['tasks']['primary']), 'primary task')}, cost and tokens on "
             f"all {_plural(len(_task_ids(r)), 'task')}.", ""]
-    out += [f"- {n}" for n in report.notes]
+    out += [f"- {show(n)}" for n in report.notes]
     out += [
         "## Record", "",
-        f"- kind {r['kind']}, tier {r['tier']}; hypothesis: {r['hypothesis']}",
-        f"- metric: {r['metric']['name']} should be {r['metric']['direction']}",
-        f"- before: {r['before']['ref']} -> {r['before']['commit']}{_variation(r['before'])}",
-        f"- after: {r['after']['ref']} -> {r['after']['commit']}{_variation(r['after'])}",
-        f"- agent: {r['agent']['cli']} {r['agent']['version']}, model {r['agent']['model']}, effort {r['agent']['effort']}",
+        f"- kind {show(r['kind'])}, tier {show(r['tier'])}; hypothesis: {show(r['hypothesis'])}",
+        f"- metric: {show(r['metric']['name'])} should be {show(r['metric']['direction'])}",
+        f"- before: {show(r['before']['ref'])} -> {show(r['before']['commit'])}{_variation(r['before'])}",
+        f"- after: {show(r['after']['ref'])} -> {show(r['after']['commit'])}{_variation(r['after'])}",
+        f"- agent: {show(r['agent']['cli'])} {show(r['agent']['version'])}, model {show(r['agent']['model'])}, "
+        f"effort {show(r['agent']['effort'])}",
         f"- {r['repetitions']} repetitions per task and arm; margins ±{s.passed_points:g} points and "
         f"{100 * s.cost_ratio:g} percent cost; alpha {s.alpha:g} ({s.alpha / 2:g} for passing, {s.alpha / 2:g} for cost); seed {s.seed}",
         f"- record hash {report.record_hash}; first committed {report.first_commit.isoformat() if report.first_commit else 'n/a'} (author date)",
@@ -673,15 +680,15 @@ def render(report: Report) -> str:
     if report.skills:
         out += ["", "## Exercised skills, load rate", ""]
         if r.get("exercised_skills"):
-            out.append(f"Named by the record: {', '.join(report.skills)}.")
+            out.append(f"Named by the record: {_names(report.skills)}.")
         elif report.exercised:
-            out.append(f"Not named by the record; their files differ between the arms: {', '.join(report.skills)}.")
+            out.append(f"Not named by the record; their files differ between the arms: {_names(report.skills)}.")
         else:
-            out.append(f"Not named by the record and no skill file differs; seen in the lines: {', '.join(report.skills)}.")
-        out.append(f"The arms differ in: {', '.join(sorted(report.changed_paths)) or 'no instruction path'}.")
+            out.append(f"Not named by the record and no skill file differs; seen in the lines: {_names(report.skills)}.")
+        out.append(f"The arms differ in: {_names(sorted(report.changed_paths)) or 'no instruction path'}.")
         if report.exercised and touches_only_skills(report.changed_paths):
             out.append("Rule 1 looks for each skill in the arm that has it: "
-                       + ", ".join(f"{skill} looked for in the {arm} arm" for skill, arm in report.skill_arms.items()) + ".")
+                       + ", ".join(f"{show(skill)} looked for in the {arm} arm" for skill, arm in report.skill_arms.items()) + ".")
     for group, metrics in report.metrics.items():
         out += ["", f"## Per arm, {group}", "", "| metric | before | after |", "| --- | --- | --- |"]
         out += [f"| {name} | {fmt(metrics['before'])} | {fmt(metrics['after'])} |" for name, fmt in _metric_rows(report.skills)]
@@ -722,7 +729,7 @@ def _metric_rows(skills: Sequence[str]) -> list[tuple[str, Any]]:
         ("wall time, median seconds", lambda m: _num(m["wall_time_median"], 1)),
         ("timeouts / agent errors (not passed)", lambda m: f"{m['timeouts']} / {m['agent_errors']}"),
     ]
-    rows += [(f"loaded {skill}", lambda m, s=skill: _pct(m["load_rates"][s])) for skill in skills]
+    rows += [(f"loaded {show(skill)}", lambda m, s=skill: _pct(m["load_rates"][s])) for skill in skills]
     return rows
 
 
@@ -739,31 +746,33 @@ def _runs_section(report: Report) -> list[str]:
                    "be a fair sample of both arms: read the reasons below before the verdict.")
     if infra:
         out.append(f"- Infrastructure errors, their pairs left out ({len(infra)}):")
-        out += [f"  - {l['run_id']} ({l['task']} rep {l['repetition']}, {l['arm']}): {l.get('reason', '')}" for l in infra]
+        out += [f"  - {show(l['run_id'])} ({show(l['task'])} rep {l['repetition']}, {show(l['arm'])}): {show(l.get('reason', ''))}"
+                for l in infra]
     if failed:
         out.append(f"- Agent failures, counted as not passed ({len(failed)}):")
-        out += [f"  - {l['run_id']} ({l['task']} rep {l['repetition']}, {l['arm']}): {l['status']}" for l in failed]
+        out += [f"  - {show(l['run_id'])} ({show(l['task'])} rep {l['repetition']}, {show(l['arm'])}): {l['status']}"
+                for l in failed]
     if report.missing:
         out.append(f"- Planned runs with no line ({len(report.missing)}): the ceiling stopped the run, or it is not finished:")
-        out += [f"  - {task} rep {rep}, {arm}" for task, rep, arm in report.missing]
+        out += [f"  - {show(task)} rep {rep}, {show(arm)}" for task, rep, arm in report.missing]
     if sel.superseded:
         out.append(f"- Lines replaced by a later line for the same run ({len(sel.superseded)}): "
                    + ", ".join(f"line {l.number}" for l in sel.superseded))
     if sel.stub_apart:
         out.append(f"- Stub lines kept apart, not analysed ({len(sel.stub_apart)}): "
-                   + ", ".join(l["run_id"] for l in sel.stub_apart))
+                   + ", ".join(show(l["run_id"]) for l in sel.stub_apart))
     if report.older:
         out.append(f"- Lines that started before the record's first commit ({len(report.older)}):")
-        out += [f"  - line {l.number}: {l['run_id']} started {l['started_at']}" for l in report.older]
+        out += [f"  - line {l.number}: {show(l['run_id'])} started {show(l['started_at'])}" for l in report.older]
     return out
 
 
 def _variation(side: Mapping[str, Any]) -> str:
     bits = []
     if side.get("without_skills"):
-        bits.append("without skills " + ", ".join(side["without_skills"]))
+        bits.append("without skills " + _names(side["without_skills"]))
     if side.get("patch"):
-        bits.append(f"patch {side['patch']}")
+        bits.append(f"patch {show(side['patch'])}")
     return f" ({'; '.join(bits)})" if bits else ""
 
 
@@ -783,17 +792,17 @@ def _command(args: argparse.Namespace) -> int:
     try:
         report = build(bench, args.change)
     except er.RefusedError as exc:
-        print(f"effect report: refused: {exc}", file=sys.stderr)
+        print(f"effect report: refused: {show(exc, keep_newlines=True)}", file=sys.stderr)
         return 1
     except RecordError as exc:
-        print(f"effect report: refused: {exc.problem}", file=sys.stderr)
+        print(f"effect report: refused: {show(exc.problem, keep_newlines=True)}", file=sys.stderr)
         return 1
     md, js = write(report)
     print(f"verdict: {report.analysis.verdict}")
-    print(report.summary)
+    print(show(report.summary))
     if not report.calibrated:
         print(UNCALIBRATED)
-    print(f"wrote {md} and {js}")
+    print(f"wrote {show(md)} and {show(js)}")
     return 0
 
 

@@ -78,6 +78,7 @@ from nogg_bench import effect_record as er
 from nogg_bench.credentials import CredentialError, Credentials, Redactor
 from nogg_bench.docker import Docker, DockerError, Done, RunLog
 from nogg_bench.effect_schema import check_effect_result
+from nogg_bench.effect_text import show
 from nogg_bench.prices import load_prices, run_cost
 from nogg_bench.records import RecordError, read_jsonl
 from nogg_bench.validate import find_bench_dir
@@ -816,7 +817,7 @@ def complete_pairs(progress: Progress, pairs: list[effect_plan.Pair]) -> int:
 
 
 def _refuse(message: str) -> int:
-    print(f"effect run: refused: {message}", file=sys.stderr)
+    print(f"effect run: refused: {show(message)}", file=sys.stderr)
     return EXIT_REFUSED
 
 
@@ -861,7 +862,7 @@ def _locked(args: argparse.Namespace, bench: Path, environ: Mapping[str, str], c
             return _refuse(f"record {files.name} is not committed as it is: " + "; ".join(problems)
                            + ". Commit the record, its prompt, its patches and its tasks before the first run.")
         for note in er.check_commits(root, record, committed=True):
-            print(f"effect run: note: {note}")
+            print(f"effect run: note: {show(note)}")
         ids = [*record["tasks"]["primary"], *record["tasks"].get("overhead", [])]
         tasks = er.load_tasks(bench, ids)
         prices = load_prices(bench / "prices.yaml")
@@ -928,16 +929,16 @@ def _execute(runner: Runner, lines: list[dict], est: effect_plan.Estimate, ceili
         append(runner.results, line)
         lines.append(line)
         cost = f", USD {line['cost_usd']:.4f}" if isinstance(line.get("cost_usd"), (int, float)) else ""
-        print(f"effect run: {line['run_id']}: {line['status']}, passed={str(line['passed']).lower()}{cost}"
-              + (f" ({line['reason']})" if line.get("reason") else ""))
+        print(f"effect run: {show(line['run_id'])}: {show(line['status'])}, passed={str(line['passed']).lower()}{cost}"
+              + (f" ({show(line['reason'])})" if line.get("reason") else ""))
         if line["status"] == "infra_error":
             status = EXIT_INFRA
 
     progress = Progress.of(lines, runner.runs_dir)
     for key, line in progress.infra.items():
         if (line.get("reason") or "").startswith(GRADING_FAILED):
-            print(f"effect run: {line['run_id']} cannot be graded again from its saved files: "
-                  f"{regrade_refusal(line, runner.runs_dir)}; it stays infra_error and runs again with --retry-infra")
+            print(f"effect run: {show(line['run_id'])} cannot be graded again from its saved files: "
+                  f"{show(regrade_refusal(line, runner.runs_dir))}; it stays infra_error and runs again with --retry-infra")
     for slot in slots:
         key = (slot.task, slot.repetition, slot.arm)
         if key in progress.regrade:
