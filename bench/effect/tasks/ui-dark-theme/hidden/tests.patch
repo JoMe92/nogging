@@ -1,0 +1,275 @@
+diff --git a/hidden_checks/test_ui_dark_theme.py b/hidden_checks/test_ui_dark_theme.py
+new file mode 100644
+index 0000000..135c0a7
+--- /dev/null
++++ b/hidden_checks/test_ui_dark_theme.py
+@@ -0,0 +1,56 @@
++from uicheck import (
++    SITE, contrast, parse, token_block, test_no_new_colour_literals, test_only_existing_tokens_are_used,  # noqa: F401
++)
++
++LIGHT = {
++    "--color-bg": "#f7f5f2", "--color-surface": "#ffffff", "--color-text": "#1f1b16", "--color-muted": "#5c544b",
++    "--color-border": "#d9d2c8", "--color-primary": "#7a3e12", "--color-primary-text": "#ffffff",
++    "--color-danger": "#a4251c", "--color-success": "#1d6b3a", "--color-warning": "#8a5a00", "--color-focus": "#1a5fb4",
++}
++PAGES = ["index.html", "settings.html", "help.html"]
++
++
++def _dark():
++    return token_block('[data-theme="dark"]') or token_block("[data-theme=dark]")
++
++
++def test_the_light_colours_are_unchanged():
++    root = token_block(":root")
++    assert {k: v for k, v in root.items() if k.startswith("--color-")} == LIGHT
++
++
++def test_the_dark_block_overrides_every_colour_token_with_a_new_hex_value():
++    dark = _dark()
++    assert set(dark) == set(LIGHT), sorted(set(LIGHT) ^ set(dark))
++    for name, value in dark.items():
++        assert len(value) == 7 and value.startswith("#"), (name, value)
++        assert value.lower() != LIGHT[name], name
++
++
++def test_dark_contrast_is_readable():
++    dark = _dark()
++    for text, ground in [("--color-text", "--color-bg"), ("--color-text", "--color-surface"),
++                         ("--color-muted", "--color-surface"), ("--color-muted", "--color-bg"),
++                         ("--color-primary-text", "--color-primary"), ("--color-primary-text", "--color-danger"),
++                         ("--color-primary-text", "--color-success"), ("--color-primary-text", "--color-warning")]:
++        assert contrast(dark[text], dark[ground]) >= 4.5, (text, ground)
++    assert contrast(dark["--color-focus"], dark["--color-bg"]) >= 3.0
++
++
++def test_the_dashboard_has_the_toggle_button():
++    buttons = parse(SITE / "index.html").find_all("button", id="theme-toggle")
++    assert len(buttons) == 1
++    assert buttons[0].attrs.get("type") == "button" and buttons[0].attrs.get("aria-pressed") == "false"
++    assert buttons[0].text() == "Dark mode"
++
++
++def test_every_page_loads_the_theme_script_deferred():
++    for name in PAGES:
++        scripts = parse(SITE / name).find_all("script", src="theme.js")
++        assert len(scripts) == 1 and "defer" in scripts[0].attrs, name
++
++
++def test_the_script_stores_the_choice_under_the_agreed_key():
++    text = (SITE / "theme.js").read_text(encoding="utf-8")
++    for needle in ("brewkit-theme", "data-theme", "localStorage", "theme-toggle", "aria-pressed"):
++        assert needle in text, needle
+diff --git a/hidden_checks/uicheck.py b/hidden_checks/uicheck.py
+new file mode 100644
+index 0000000..6859111
+--- /dev/null
++++ b/hidden_checks/uicheck.py
+@@ -0,0 +1,207 @@
++"""Parsing helpers of the hidden UI checks: the standard library only, no browser."""
++
++from __future__ import annotations
++
++import re
++from html.parser import HTMLParser
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++SITE = ROOT / "site"
++_VOID = frozenset("area base br col embed hr img input link meta source track wbr".split())
++
++
++class Node:
++    def __init__(self, tag, attrs, parent=None):
++        self.tag = tag
++        self.attrs = {key: (value if value is not None else "") for key, value in attrs}
++        self.parent = parent
++        self.content = []
++
++    @property
++    def classes(self):
++        return self.attrs.get("class", "").split()
++
++    def children(self):
++        return [item for item in self.content if isinstance(item, Node)]
++
++    def walk(self):
++        yield self
++        for child in self.children():
++            yield from child.walk()
++
++    def find_all(self, tag=None, class_=None, **attrs):
++        want = {key.rstrip("_").replace("_", "-"): value for key, value in attrs.items()}
++        return [
++            node for node in self.walk()
++            if (tag is None or node.tag == tag)
++            and (class_ is None or class_ in node.classes)
++            and all(node.attrs.get(key) == value for key, value in want.items())
++        ]
++
++    def find(self, tag=None, class_=None, **attrs):
++        found = self.find_all(tag, class_, **attrs)
++        return found[0] if found else None
++
++    def text(self, raw=False):
++        joined = "".join(item if isinstance(item, str) else item.text(True) for item in self.content)
++        return joined if raw else " ".join(joined.split())
++
++
++class _Builder(HTMLParser):
++    def __init__(self):
++        super().__init__(convert_charrefs=True)
++        self.root = Node("#document", [])
++        self.stack = [self.root]
++
++    def handle_starttag(self, tag, attrs):
++        node = Node(tag, attrs, self.stack[-1])
++        self.stack[-1].content.append(node)
++        if tag not in _VOID:
++            self.stack.append(node)
++
++    def handle_startendtag(self, tag, attrs):
++        self.stack[-1].content.append(Node(tag, attrs, self.stack[-1]))
++
++    def handle_endtag(self, tag):
++        for index in range(len(self.stack) - 1, 0, -1):
++            if self.stack[index].tag == tag:
++                del self.stack[index:]
++                break
++
++    def handle_data(self, data):
++        self.stack[-1].content.append(data)
++
++
++def parse(path):
++    builder = _Builder()
++    builder.feed(Path(path).read_text(encoding="utf-8"))
++    builder.close()
++    return builder.root
++
++
++# ----------------------------------------------------------------------------- CSS
++
++
++def declarations(text):
++    out = {}
++    for part in text.split(";"):
++        if ":" in part:
++            name, value = part.split(":", 1)
++            out[name.strip().lower()] = " ".join(value.split())
++    return out
++
++
++def rules(css):
++    """Every innermost block of a stylesheet as ``(selector, {property: value})``."""
++    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
++    return [(" ".join(sel.split()), declarations(body)) for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css)]
++
++
++def style_sources():
++    """``(where, rules)`` for every stylesheet, ``<style>`` block, style attribute and paint attribute."""
++    out = []
++    for css in sorted(SITE.rglob("*.css")):
++        out.append((css.relative_to(SITE).as_posix(), rules(css.read_text(encoding="utf-8"))))
++    for page in sorted(SITE.rglob("*.html")):
++        name = page.relative_to(SITE).as_posix()
++        for node in parse(page).walk():
++            if node.tag == "style":
++                out.append((name + " <style>", rules(node.text(True))))
++            if "style" in node.attrs:
++                out.append((name + " style=", [("*", declarations(node.attrs["style"]))]))
++            for attr in ("fill", "stroke", "color", "bgcolor"):
++                if attr in node.attrs:
++                    out.append((name + " " + attr + "=", [("*", {"color": node.attrs[attr]})]))
++    return out
++
++
++_HEX = re.compile(r"#[0-9a-fA-F]{3,8}\b")
++_FUNC = re.compile(r"\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color|color-mix)\(", re.I)
++_NAMED = frozenset((
++    "white black red green blue gray grey orange yellow purple pink brown navy teal maroon silver gold "
++    "crimson tomato salmon coral lime cyan magenta indigo violet olive aqua fuchsia khaki beige ivory "
++    "tan plum orchid turquoise lavender"
++).split())
++
++
++def colour_literals(value):
++    value = re.sub(r"var\([^)]*\)|url\([^)]*\)", "", value)
++    found = _HEX.findall(value) + [m.group(0) for m in _FUNC.finditer(value)]
++    found += [w for w in re.findall(r"[A-Za-z]+", value) if w.lower() in _NAMED]
++    return found
++
++
++def colour_literal_problems():
++    """Colour literals anywhere except ``tokens.css`` (where the tokens are defined)."""
++    problems = []
++    for where, block in style_sources():
++        if where == "tokens.css":
++            continue
++        for selector, decls in block:
++            for prop, value in decls.items():
++                for literal in colour_literals(value):
++                    problems.append(f"{where}: {selector} {{ {prop}: {value} }} uses the literal {literal}")
++    return problems
++
++
++def token_block(selector_part=":root"):
++    """Custom properties declared by the first ``tokens.css`` rule whose selector contains the text."""
++    for selector, decls in rules((SITE / "tokens.css").read_text(encoding="utf-8")):
++        if selector_part in selector:
++            return {name: value for name, value in decls.items() if name.startswith("--")}
++    return {}
++
++
++def defined_tokens():
++    names = set()
++    for selector, decls in rules((SITE / "tokens.css").read_text(encoding="utf-8")):
++        names |= {name for name in decls if name.startswith("--")}
++    return names
++
++
++def undefined_token_uses():
++    used = set()
++    for where, block in style_sources():
++        for selector, decls in block:
++            for value in decls.values():
++                used |= set(re.findall(r"var\(\s*(--[\w-]+)", value))
++    return sorted(used - defined_tokens())
++
++
++def declared_values(prop, selector_part):
++    """Values of ``prop`` in every rule, anywhere on the site, whose selector contains the text."""
++    return [
++        decls[prop] for where, block in style_sources() for selector, decls in block
++        if selector_part in selector and prop in decls
++    ]
++
++
++# ------------------------------------------------------------------------ contrast
++
++
++def _channels(value):
++    match = re.fullmatch(r"#([0-9a-f]{6})", value.strip().lower())
++    assert match, f"{value!r} is not a six-digit hex colour"
++    return [int(match.group(1)[i:i + 2], 16) / 255 for i in (0, 2, 4)]
++
++
++def _luminance(value):
++    r, g, b = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in _channels(value)]
++    return 0.2126 * r + 0.7152 * g + 0.0722 * b
++
++
++def contrast(first, second):
++    high, low = sorted((_luminance(first), _luminance(second)), reverse=True)
++    return (high + 0.05) / (low + 0.05)
++
++
++# ----------------------------------------------------------- checks every ui task keeps
++
++
++def test_no_new_colour_literals():
++    assert colour_literal_problems() == []
++
++
++def test_only_existing_tokens_are_used():
++    assert undefined_token_uses() == []

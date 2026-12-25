@@ -1,0 +1,39 @@
+schema: 1
+id: ui-signup-form
+area: ui
+skills:
+  - nogging-ui
+origin: "synthetic: no closed UI failure exists in Beads or pull requests to rebuild, so this is written from a plausible request"
+repo: effect/fixtures/ui.bundle
+base_commit: a6d1d3ff2950586134a7d0ff9602f753464dbce3
+reference_commit: a70d47c00267fe8b56a40e63439350a5d1dae75a
+issue: issue.md
+size_class: medium
+estimate:
+  input: 120000
+  output: 18000
+  cache_read: 1800000
+  cache_write: 80000
+environment:
+  image: python:3.13-slim
+  setup:
+    - pip install --no-cache-dir pytest
+  test_command: python -m pytest -q -rA {tests}
+  test_timeout_seconds: 120
+hidden_tests:
+  patch: hidden/tests.patch
+  fail_to_pass:
+    - hidden_checks/test_ui_signup_form.py::test_the_page_has_a_language_and_a_title
+    - hidden_checks/test_ui_signup_form.py::test_both_stylesheets_are_linked_in_order
+    - hidden_checks/test_ui_signup_form.py::test_the_form_posts_to_signup
+    - hidden_checks/test_ui_signup_form.py::test_every_field_has_one_visible_label_in_a_field_group
+    - hidden_checks/test_ui_signup_form.py::test_the_password_hint_is_tied_to_the_password_field
+    - hidden_checks/test_ui_signup_form.py::test_the_submit_button
+    - hidden_checks/test_ui_signup_form.py::test_the_error_message_is_an_alert_hidden_until_needed
+    - hidden_checks/test_ui_signup_form.py::test_error_text_uses_the_danger_token
+  pass_to_pass:
+    - tests/test_smoke.py::test_the_tokens_file_defines_the_colour_tokens
+    - tests/test_smoke.py::test_every_page_links_both_stylesheets
+    - tests/test_smoke.py::test_page_titles_of_the_simple_pages
+    - hidden_checks/test_ui_signup_form.py::test_no_new_colour_literals
+    - hidden_checks/test_ui_signup_form.py::test_only_existing_tokens_are_used

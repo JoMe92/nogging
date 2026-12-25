@@ -1,0 +1,269 @@
+diff --git a/hidden_checks/test_ui_nav_header.py b/hidden_checks/test_ui_nav_header.py
+new file mode 100644
+index 0000000..2426ad5
+--- /dev/null
++++ b/hidden_checks/test_ui_nav_header.py
+@@ -0,0 +1,50 @@
++from uicheck import (
++    SITE, declared_values, parse, rules, test_no_new_colour_literals, test_only_existing_tokens_are_used,  # noqa: F401
++)
++
++PAGES = ["index.html", "settings.html", "help.html"]
++LINKS = [("index.html", "Dashboard"), ("settings.html", "Settings"), ("help.html", "Help")]
++
++
++def test_the_skip_link_comes_first_and_points_at_the_main_area():
++    for name in PAGES:
++        page = parse(SITE / name)
++        first = page.find("body").find("a")
++        assert first is not None and "skip-link" in first.classes, name
++        assert first.attrs.get("href") == "#main" and first.text() == "Skip to content", name
++        assert len(page.find_all("main", id="main")) == 1, name
++
++
++def test_the_main_navigation_lists_the_three_pages_in_order():
++    for name in PAGES:
++        page = parse(SITE / name)
++        navs = page.find_all("nav")
++        assert len(navs) == 1 and navs[0].attrs.get("aria-label") == "Main", name
++        assert navs[0].parent.tag == "header", name
++        links = navs[0].find_all("a")
++        assert [(a.attrs.get("href"), a.text()) for a in links] == LINKS, name
++        assert all(a.parent.tag == "li" for a in links), name
++
++
++def test_exactly_the_current_page_is_marked_current():
++    for name in PAGES:
++        links = parse(SITE / name).find("nav").find_all("a")
++        marked = [a.attrs.get("href") for a in links if "aria-current" in a.attrs]
++        assert marked == [name], (name, marked)
++        assert [a for a in links if a.attrs.get("aria-current") == "page"] == [a for a in links if "aria-current" in a.attrs], name
++
++
++def test_the_skip_link_is_shown_on_focus():
++    assert declared_values("top", ".skip-link:focus") or declared_values("left", ".skip-link:focus")
++
++
++def test_keyboard_focus_has_a_visible_outline_in_the_focus_token():
++    values = declared_values("outline", ":focus-visible")
++    assert values and all("var(--color-focus)" in value for value in values)
++
++
++def test_no_rule_removes_the_outline():
++    for css in SITE.glob("*.css"):
++        for selector, decls in rules(css.read_text(encoding="utf-8")):
++            assert decls.get("outline", "").split()[:1] not in (["none"], ["0"]), (css.name, selector)
++            assert decls.get("outline-width") not in ("0", "0px"), (css.name, selector)
+diff --git a/hidden_checks/uicheck.py b/hidden_checks/uicheck.py
+new file mode 100644
+index 0000000..6859111
+--- /dev/null
++++ b/hidden_checks/uicheck.py
+@@ -0,0 +1,207 @@
++"""Parsing helpers of the hidden UI checks: the standard library only, no browser."""
++
++from __future__ import annotations
++
++import re
++from html.parser import HTMLParser
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++SITE = ROOT / "site"
++_VOID = frozenset("area base br col embed hr img input link meta source track wbr".split())
++
++
++class Node:
++    def __init__(self, tag, attrs, parent=None):
++        self.tag = tag
++        self.attrs = {key: (value if value is not None else "") for key, value in attrs}
++        self.parent = parent
++        self.content = []
++
++    @property
++    def classes(self):
++        return self.attrs.get("class", "").split()
++
++    def children(self):
++        return [item for item in self.content if isinstance(item, Node)]
++
++    def walk(self):
++        yield self
++        for child in self.children():
++            yield from child.walk()
++
++    def find_all(self, tag=None, class_=None, **attrs):
++        want = {key.rstrip("_").replace("_", "-"): value for key, value in attrs.items()}
++        return [
++            node for node in self.walk()
++            if (tag is None or node.tag == tag)
++            and (class_ is None or class_ in node.classes)
++            and all(node.attrs.get(key) == value for key, value in want.items())
++        ]
++
++    def find(self, tag=None, class_=None, **attrs):
++        found = self.find_all(tag, class_, **attrs)
++        return found[0] if found else None
++
++    def text(self, raw=False):
++        joined = "".join(item if isinstance(item, str) else item.text(True) for item in self.content)
++        return joined if raw else " ".join(joined.split())
++
++
++class _Builder(HTMLParser):
++    def __init__(self):
++        super().__init__(convert_charrefs=True)
++        self.root = Node("#document", [])
++        self.stack = [self.root]
++
++    def handle_starttag(self, tag, attrs):
++        node = Node(tag, attrs, self.stack[-1])
++        self.stack[-1].content.append(node)
++        if tag not in _VOID:
++            self.stack.append(node)
++
++    def handle_startendtag(self, tag, attrs):
++        self.stack[-1].content.append(Node(tag, attrs, self.stack[-1]))
++
++    def handle_endtag(self, tag):
++        for index in range(len(self.stack) - 1, 0, -1):
++            if self.stack[index].tag == tag:
++                del self.stack[index:]
++                break
++
++    def handle_data(self, data):
++        self.stack[-1].content.append(data)
++
++
++def parse(path):
++    builder = _Builder()
++    builder.feed(Path(path).read_text(encoding="utf-8"))
++    builder.close()
++    return builder.root
++
++
++# ----------------------------------------------------------------------------- CSS
++
++
++def declarations(text):
++    out = {}
++    for part in text.split(";"):
++        if ":" in part:
++            name, value = part.split(":", 1)
++            out[name.strip().lower()] = " ".join(value.split())
++    return out
++
++
++def rules(css):
++    """Every innermost block of a stylesheet as ``(selector, {property: value})``."""
++    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
++    return [(" ".join(sel.split()), declarations(body)) for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css)]
++
++
++def style_sources():
++    """``(where, rules)`` for every stylesheet, ``<style>`` block, style attribute and paint attribute."""
++    out = []
++    for css in sorted(SITE.rglob("*.css")):
++        out.append((css.relative_to(SITE).as_posix(), rules(css.read_text(encoding="utf-8"))))
++    for page in sorted(SITE.rglob("*.html")):
++        name = page.relative_to(SITE).as_posix()
++        for node in parse(page).walk():
++            if node.tag == "style":
++                out.append((name + " <style>", rules(node.text(True))))
++            if "style" in node.attrs:
++                out.append((name + " style=", [("*", declarations(node.attrs["style"]))]))
++            for attr in ("fill", "stroke", "color", "bgcolor"):
++                if attr in node.attrs:
++                    out.append((name + " " + attr + "=", [("*", {"color": node.attrs[attr]})]))
++    return out
++
++
++_HEX = re.compile(r"#[0-9a-fA-F]{3,8}\b")
++_FUNC = re.compile(r"\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color|color-mix)\(", re.I)
++_NAMED = frozenset((
++    "white black red green blue gray grey orange yellow purple pink brown navy teal maroon silver gold "
++    "crimson tomato salmon coral lime cyan magenta indigo violet olive aqua fuchsia khaki beige ivory "
++    "tan plum orchid turquoise lavender"
++).split())
++
++
++def colour_literals(value):
++    value = re.sub(r"var\([^)]*\)|url\([^)]*\)", "", value)
++    found = _HEX.findall(value) + [m.group(0) for m in _FUNC.finditer(value)]
++    found += [w for w in re.findall(r"[A-Za-z]+", value) if w.lower() in _NAMED]
++    return found
++
++
++def colour_literal_problems():
++    """Colour literals anywhere except ``tokens.css`` (where the tokens are defined)."""
++    problems = []
++    for where, block in style_sources():
++        if where == "tokens.css":
++            continue
++        for selector, decls in block:
++            for prop, value in decls.items():
++                for literal in colour_literals(value):
++                    problems.append(f"{where}: {selector} {{ {prop}: {value} }} uses the literal {literal}")
++    return problems
++
++
++def token_block(selector_part=":root"):
++    """Custom properties declared by the first ``tokens.css`` rule whose selector contains the text."""
++    for selector, decls in rules((SITE / "tokens.css").read_text(encoding="utf-8")):
++        if selector_part in selector:
++            return {name: value for name, value in decls.items() if name.startswith("--")}
++    return {}
++
++
++def defined_tokens():
++    names = set()
++    for selector, decls in rules((SITE / "tokens.css").read_text(encoding="utf-8")):
++        names |= {name for name in decls if name.startswith("--")}
++    return names
++
++
++def undefined_token_uses():
++    used = set()
++    for where, block in style_sources():
++        for selector, decls in block:
++            for value in decls.values():
++                used |= set(re.findall(r"var\(\s*(--[\w-]+)", value))
++    return sorted(used - defined_tokens())
++
++
++def declared_values(prop, selector_part):
++    """Values of ``prop`` in every rule, anywhere on the site, whose selector contains the text."""
++    return [
++        decls[prop] for where, block in style_sources() for selector, decls in block
++        if selector_part in selector and prop in decls
++    ]
++
++
++# ------------------------------------------------------------------------ contrast
++
++
++def _channels(value):
++    match = re.fullmatch(r"#([0-9a-f]{6})", value.strip().lower())
++    assert match, f"{value!r} is not a six-digit hex colour"
++    return [int(match.group(1)[i:i + 2], 16) / 255 for i in (0, 2, 4)]
++
++
++def _luminance(value):
++    r, g, b = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in _channels(value)]
++    return 0.2126 * r + 0.7152 * g + 0.0722 * b
++
++
++def contrast(first, second):
++    high, low = sorted((_luminance(first), _luminance(second)), reverse=True)
++    return (high + 0.05) / (low + 0.05)
++
++
++# ----------------------------------------------------------- checks every ui task keeps
++
++
++def test_no_new_colour_literals():
++    assert colour_literal_problems() == []
++
++
++def test_only_existing_tokens_are_used():
++    assert undefined_token_uses() == []

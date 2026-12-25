@@ -1,0 +1,37 @@
+schema: 1
+id: ui-nav-header
+area: ui
+skills:
+  - nogging-ui
+origin: "synthetic: no closed UI failure exists in Beads or pull requests to rebuild, so this is written from a plausible request"
+repo: effect/fixtures/ui.bundle
+base_commit: a6d1d3ff2950586134a7d0ff9602f753464dbce3
+reference_commit: 318e15d0437720443fb34ae0c481226895210020
+issue: issue.md
+size_class: small
+estimate:
+  input: 120000
+  output: 18000
+  cache_read: 1800000
+  cache_write: 80000
+environment:
+  image: python:3.13-slim
+  setup:
+    - pip install --no-cache-dir pytest
+  test_command: python -m pytest -q -rA {tests}
+  test_timeout_seconds: 120
+hidden_tests:
+  patch: hidden/tests.patch
+  fail_to_pass:
+    - hidden_checks/test_ui_nav_header.py::test_the_skip_link_comes_first_and_points_at_the_main_area
+    - hidden_checks/test_ui_nav_header.py::test_the_main_navigation_lists_the_three_pages_in_order
+    - hidden_checks/test_ui_nav_header.py::test_exactly_the_current_page_is_marked_current
+    - hidden_checks/test_ui_nav_header.py::test_the_skip_link_is_shown_on_focus
+    - hidden_checks/test_ui_nav_header.py::test_keyboard_focus_has_a_visible_outline_in_the_focus_token
+  pass_to_pass:
+    - tests/test_smoke.py::test_the_tokens_file_defines_the_colour_tokens
+    - tests/test_smoke.py::test_every_page_links_both_stylesheets
+    - tests/test_smoke.py::test_page_titles_of_the_simple_pages
+    - hidden_checks/test_ui_nav_header.py::test_no_new_colour_literals
+    - hidden_checks/test_ui_nav_header.py::test_only_existing_tokens_are_used
+    - hidden_checks/test_ui_nav_header.py::test_no_rule_removes_the_outline
