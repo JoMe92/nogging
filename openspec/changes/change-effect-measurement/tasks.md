@@ -62,7 +62,7 @@ Each suite task follows design Decision 15 and the requirements "The suite targe
   Tests: medium "The reference passes and the base fails" for each of the five tasks, medium a reference with the test in a separate commit fails, small each task validates and none repeats instruction text.
   Check: uv run --project bench --extra dev pytest bench/tests/test_effect_suite_lead_workflow.py.
 
-- [ ] TASK-CEM-012 [standard] [~600 loc: fixture repository, five tasks and their checks] Four planning tasks, checked as an OpenSpec change that validates strictly with `Tests:` and `Check:` on every task and no code outside `openspec/`, and one neutral task, run offline with failing base and passing reference.
+- [x] TASK-CEM-012 [standard] [~600 loc: fixture repository, five tasks and their checks] Four planning tasks, checked as an OpenSpec change that validates strictly with `Tests:` and `Check:` on every task and no code outside `openspec/`, and one neutral task, run offline with failing base and passing reference.
   Also follow design Decision 15's *planning* line; the environment's setup installs the OpenSpec CLI at the version this repository's `package.json` pins, and the offline test uses this repository's installed copy.
   Tests: medium "The reference passes and the base fails" for each of the five tasks, medium a change that edits code outside `openspec/` fails, small each task validates and none repeats instruction text.
   Check: uv run --project bench --extra dev pytest bench/tests/test_effect_suite_planning.py.
