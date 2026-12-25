@@ -86,7 +86,8 @@ def test_the_command_prints_every_rate_and_the_tolerance(capsys):
     out = capsys.readouterr().out
     assert code == 0, out
     for needle in ("Monte Carlo tolerance", "no effect", "cost higher", "verdict better", "verdict worse",
-                   "verdict not exercised", "every rate is within its bound"):
+                   "verdict not exercised", "every primary pair agrees, 50 primary pairs: passing same: 100.0 percent",
+                   "every rate is within its bound"):
         assert needle in out
 
 
@@ -107,3 +108,41 @@ def test_an_unknown_record_is_refused(tmp_path, capsys):
     (tmp_path / "bench").mkdir()
     assert cli.main(["effect", "simulate", "--bench-dir", str(tmp_path / "bench"), "--change", "nope"]) == 1
     assert "refused" in capsys.readouterr().err
+
+
+# ---------------------------------------- the agreeing-pairs case and the calibration shapes
+
+
+def _agreeing_check(shape: sim.Shape, draws: int = 6) -> sim.Check:
+    checks, _ = sim.operating_characteristics(shape, settings=FAST, draws=draws, seed=2)
+    (check,) = [c for c in checks if c.rule.startswith("every primary pair agrees")]
+    return check
+
+
+def test_agreeing_pairs_are_drawn_with_equal_passing_in_every_pair():
+    pairs = sim.draw_pairs(sim.Shape(10, 2, 3), sim.Scenario("agree", agree=True), 0.35, random.Random(5))
+    assert all(p.before.passed == p.after.passed for p in pairs)
+    assert {p.before.passed for p in pairs} == {True, False}
+    # The flag leaves every other draw as it was: the same seed gives the same costs.
+    plain = sim.draw_pairs(sim.Shape(10, 2, 3), sim.Scenario("agree"), 0.35, random.Random(5))
+    assert [(p.before, p.after.cost) for p in pairs] == [(p.before, p.after.cost) for p in plain]
+
+
+def test_at_8_agreeing_pairs_passing_is_never_same():
+    check = _agreeing_check(sim.Shape(4, 0, 2))
+    assert check.at_most and check.bound == 0.0 and check.hits == 0 and check.ok
+    assert "16" in check.rule  # the fewest agreeing primary pairs that can show the same at 15 points
+
+
+def test_at_20_agreeing_pairs_passing_can_be_same():
+    check = _agreeing_check(sim.Shape(10, 0, 2))
+    assert not check.at_most and check.bound == 1.0 and check.hits == check.draws and check.ok
+
+
+@pytest.mark.parametrize("name", ["a-a", "bloated", "damaged"])
+def test_every_check_holds_on_the_calibration_shapes(name):
+    shape = sim.CALIBRATION_SHAPES[name]
+    checks, _ = sim.operating_characteristics(shape, settings=FAST, draws=12, seed=3)
+    assert [c.rule for c in checks if not c.ok] == []
+    assert any(c.rule.startswith("every primary pair agrees") for c in checks)
+

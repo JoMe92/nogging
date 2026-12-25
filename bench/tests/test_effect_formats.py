@@ -317,6 +317,21 @@ def test_an_invalid_verdict_is_named_by_field(verdict):
     ]
 
 
+def test_a_verdict_with_the_score_interval_validates_and_one_without_it_still_does(verdict):
+    assert "score_interval90" not in verdict["passing"]  # the committed fixture predates the field
+    assert es.check_verdict(verdict) == []
+    verdict["passing"]["score_interval90"] = [-25.3, 25.3]
+    assert es.check_verdict(verdict) == []
+    verdict["passing"]["score_interval90"] = None
+    assert es.check_verdict(verdict) == []
+    for bad in ([25.3, -25.3], [1.0], "wide"):
+        verdict["passing"]["score_interval90"] = bad
+        assert fields(es.check_verdict(verdict)) == ["passing.score_interval90"]
+    del verdict["passing"]["score_interval90"]
+    verdict["cost"]["score_interval90"] = [-1.0, 1.0]  # passing only
+    assert fields(es.check_verdict(verdict)) == ["cost.score_interval90"]
+
+
 @pytest.mark.parametrize("word", es.VERDICTS)
 def test_every_one_of_the_eight_verdicts_is_accepted(verdict, word):
     verdict["verdict"] = word
