@@ -12,7 +12,9 @@
 # while an uncleared finding remains. A <base> that does not resolve exits 2.
 # The `nogg test` bead stage calls this script; CI enforcement is an opt-in line a
 # maintainer adds to the workflow (docs/operating-model.md, *Test integrity*). The
-# analysis itself is scripts/lib/testing_diff.py.
+# analysis itself is scripts/lib/testing_diff.py. When scripts/check-change-effect exists
+# beside this file (this repository only; it is not in the package) it runs with the same
+# base, and with --enforce its failure fails this script too.
 set -euo pipefail
 
 usage() {
@@ -46,5 +48,17 @@ while IFS= read -r reason; do
   [[ -n "${reason//[[:space:]]/}" ]] && reasons+=(--justified "$reason")
 done < <(git log --format='%(trailers:key=Test-Integrity,valueonly,unfold)' "$base..HEAD")
 
+status=0
 git diff --no-color --no-ext-diff -M -U5 "$base...HEAD" |
-  python3 -B "$here/lib/testing_diff.py" ${enforce[@]+"${enforce[@]}"} ${reasons[@]+"${reasons[@]}"}
+  python3 -B "$here/lib/testing_diff.py" ${enforce[@]+"${enforce[@]}"} ${reasons[@]+"${reasons[@]}"} || status=$?
+
+# The measurement check exists only in this repository (it is not in the package), so a consumer's
+# copy of this script finds no file here and behaves as before.
+if [[ -x "$here/check-change-effect" ]]; then
+  effect=0
+  "$here/check-change-effect" "$base" || effect=$?
+  if [[ $effect -ne 0 && ${#enforce[@]} -gt 0 && $status -eq 0 ]]; then
+    status=1
+  fi
+fi
+exit "$status"
