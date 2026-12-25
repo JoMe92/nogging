@@ -27,7 +27,7 @@ agent; that is the impact benchmark (tier 3).
 | --- | --- | --- | --- |
 | 0, static budget | `scripts/instruction-budget.test.sh` | every instruction change | none |
 | 1, quick check | the affected area's tasks, 2 repetitions, `tier: 1` in the record | while you work | small; a smoke signal for cost, never a reason to merge a pass claim |
-| 2, full effect run | the area's four tasks plus the six neutral ones at 5 repetitions for one skill; all 30 tasks at 3 repetitions for a change to the agents block or to several skills | before merging a real skill or instruction change | real money or usage limit |
+| 2, full effect run | the area's four tasks plus the six neutral ones at 5 repetitions for one skill; all 30 tasks at 3 repetitions for a change to the agents block or to several skills | before merging a real skill or instruction change | real money or usage limit: 10 tasks x 5 repetitions x 2 arms = 100 runs for one skill; 30 x 3 x 2 = 180 runs for the agents block or several skills |
 | 3, impact benchmark | Nogging against a plain agent, per its [preregistration](../bench/PREREGISTRATION.md) | per its own plan | per its own plan |
 
 ## What an effect run costs, and the rules that follow
@@ -122,35 +122,73 @@ effect. A stub run is labelled "stub run, not evidence" and cannot be cited.
 
 ## Worked example: a skill change, without cost
 
-This tries the whole path with the committed `example-stub` record and a stand-in agent, so nothing
-is spent. It needs Docker and a stub agent: an executable that does what the agent CLI would do and
-prints plausible usage output (the test fixture `STUB_AGENT` in `bench/tests/effect_fixtures.py` is
-one). Stub runs are marked `stub: true` and the report calls them "not evidence".
+This walks the whole path with the committed `example-stub` record and `bench/effect/stub-agent`, an
+executable stand-in for the agent CLI. It answers `--version`, writes one transcript with fixed
+usage and changes one trivial file. It fixes nothing, uses no network, reads no credential and never
+prints its environment, so every graded run fails and the verdict is only "not exercised". The
+example shows the path, not a result. It needs Docker, `uv` and a clone of the repository (use a
+scratch clone, since it commits). Run every command from the repository root. The example record
+names one commit of `develop` on both sides (`before` leaves out `nogging-debugging`), so it needs
+no edit; for your own change, point `after` at the commit you want to measure.
 
 ```bash
-# 1. Copy the example and edit it to name your skill, your tasks and your ceiling.
+# 1. Copy the example under a new name, and edit it for your skill, tasks and ceiling.
 cp -r bench/effect/changes/example-stub bench/effect/changes/my-skill-check
-$EDITOR bench/effect/changes/my-skill-check/record.yaml
 
 # 2. Look at the plan before committing anything.
 uv run --project bench nogg-bench effect plan --change my-skill-check --draft
 
 # 3. Commit the record, then plan again for real.
-git add bench/effect/changes/my-skill-check && git commit -m "bench: my-skill-check record [SPEC-xxxxx]"
+git add bench && git commit -m "bench: my-skill-check record"
 uv run --project bench nogg-bench effect plan --change my-skill-check
 
-# 4. Run with the stand-in agent. `run` still wants the variable set, so give it a throwaway
-#    non-secret word; the stand-in agent ignores it.
+# 4. Run with the stand-in agent. `run` still wants the variable set: give it a throwaway,
+#    non-secret word. The stand-in ignores it.
 export CLAUDE_CODE_OAUTH_TOKEN=not-a-real-credential
-uv run --project bench nogg-bench effect run --change my-skill-check --agent-stub ./my-stub-agent
+uv run --project bench nogg-bench effect run --change my-skill-check --agent-stub ./bench/effect/stub-agent
 
-# 5. Report. A stub run is labelled "stub run, not evidence".
+# 5. Report.
 uv run --project bench nogg-bench effect report --change my-skill-check
 ```
 
-For a real run, remove `--agent-stub`, keep `stub` runs out of the record, and have the owner export
-the credential variable the record names in the shell that starts the run. Then commit
-`results.jsonl`, `report.md` and `verdict.json`.
+What `plan` prints (shortened):
+
+```text
+effect plan: my-skill-check (effect, tier 1)
+schedule: 2 pairs, 4 runs, seed 20261225
+estimate: USD 3.20 of ceiling USD 25.00 (13 percent), at list price for 4 runs
+smallest detectable effects at 80 percent power, alpha 0.025 each (spread 0.35 ... default):
+  passing: 154 points on 2 primary pairs (worst case); above 100, so no passing effect can be seen
+  cost:    194 percent on 2 pairs
+instrument not yet calibrated
+```
+
+What `run` prints (shortened):
+
+```text
+effect run: my-skill-check: estimate USD 3.20 of ceiling USD 25.00 for 4 runs at list price
+effect run: my-skill-check-p0-after: completed, passed=false, USD 0.0105
+  ... three more lines, one per run ...
+effect run: 2 of 2 pairs complete
+```
+
+What `report` prints (shortened):
+
+```text
+verdict: not exercised
+stub run, not evidence: None of the exercised skills (nogging-debugging) loaded in any after run,
+so this run says nothing about the change on these 1 task.
+instrument not yet calibrated
+```
+
+The stand-in never loads the skill, hence "not exercised". The `smallest detectable effects` lines
+show why two pairs can say nothing: no passing effect can be seen at all.
+
+**A stub run belongs in a record of its own.** The tool refuses a record that holds both stub and
+real runs. For the real run, copy the record under a new name (`cp -r` again, a fresh directory
+without `results.jsonl`), set your ceiling, remove `--agent-stub`, and have the owner export the
+credential variable the record names in the shell that starts the run. Then commit `results.jsonl`,
+`report.md` and `verdict.json` of the real record.
 
 ## The `Change-Effect:` trailer
 
