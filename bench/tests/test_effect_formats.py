@@ -255,6 +255,14 @@ def test_an_invalid_result_line_is_named_by_field(line):
     assert fields(es.check_effect_result(line)) == ["extra", "arm", "repetition", "layer_digest", "stub"]
 
 
+def test_an_inputs_digest_is_optional_and_a_string(line):
+    assert es.check_effect_result(line) == []
+    line["inputs_digest"] = "c" * 64
+    assert es.check_effect_result(line) == []
+    line["inputs_digest"] = 12
+    assert fields(es.check_effect_result(line)) == ["inputs_digest"]
+
+
 def test_passed_must_follow_the_checks(line):
     line["passed"] = not line["passed"]
     assert fields(es.check_effect_result(line)) == ["passed"]
