@@ -52,7 +52,7 @@ Each suite task follows design Decision 15 and the requirements "The suite targe
   Tests: medium "The reference passes and the base fails" for each of the five tasks, medium a page that hard-codes a new colour literal fails the token check, small each task validates and none repeats instruction text.
   Check: uv run --project bench --extra dev pytest bench/tests/test_effect_suite_ui.py.
 
-- [ ] TASK-CEM-010 [standard] [~600 loc: fixture repository, five tasks and their checks] Four design-review tasks, a review file of planted, source-detectable defects scored for recall with a decoy that must not be flagged, and one neutral task, run offline with failing base and passing reference.
+- [x] TASK-CEM-010 [standard] [~600 loc: fixture repository, five tasks and their checks] Four design-review tasks, a review file of planted, source-detectable defects scored for recall with a decoy that must not be flagged, and one neutral task, run offline with failing base and passing reference.
   Also follow design Decision 15's *design-review* line; the review file format is stated in the issue, and the checks score findings by file and rule, not by wording.
   Tests: medium "The reference passes and the base fails" for each of the five tasks, medium a review that flags the decoy fails, small each task validates and none repeats instruction text.
   Check: uv run --project bench --extra dev pytest bench/tests/test_effect_suite_design_review.py.
