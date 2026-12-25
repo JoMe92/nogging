@@ -2,9 +2,11 @@
 # Golden snapshots of the three commit checks (architecture-improvements-8 Decision 2):
 # stdout, stderr and the exit code of `nogg writer-check`, `nogg task-tick-check` and
 # `nogg fast-lane-check` across their allow and refuse cases. Recorded before the
-# checks moved out of scripts/nogg into small modules; the move must match them
-# unedited. Temporary paths and the host name are normalised. UPDATE_GOLDEN=1
-# rewrites them. Offline: throwaway repositories and a `bd` stub.
+# checks moved out of scripts/nogg into small modules; the move matched them unedited.
+# beads-owned-status (Decision 2) changed the tick and sync cases on purpose: a staged
+# tick and a sync claim are refused, and `task-done` stages nothing. Temporary paths
+# and the host name are normalised. UPDATE_GOLDEN=1 rewrites them. Offline: throwaway
+# repositories and a `bd` stub.
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 source "$root/scripts/lib/test-env.sh"
@@ -175,28 +177,23 @@ with tempfile.TemporaryDirectory(prefix="nogg commit checks ") as tmp:
     git(main, "reset", "-q"); git(main, "checkout", "-q", "--", ".")
     (main / log).unlink()
 
-    # task-tick-check: nothing staged, a valid tick, a non-tick delta, a stale record, a specialist.
+    # task-tick-check: nothing staged passes; a staged tick, beside a task-done check,
+    # another plan change, for a specialist or with the tracker unreachable is refused.
     check("tick-nothing-staged", work, nogg(main, "task-tick-check"))
-    done = nogg(main, "task-done", "SPEC-one")
-    assert done.returncode == 0, done.stderr
-    check("tick-valid", work, nogg(main, "task-tick-check"))
+    check("task-done-closed-mapped", work, nogg(main, "task-done", "SPEC-one"))
+    check("tick-after-task-done", work, nogg(main, "task-tick-check"))
+    tasks = main / "openspec/changes/fix/tasks.md"
+    tasks.write_text(TASKS.replace("- [ ] TASK-FIX-001", "- [x] TASK-FIX-001"))
+    git(main, "add", "openspec/changes/fix/tasks.md")
+    check("tick-staged-tick", work, nogg(main, "task-tick-check"))
     check("tick-specialist", work, nogg(main, "task-tick-check", env={"NOGG_SESSION_ROLE": "specialist:backend"}))
-    design.write_text("# Design\nextra\n")
-    git(main, "add", "openspec/changes/fix/design.md")
-    check("tick-non-tick-delta", work, nogg(main, "task-tick-check"))
-    git(main, "reset", "-q", "--", "openspec/changes/fix/design.md")
-    git(main, "checkout", "-q", "--", "openspec/changes/fix/design.md")
-    (main / "code.py").write_text("value = 2\n")
-    git(main, "commit", "-qm", "chore: move HEAD", "--no-verify", "--", "code.py")
-    check("tick-stale-record", work, nogg(main, "task-tick-check"))
-    git(main, "reset", "-q"); git(main, "checkout", "-q", "--", ".")
-    done = nogg(main, "task-done", "SPEC-one")
-    assert done.returncode == 0, done.stderr
-    check("tick-unreadable-session", work, nogg(main, "task-tick-check", env={"NOGG_SESSION_NAME": "bad name"}))
     config = json.loads((main / ".nogging/config.json").read_text())
     (main / ".nogging/config.json").write_text(json.dumps({**config, "beads_command": str(work / "no-such-bd")}))
     check("tick-bd-unreachable", work, nogg(main, "task-tick-check"))
     (main / ".nogging/config.json").write_text(json.dumps(config))
+    design.write_text("# Design\nextra\n")
+    git(main, "add", "openspec/changes/fix/design.md")
+    check("tick-non-tick-delta", work, nogg(main, "task-tick-check"))
     git(main, "reset", "-q"); git(main, "checkout", "-q", "--", ".")
 
     # fast-lane-check: off, a Bead outside the lane, within and over the limits, bd unreachable.

@@ -1,11 +1,19 @@
-"""Unit tests for the sync writer's evidence shape (TASK-CCW-002, design §2).
+"""Unit tests for the sync writer's evidence shape (TASK-CCW-002, design §2) and the
+retired commit exceptions (beads-owned-status, Decision 2).
 
 Small and pure: byte fixtures for the paths, execution logs and checkbox flips
-`writer_authority` accepts as sync evidence, and the edits it refuses.
+`writer_authority` accepts as sync evidence, and the edits it refuses; and the
+`writer-check sync` and `task-tick-check` refusals, with no Git or tracker process.
 """
+import contextlib
+import io
+import subprocess
 import unittest
+from unittest import mock
 
+import task_tick
 import writer_authority as wa
+import writer_check
 
 TASKS = (b"# Tasks\n\n- [ ] TASK-FIX-001 first\n  detail - [ ] TASK-FIX-009 prose\n"
          b"- [ ] TASK-FIX-001-B twin\n- [x] TASK-FIX-002 done\n- [ ] TASK-FIX-003 third\r\n")
@@ -125,6 +133,53 @@ class Delta(unittest.TestCase):
         self.assertIn("not evidence sync writes", self.check(
             [("100644", "100644", "o", "n", "M", "openspec/changes/fix/design.md")],
             {"paths": {"openspec/changes/fix/design.md": {"mode": "100644", "blob": "n"}}})[0])
+
+
+class RetiredExceptions(unittest.TestCase):
+    """Task status lives in Beads: no commit check admits a tick or a sync claim."""
+
+    def tearDown(self):
+        task_tick._TASK_TICK_HOOK_INDEX[0] = False
+
+    def refusal(self, call):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as stop:
+            call()
+        self.assertEqual(stop.exception.code, 1)
+        return err.getvalue()
+
+    def test_a_sync_claim_is_refused_without_reading_anything(self):
+        with mock.patch("subprocess.run", side_effect=AssertionError("writer-check sync started a process")):
+            text = self.refusal(lambda: writer_check.writer_check("/nonexistent", {}, "sync"))
+        self.assertIn("writer-check: refused: the sync writer is retired", text)
+        self.assertIn("nothing was committed and the index is untouched", text)
+
+    def test_a_staged_tick_is_refused_with_guidance(self):
+        staged = "openspec/changes/fix/tasks.md\0code.py\0OpenSpec/x y.md\0"
+        with mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, staged, "")):
+            text = self.refusal(lambda: task_tick.task_tick_check("/nonexistent", {}))
+        self.assertTrue(text.startswith("task-tick-check: refused: task status lives in Beads"), text)
+        self.assertIn("`git restore --staged -- openspec/changes/fix/tasks.md`", text)
+        self.assertIn("`git restore --staged -- 'OpenSpec/x y.md'`", text)
+        self.assertNotIn("code.py", text)
+
+    def test_a_recorded_tick_admits_nothing(self):
+        # The check reads only the staged names: no tick record, HEAD or tracker is consulted.
+        calls = []
+        def run(args, **kwargs):
+            calls.append(list(args))
+            return subprocess.CompletedProcess(args, 0, "openspec/changes/fix/tasks.md\0", "")
+        with mock.patch("subprocess.run", side_effect=run):
+            self.refusal(lambda: task_tick.task_tick_check("/nonexistent", {}))
+        self.assertEqual(len(calls), 1)
+        self.assertIn("diff", calls[0])
+
+    def test_nothing_staged_under_openspec_passes(self):
+        err = io.StringIO()
+        with mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, "code.py\0", "")), \
+                contextlib.redirect_stderr(err):
+            self.assertIsNone(task_tick.task_tick_check("/nonexistent", {}))
+        self.assertEqual(err.getvalue(), "")
 
 
 if __name__ == "__main__":

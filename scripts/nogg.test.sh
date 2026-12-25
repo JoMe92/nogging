@@ -6,9 +6,10 @@
 # the `discovery` label alone selects issues, closed discoveries are surfaced,
 # and an acknowledged discovery stops being surfaced.
 #
-# `sync` / `materialize` (TASK-SYNC-002/003/004/011/012): a closed mapped Bead
-# is mirrored exactly once with enriched execution-log evidence, a second run is
-# a no-op, and re-running `materialize` over closed Beads creates nothing.
+# `sync` / `materialize` (TASK-SYNC-002/003/004/011/012, beads-owned-status): with a
+# closed mapped Bead, sync writes nothing under openspec/ and makes no commit; the
+# library writer the archive record uses appends one enriched execution-log entry
+# per closure; and re-running `materialize` over closed Beads creates nothing.
 #
 # `sync` failure records (TASK-SYNC-007/008/009): transient vs permanent
 # classification, bounded retry metadata, JSONL failure log, doctor reporting,
@@ -249,6 +250,28 @@ STUB
 }
 install_bd_stub
 
+# log_entry <bead-id> — append that $BD_FIXTURE Bead's execution-log entry through the
+# library writer the archive record uses (TASK-BOS-004); sync no longer writes it.
+log_entry() {
+  python3 -B - "$nogg" "$BD_FIXTURE" "$1" 2>/dev/null <<'PY'
+import importlib.machinery, json, sys
+m = importlib.machinery.SourceFileLoader("nogg_log_entry", sys.argv[1]).load_module()
+issue = next(i for i in json.load(open(sys.argv[2])) if i["id"] == sys.argv[3])
+change, task = m.mapping(issue)
+print("appended" if m.append_execution_log_entry(change, issue, task) else "already logged")
+PY
+}
+# plan_unchanged <label> — sync or task-done left openspec/ as committed and made no commit.
+plan_unchanged() {
+  if [[ -z "$(git -C "$root" status --porcelain -- openspec)" && "$(git -C "$root" rev-parse HEAD)" == "$head0" ]]; then
+    echo "ok   - $1: openspec/ unchanged and no commit made"
+  else
+    echo "FAIL - $1: openspec/ changed or a commit was made"; git -C "$root" status --porcelain -- openspec
+    git -C "$root" log --oneline -2; fail=1
+  fi
+}
+
+
 count() { grep -cF -- "$2" "$1" || true; }
 
 if ((all)); then  # skipped by --boundary-only
@@ -337,7 +360,7 @@ if grep -qi 'merge' "$GH_CALLS"; then echo "FAIL - pr-handoff: helper invoked me
 check "pr-handoff: initial CI inspection is durably delayed" "CI initial inspection pending until"
 rm -f "$work/bin/gh"; unset NOGGING_ROOT GH_CALLS
 
-# --- Scenario: a closed mapped Bead is mirrored exactly once ----------------
+# --- Scenario: sync writes nothing; the entry writer logs a closure once ----
 root="$work/sync-once"; make_root "$root"
 git -C "$root" commit -q --allow-empty -m "feat(demo): first demo thing [SPEC-d01]"
 sha_d01="$(git -C "$root" rev-parse --short=12 HEAD)"
@@ -353,15 +376,21 @@ cat >"$BD_FIXTURE" <<'JSON'
 ]
 JSON
 
+head0="$(git -C "$root" rev-parse HEAD)"
 "$nogg" sync >"$out" 2>&1 || { echo "FAIL - sync-once: first sync errored"; cat "$out"; fail=1; }
 log="$root/openspec/changes/demo/execution-log.md"
 tasks="$root/openspec/changes/demo/tasks.md"
-[[ "$(count "$log" '<!-- nogg:SPEC-d01:')" == "1" ]] \
-  && echo "ok   - sync-once: exactly one execution-log event key" \
+check "sync-once: sync reports no changes" "sync: no changes"
+plan_unchanged "sync-once"
+[[ -f "$root/.nogging/state/last-success.json" ]] \
+  && echo "ok   - sync-once: sync records its last success" \
+  || { echo "FAIL - sync-once: no last-success record"; fail=1; }
+[[ "$(log_entry SPEC-d01)" == "appended" && "$(count "$log" '<!-- nogg:SPEC-d01:')" == "1" ]] \
+  && echo "ok   - sync-once: the entry writer logs exactly one execution-log event key" \
   || { echo "FAIL - sync-once: event key count $(count "$log" '<!-- nogg:SPEC-d01:')"; cat "$log"; fail=1; }
-grep -qF -- '- [x] TASK-DEMO-001' "$tasks" \
-  && echo "ok   - sync-once: task checkbox flipped" \
-  || { echo "FAIL - sync-once: checkbox not flipped"; cat "$tasks"; fail=1; }
+grep -qF -- '- [ ] TASK-DEMO-001' "$tasks" \
+  && echo "ok   - sync-once: the task row stays unticked" \
+  || { echo "FAIL - sync-once: checkbox flipped"; cat "$tasks"; fail=1; }
 grep -qF -- 'Bead closed at 2026-09-01T10:00:00Z' "$log" \
   && echo "ok   - sync-once: entry records the closure timestamp" \
   || { echo "FAIL - sync-once: closure timestamp missing"; cat "$log"; fail=1; }
@@ -376,16 +405,15 @@ grep -qF -- 'abc1234' "$log" \
   || { echo "FAIL - sync-once: note SHA missing"; cat "$log"; fail=1; }
 
 # second run: no diff
+[[ "$(log_entry SPEC-d01)" == "already logged" && "$(count "$log" '<!-- nogg:SPEC-d01:')" == "1" ]] \
+  && echo "ok   - sync-once: still exactly one event key after re-run" \
+  || { echo "FAIL - sync-once: duplicate event key after re-run"; cat "$log"; fail=1; }
+git -C "$root" checkout -q -- openspec
 "$nogg" sync >"$out" 2>&1 || { echo "FAIL - sync-once: second sync errored"; cat "$out"; fail=1; }
 grep -qF "sync: no changes" "$out" \
   && echo "ok   - sync-once: second run reports no changes" \
   || { echo "FAIL - sync-once: second run not a no-op"; cat "$out"; fail=1; }
-[[ "$(count "$log" '<!-- nogg:SPEC-d01:')" == "1" ]] \
-  && echo "ok   - sync-once: still exactly one event key after re-run" \
-  || { echo "FAIL - sync-once: duplicate event key after re-run"; cat "$log"; fail=1; }
-[[ "$(count "$tasks" '- [x] TASK-DEMO-001')" == "1" ]] \
-  && echo "ok   - sync-once: still exactly one checked task after re-run" \
-  || { echo "FAIL - sync-once: checkbox changed on re-run"; fail=1; }
+plan_unchanged "sync-once: second run"
 unset NOGGING_ROOT
 
 # --- Scenario: closed Bead with no note and no traceable commit ------------
@@ -399,45 +427,44 @@ cat >"$BD_FIXTURE" <<'JSON'
    "labels": ["openspec:change:demo", "openspec:task:TASK-DEMO-002"]}
 ]
 JSON
+head0="$(git -C "$root" rev-parse HEAD)"
 "$nogg" sync >"$out" 2>&1 || { echo "FAIL - sync-bare: sync errored"; cat "$out"; fail=1; }
+plan_unchanged "sync-bare"
 log="$root/openspec/changes/demo/execution-log.md"
+log_entry SPEC-d09 >/dev/null
 grep -qF -- 'implementation commits: none found' "$log" \
   && echo "ok   - sync-bare: entry states no commit reference was found" \
   || { echo "FAIL - sync-bare: missing 'none found'"; cat "$log"; fail=1; }
 grep -qF -- 'Bead note: (none recorded)' "$log" \
   && echo "ok   - sync-bare: entry written even with an empty note" \
   || { echo "FAIL - sync-bare: missing empty-note marker"; cat "$log"; fail=1; }
-grep -qF -- '- [x] TASK-DEMO-002' "$root/openspec/changes/demo/tasks.md" \
-  && echo "ok   - sync-bare: task checkbox still flipped" \
-  || { echo "FAIL - sync-bare: checkbox not flipped"; fail=1; }
+grep -qF -- '- [ ] TASK-DEMO-002' "$root/openspec/changes/demo/tasks.md" \
+  && echo "ok   - sync-bare: the task row stays unticked" \
+  || { echo "FAIL - sync-bare: checkbox flipped"; fail=1; }
 unset NOGGING_ROOT
 fi  # all
 
 # ===========================================================================
-# task-done (TASK-TCC-001/006): the Lead-invoked synchronous tick, called
-# right after `bd close`. Ticks the mapped tasks.md line, refuses on a Bead
-# that isn't closed yet, and never writes execution-log.md.
+# task-done (TASK-TCC-001/006, beads-owned-status Decision 2): the Lead's completion
+# check right after `bd close`. It passes a closed mapped Bead, refuses one that
+# isn't closed yet, and writes neither tasks.md nor execution-log.md.
 # ===========================================================================
 
-# --- Scenario: happy path ticks the mapped line, then is idempotent --------
+# --- Scenario: a closed mapped Bead passes and nothing is written, twice ----
 root="$work/task-done-happy"; make_root "$root"
 export NOGGING_ROOT="$root"
 export BD_STUB_DIR="$work/task-done-happy"; mkdir -p "$BD_STUB_DIR"
 printf '[{"id":"SPEC-td1","status":"closed","labels":["openspec:change:demo","openspec:task:TASK-DEMO-001"]}]\n' >"$BD_STUB_DIR/show-SPEC-td1.json"
+head0="$(git -C "$root" rev-parse HEAD)"
 "$nogg" task-done SPEC-td1 >"$out" 2>&1 || { echo "FAIL - task-done-happy: errored"; cat "$out"; fail=1; }
-grep -qF -- '- [x] TASK-DEMO-001' "$root/openspec/changes/demo/tasks.md" \
-  && echo "ok   - task-done-happy: ticks the mapped line" \
-  || { echo "FAIL - task-done-happy: line not ticked"; fail=1; }
-check "task-done-happy: reports the tick" "ticked TASK-DEMO-001"
-log="$root/openspec/changes/demo/execution-log.md"
-[[ "$(cat "$log")" == "# Execution log" ]] \
-  && echo "ok   - task-done-happy: never writes execution-log.md" \
-  || { echo "FAIL - task-done-happy: execution-log.md was touched"; cat "$log"; fail=1; }
+check "task-done-happy: reports that status lives in Beads" "SPEC-td1 is closed and maps to TASK-DEMO-001; status lives in Beads; nothing to tick"
+plan_unchanged "task-done-happy"
+[[ -z "$(git -C "$root" diff --cached --name-only)" ]] \
+  && echo "ok   - task-done-happy: stages nothing" \
+  || { echo "FAIL - task-done-happy: staged a change"; git -C "$root" diff --cached --name-only; fail=1; }
 "$nogg" task-done SPEC-td1 >"$out" 2>&1 || { echo "FAIL - task-done-happy: second call errored"; cat "$out"; fail=1; }
-check "task-done-happy: second call reports already ticked" "TASK-DEMO-001 already ticked"
-[[ "$(count "$root/openspec/changes/demo/tasks.md" '- [x] TASK-DEMO-001')" == "1" ]] \
-  && echo "ok   - task-done-happy: idempotent, exactly one ticked line" \
-  || { echo "FAIL - task-done-happy: duplicate tick"; fail=1; }
+check "task-done-happy: a second call gives the same result" "SPEC-td1 is closed and maps to TASK-DEMO-001; status lives in Beads; nothing to tick"
+plan_unchanged "task-done-happy: second call"
 unset NOGGING_ROOT
 
 # --- Scenario: refuses a Bead that is not yet closed ------------------------
@@ -465,11 +492,9 @@ rc=0; "$nogg" task-done SPEC-td3 >"$out" 2>&1 || rc=$?
 check "task-done-nolabel: error names the missing label" "no openspec:task"
 unset NOGGING_ROOT
 
-# --- Scenario: task-done ticks ahead of sync; sync's later pass is a no-op -
-# (TASK-TCC-006) Verifies Decision 2's idempotency claim mechanically: once
-# `task-done` has ticked a line, `sync()`'s regex (which only matches the
-# unticked form) leaves it alone, while `sync` still writes its own
-# execution-log entry independently.
+# --- Scenario: task-done then sync: neither writes the plan ----------------
+# (TASK-TCC-006, beads-owned-status Decision 2) The closure lives in Beads only:
+# after task-done and a later sync, tasks.md and execution-log.md are as committed.
 root="$work/task-done-then-sync"; make_root "$root"
 export NOGGING_ROOT="$root"
 export BD_STUB_DIR="$work/task-done-then-sync"; mkdir -p "$BD_STUB_DIR"
@@ -482,18 +507,14 @@ cat >"$BD_FIXTURE" <<'JSON'
 ]
 JSON
 cp "$BD_FIXTURE" "$BD_STUB_DIR/show-SPEC-td4.json"
+head0="$(git -C "$root" rev-parse HEAD)"
 "$nogg" task-done SPEC-td4 >"$out" 2>&1 || { echo "FAIL - task-done-then-sync: task-done errored"; cat "$out"; fail=1; }
-grep -qF -- '- [x] TASK-DEMO-001' "$root/openspec/changes/demo/tasks.md" \
-  && echo "ok   - task-done-then-sync: task-done ticks ahead of sync" \
-  || { echo "FAIL - task-done-then-sync: not ticked"; fail=1; }
+plan_unchanged "task-done-then-sync: task-done"
 "$nogg" sync >"$out" 2>&1 || { echo "FAIL - task-done-then-sync: sync errored"; cat "$out"; fail=1; }
-log="$root/openspec/changes/demo/execution-log.md"
-[[ "$(count "$log" '<!-- nogg:SPEC-td4:')" == "1" ]] \
-  && echo "ok   - task-done-then-sync: sync still writes the execution-log entry" \
-  || { echo "FAIL - task-done-then-sync: log entry missing"; cat "$log"; fail=1; }
-[[ "$(count "$root/openspec/changes/demo/tasks.md" '- [x] TASK-DEMO-001')" == "1" ]] \
-  && echo "ok   - task-done-then-sync: sync's later pass is a no-op for the already-ticked line" \
-  || { echo "FAIL - task-done-then-sync: duplicate or altered tick"; fail=1; }
+plan_unchanged "task-done-then-sync: sync"
+grep -qF -- '- [ ] TASK-DEMO-001' "$root/openspec/changes/demo/tasks.md" \
+  && echo "ok   - task-done-then-sync: the task row stays unticked" \
+  || { echo "FAIL - task-done-then-sync: the row was ticked"; fail=1; }
 unset NOGGING_ROOT BD_FIXTURE
 
 if ((all)); then  # skipped by --boundary-only
@@ -683,10 +704,10 @@ check "sts-protected: timer skips a protected branch" "sync: skipped (on protect
 grep -qF -- '- [ ] TASK-DEMO-001' "$root/openspec/changes/demo/tasks.md" \
   && echo "ok   - sts-protected: the timer skip left the checkbox unflipped" \
   || { echo "FAIL - sts-protected: checkbox flipped on a protected branch"; fail=1; }
+head0="$(git -C "$root" rev-parse HEAD)"
 "$nogg" sync --now >"$out" 2>&1 || { echo "FAIL - sts-protected: sync --now exited non-zero"; cat "$out"; fail=1; }
-grep -qF -- '- [x] TASK-DEMO-001' "$root/openspec/changes/demo/tasks.md" \
-  && echo "ok   - sts-protected: sync --now proceeds on a protected branch" \
-  || { echo "FAIL - sts-protected: sync --now did not mirror on develop"; cat "$out"; fail=1; }
+check "sts-protected: sync --now proceeds on a protected branch" "sync: no changes"
+plan_unchanged "sts-protected: sync --now"
 grep -qF -- '"branch": "develop"' "$root/.nogging/state/last-success.json" \
   && echo "ok   - sts-protected: last-success.json records the develop branch" \
   || { echo "FAIL - sts-protected: branch not recorded"; cat "$root/.nogging/state/last-success.json"; fail=1; }
@@ -744,9 +765,9 @@ touch "$root/.git/MERGE_HEAD"
 "$nogg" sync >"$out" 2>&1 || { echo "FAIL - sts-retry: skipped sync exited non-zero"; cat "$out"; fail=1; }
 rm -f "$root/.git/MERGE_HEAD"
 "$nogg" sync >"$out" 2>&1 || { echo "FAIL - sts-retry: recovery sync errored"; cat "$out"; fail=1; }
-grep -qF -- '- [x] TASK-DEMO-001' "$root/openspec/changes/demo/tasks.md" \
-  && echo "ok   - sts-retry: the next tick mirrors once the mid-merge clears" \
-  || { echo "FAIL - sts-retry: outstanding closure not mirrored after the reason cleared"; cat "$out"; fail=1; }
+[[ -f "$root/.nogging/state/last-success.json" ]] && grep -qF "sync: no changes" "$out" \
+  && echo "ok   - sts-retry: the next tick reconciles once the mid-merge clears" \
+  || { echo "FAIL - sts-retry: no successful pass after the reason cleared"; cat "$out"; fail=1; }
 [[ ! -f "$root/.nogging/state/last-skip.json" ]] \
   && echo "ok   - sts-retry: last-skip.json cleared by the recovery sync" \
   || { echo "FAIL - sts-retry: last-skip.json not cleared"; fail=1; }
@@ -816,9 +837,9 @@ grep -qF '"by": "install-hooks"' "$root/.nogging/locks/openspec.readonly" \
   || { echo "FAIL - twb-install: wrong sentinel body"; fail=1; }
 
 # ===========================================================================
-# Scenario: the sentinel does not gate the sync writer or git branch ops
-# (TASK-TWB-005). sync() writes openspec/ directly as the `sync` writer; the
-# sentinel is advisory to the guards, not a file-mode change.
+# Scenario: the sentinel does not gate sync or git branch ops (TASK-TWB-005).
+# sync() runs with the sentinel present and writes nothing under openspec/
+# (beads-owned-status); the sentinel is advisory to the guards, not a file-mode change.
 # ===========================================================================
 root="$work/twb-sync"; make_root "$root"
 git -C "$root" commit -q --allow-empty -m "feat(demo): the thing [SPEC-s55]"
@@ -835,17 +856,10 @@ cat >"$BD_FIXTURE" <<'JSON'
    "labels": ["openspec:change:demo", "openspec:task:TASK-DEMO-001"]}
 ]
 JSON
+head0="$(git -C "$root" rev-parse HEAD)"
 "$nogg" sync >"$out" 2>&1 || { echo "FAIL - twb-sync: sync errored with the sentinel present"; cat "$out"; fail=1; }
-log="$root/openspec/changes/demo/execution-log.md"
-grep -qF -- '<!-- nogg:SPEC-s55:' "$log" \
-  && echo "ok   - twb-sync: sync mirrored the closed Bead while the sentinel was present" \
-  || { echo "FAIL - twb-sync: no execution-log entry"; cat "$log"; fail=1; }
-grep -qF -- '- [x] TASK-DEMO-001' "$root/openspec/changes/demo/tasks.md" \
-  && echo "ok   - twb-sync: task checkbox flipped despite the sentinel" \
-  || { echo "FAIL - twb-sync: checkbox not flipped"; fail=1; }
-git -C "$root" log -1 --format='%s' | grep -qF 'chore(sync)' \
-  && echo "ok   - twb-sync: the sync writer committed as normal" \
-  || { echo "FAIL - twb-sync: no sync commit"; git -C "$root" log -1 --format='%s'; fail=1; }
+check "twb-sync: sync runs while the sentinel is present" "sync: no changes"
+plan_unchanged "twb-sync"
 [[ -f "$root/.nogging/locks/openspec.readonly" ]] \
   && echo "ok   - twb-sync: sync left the sentinel in place (it never touches it)" \
   || { echo "FAIL - twb-sync: sync removed the sentinel"; fail=1; }
@@ -928,7 +942,7 @@ if ((all)); then  # skipped by --boundary-only
 # ===========================================================================
 # Scenario: a committed-but-open Bead is a warning, not a problem (TASK-RIR-002)
 # validate() reports `LIMBO: <id> committed in <sha> but status=<status>` as a
-# warning; doctor prints it as WARN; sync still mirrors a separate closed Bead.
+# warning; doctor prints it as WARN; sync still passes beside a separate closed Bead.
 # ===========================================================================
 root="$work/rir-limbo"; make_root "$root"
 git -C "$root" commit -q --allow-empty -m "feat(demo): limbo thing [SPEC-lmb]"
@@ -950,10 +964,10 @@ check "rir-limbo: validate marks it as a WARN line" "WARN  LIMBO: SPEC-lmb"
 refute "rir-limbo: the LIMBO line is not a FAIL" "FAIL  LIMBO"
 "$nogg" doctor >"$out" 2>&1 || true
 check "rir-limbo: doctor prints the LIMBO as WARN" "WARN  LIMBO: SPEC-lmb committed in"
+head0="$(git -C "$root" rev-parse HEAD)"
 "$nogg" sync >"$out" 2>&1 || { echo "FAIL - rir-limbo: sync errored on a limbo Bead"; cat "$out"; fail=1; }
-grep -qF -- '- [x] TASK-DEMO-002' "$root/openspec/changes/demo/tasks.md" \
-  && echo "ok   - rir-limbo: sync still mirrored the separate closed Bead" \
-  || { echo "FAIL - rir-limbo: sync did not mirror the closed Bead"; cat "$out"; fail=1; }
+check "rir-limbo: sync still passes beside the separate closed Bead" "sync: no changes"
+plan_unchanged "rir-limbo"
 grep -qF -- '- [ ] TASK-DEMO-001' "$root/openspec/changes/demo/tasks.md" \
   && echo "ok   - rir-limbo: the limbo Bead's task stays unchecked" \
   || { echo "FAIL - rir-limbo: limbo task was checked"; fail=1; }

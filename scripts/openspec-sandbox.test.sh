@@ -54,15 +54,15 @@ assert nested.returncode==0,('runtime cannot build its own nested sandbox',neste
 result=subprocess.run([helper,'task-done','SPEC-open'],text=True,capture_output=True)
 assert result.returncode and 'not closed' in result.stderr,result
 result=subprocess.run([helper,'task-done','SPEC-proof'],text=True,capture_output=True)
-assert result.returncode==0 and 'ticked' in result.stdout,result
-assert '- [x] TASK-PROOF-001' in (Path.cwd()/'openspec/changes/proof/tasks.md').read_text()
+assert result.returncode==0 and 'status lives in Beads; nothing to tick' in result.stdout,result
+assert '- [ ] TASK-PROOF-001' in (Path.cwd()/'openspec/changes/proof/tasks.md').read_text()
 (Path.cwd()/'implementation.txt').write_text('execution remains writable')
-print('OS fence: create/modify/delete denied across all worktrees; remount denied; non-root runtime nests its own sandbox without escaping; closed-only broker tick works')
+print('OS fence: create/modify/delete denied across all worktrees; remount denied; non-root runtime nests its own sandbox without escaping; task-done checks a closed Bead inside the fence and writes nothing')
 ''')
     result=subprocess.run([str(source/'scripts/openspec-sandbox'),sys.executable,str(verifier),json.dumps([str(p) for p in roots]),str(source/'scripts/nogg')],cwd=roots[1],text=True,capture_output=True,env={**os.environ,'NOGGING_ROOT':str(root),'NOGG_EXPECT_ORIGINAL_ROOT':str(root)})
     assert result.returncode==0,(result.stdout,result.stderr)
     print(result.stdout.strip())
-    assert tasks.read_text().startswith('- [ ]') # broker wrote only execution worktree
+    assert tasks.read_text().startswith('- [ ]') # task-done wrote no worktree
     # Operator remains outside the namespace and may change OpenSpec via Git.
     git('switch','-qc','plan/proof');tasks.write_text('operator branch content\n');git('add',str(tasks));git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','plan')
     git('checkout','-q','master');assert tasks.read_text().startswith('- [ ]')

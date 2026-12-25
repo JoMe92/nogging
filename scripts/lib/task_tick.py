@@ -1,17 +1,18 @@
-"""The verified task-done tick: its record, its writer and `nogg task-tick-check`.
+"""The task tick library and `nogg task-tick-check`.
 
-repair-lead-completion, design §1. task-done generates the checkbox, stages exactly that
-blob and records a proof binding it to the Bead, the checkout, the base commit and the old
-and new blobs. The pre-commit hook asks `task-tick-check` to recheck the staged result
-against Git and the tracker; the proof only names the operation, it is never trusted on
-its own.
+repair-lead-completion, design §1, built the verified task-done tick here: the checkbox, its
+staged blob and a proof binding it to the Bead, the checkout and the base commit. Since
+beads-owned-status (Decision 2) task status lives only in Beads: `task-done` writes nothing
+and `task-tick-check` refuses every staged openspec/ change, a recorded tick included. The
+tick and record functions stay for the archive record (TASK-BOS-004) until step 4 retires
+them.
 
 The check runs from this module without compiling `scripts/nogg` (architecture-improvements-8
 Decision 2); `scripts/nogg` imports these names back, so `task-done` writes the record the
 check reads. Standard library and named siblings only; no path is read at import time, a
 function that needs the repository root or the configuration takes it.
 """
-import datetime as dt, json, os, re, subprocess, sys
+import datetime as dt, json, os, re, shlex, subprocess, sys
 from pathlib import Path
 
 from openspec_guard import canonical_repository_state
@@ -237,71 +238,26 @@ def _tick_and_stage(root, cfg, bead_id, change, task, rel):
     return f"task-done: {done}; the tick is staged and verified: commit it unchanged with the Bead's last commit"
 
 
-def task_tick_check(root, cfg):
-    """`nogg task-tick-check`: the pre-commit hook's one OpenSpec exception.
+STATUS_IN_BEADS = ("task status lives in Beads (`bd show <id>`), so no commit ticks a task row and an execution "
+                   "commit carries no openspec/ change")
 
-    Exit 0 only when the staged OpenSpec delta is exactly the checkbox
-    task-done generated and recorded for this checkout, its closed mapped Bead
-    and the current HEAD; anything else exits 1 with the reason.
+
+def task_tick_check(root, cfg):
+    """`nogg task-tick-check`: refuses every staged openspec/ change (beads-owned-status, Decision 2).
+
+    The pre-commit hook no longer calls it; a hook copy older than that change still does, so it
+    refuses a staged task tick with the hook's own guidance. A recorded tick admits nothing. With
+    no plan change staged there is nothing to refuse, and it exits 0.
     """
     _TASK_TICK_HOOK_INDEX[0] = True
     try:
-        _refuse_specialist_tick("task-tick-check")
-        try:
-            raw = _git_out(root, "diff", "--cached", "--no-ext-diff", "--name-status", "-z", "--no-renames", "HEAD")
-        except TaskTickRefusal:
-            raise TaskTickRefusal("there is no HEAD commit to compare the staged plan with") from None
-        fields = raw.split("\0")
-        staged = [(fields[i], fields[i + 1]) for i in range(0, len(fields) - 1, 2)]
-        plan = [(status, path) for status, path in staged if path == "openspec" or path.startswith("openspec/")]
-        unmerged = [e for e in _git_out(root, "ls-files", "-u", "-z").split("\0") if e]
-        if unmerged:
-            raise TaskTickRefusal("the index holds unresolved conflict entries")
+        raw = _git_out(root, "diff", "--cached", "--name-only", "-z", "--no-renames")
+        plan = sorted({path for path in raw.split("\0")
+                       if path and path.split("/", 1)[0].lower() == "openspec"})
         if not plan:
             return
-        if len(plan) != 1 or plan[0][0] != "M":
-            raise TaskTickRefusal("the staged OpenSpec change is more than one modified file: "
-                                  + ", ".join(f"{s} {p}" for s, p in plan))
-        rel = plan[0][1]
-        proofs = []
-        directory = _task_tick_state_dir(root)
-        for path in sorted(directory.glob("*.json")) if directory.is_dir() else []:
-            try:
-                proof = json.loads(path.read_text())
-            except (OSError, ValueError):
-                continue
-            if (isinstance(proof, dict) and proof.get("path") == rel and proof.get("checkout") == str(root)
-                    and path.name == f"{proof.get('bead_id')}.json"):
-                proofs.append(proof)
-        if len(proofs) != 1:
-            raise TaskTickRefusal(f"no single task-done tick is recorded for {rel} in this checkout; "
-                                  "run `./scripts/nogg task-done <id>` after `bd close`")
-        proof = proofs[0]
-        if proof.get("version") != TASK_TICK_PROOF_VERSION:
-            raise TaskTickRefusal("the recorded tick has an unsupported format; run task-done again")
-        facts = _task_file_facts(root, rel)
-        if facts["base"] != proof.get("base"):
-            raise TaskTickRefusal("HEAD moved since task-done recorded the tick; run task-done again")
-        if (facts["old_blob"], facts["mode"]) != (proof.get("old_blob"), proof.get("mode")):
-            raise TaskTickRefusal(f"{rel} at HEAD is not the file task-done ticked")
-        if (facts["index_mode"], facts["index_blob"]) != (facts["mode"], proof.get("new_blob")):
-            raise TaskTickRefusal(f"the staged {rel} is not the exact tick task-done generated")
-        state, expected = tick_task_bytes(facts["head"], str(proof.get("task")))
-        if state != "unticked" or _git_out(root, "hash-object", "--no-filters", "--stdin", binary=True,
-                                           input=expected).decode().strip() != proof.get("new_blob"):
-            raise TaskTickRefusal(f"the staged {rel} is not the mechanical tick of {proof.get('task')}")
-        try:
-            change, task, entry = _bead_mapping_for_tick(root, cfg, proof["bead_id"])
-        except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
-            raise TaskTickRefusal(f"the Bead cannot be confirmed: {exc}") from exc
-        if (change, task) != (proof.get("change"), proof.get("task")) or \
-                entry["file"].relative_to(root).as_posix() != rel:
-            raise TaskTickRefusal(f"{proof['bead_id']} no longer maps to {proof.get('task')} in {rel}")
-        binding = _assigned_bead_refusal(root, cfg, proof["bead_id"], change)
-        if binding:
-            raise TaskTickRefusal(binding)
+        raise TaskTickRefusal(STATUS_IN_BEADS + "; unstage it and commit the rest: "
+                              + "; ".join(f"`git restore --staged -- {shlex.quote(path)}`" for path in plan))
     except TaskTickRefusal as exc:
         print(f"task-tick-check: refused: {exc}; nothing was committed and the index is untouched", file=sys.stderr)
         sys.exit(1)
-    print(f"task-tick-check: {rel} carries only the verified task-done tick of {task} ({proof['bead_id']})",
-          file=sys.stderr)

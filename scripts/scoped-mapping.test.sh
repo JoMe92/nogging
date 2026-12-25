@@ -30,6 +30,16 @@ for issues,duplicates in [([bead('SPEC-unknown',None,'TASK-NONE')],()),
     try: m.reconciliation_plan(*result[:3])
     except m.AuditError: pass
     else: raise AssertionError('repository-wide ambiguity allowed a plan')
+# A row ticked before task status moved to Beads (beads-owned-status, Decision 2) stays
+# valid and is read: with its Bead closed the audit accepts it, and the old rule that a
+# ticked row needs a closed Bead still holds.
+with tempfile.TemporaryDirectory(prefix='nogg legacy tick ') as td:
+    legacy=pathlib.Path(td)/'tasks.md';legacy.write_text('- [x] TASK-A-001 Alpha\n- [ ] TASK-B-001 Beta\n')
+    rows={'TASK-A-001':dict(change='alpha',file=legacy),'TASK-B-001':dict(change='alpha',file=legacy)}
+    result=audit(rows,[bead('SPEC-a','alpha','TASK-A-001'),bead('SPEC-b','alpha','TASK-B-001',status='open')])
+    assert result[2]==[], [d.message for d in result[2]]
+    result=audit(rows,[bead('SPEC-a','alpha','TASK-A-001',status='open')])
+    assert [d.message for d in result[2]]==['checked task TASK-A-001 has no closed Bead'], result[2]
 with tempfile.TemporaryDirectory(prefix='nogg scoped mapping ') as td:
     root=pathlib.Path(td); config=root/'.nogging/config.json';config.parent.mkdir()
     subprocess.run(['bash',str(source/'scripts/lib/test-fixture-config.sh'),str(source/'.nogging/config.json'),str(config)],check=True)
@@ -67,7 +77,8 @@ else:sys.exit(2)
     assert nogg('materialize','beta').returncode==0
     assert len(json.loads(tracker.read_text()))==before+1
     # Independently finish the newly materialized beta task in the tracker;
-    # alpha remains malformed throughout beta's complete mirror/readiness.
+    # alpha remains malformed throughout beta's readiness. Sync reads, never writes.
+    seeded=head();plan_bytes={change:path.read_bytes() for change,path in files.items()}
     rows=json.loads(tracker.read_text());rows[-1]['status']='closed'
     rows[-1]['closed_at']='2026-01-02T00:00:00Z';tracker.write_text(json.dumps(rows))
     assert strict_problems()==['SPEC-bad has incomplete OpenSpec labels']
@@ -88,20 +99,23 @@ else:sys.exit(2)
     assert 'last complete sync: 2020-01-01T00:00:00Z' in diagnostic
     assert 'last partial sync:' in diagnostic
     assert 'mapping quarantine alpha: SPEC-bad;' in diagnostic and 'first seen' in diagnostic
-    assert '[x] TASK-B-001' in files['beta'].read_text() and '[x] TASK-B-002' in files['beta'].read_text()
+    assert {change:path.read_bytes() for change,path in files.items()}==plan_bytes, 'sync wrote a tasks.md'
+    assert head()==seeded, 'sync made a commit'
+    assert subprocess.check_output(['git','-C',str(root),'status','--porcelain','--','openspec'],text=True)=='', 'sync changed openspec/'
+
     readiness_code='from importlib.machinery import SourceFileLoader; import json,sys; m=SourceFileLoader("ready",sys.argv[1]).load_module(); t,i,d,w=m.mapping_audit(); print(json.dumps(m.archive_ready_changes(t,i)))'
     ready=json.loads(subprocess.check_output([sys.executable,'-c',readiness_code,str(source/'scripts/nogg')],env=env,text=True))
     assert ready==['beta'], 'malformed alpha prevented independent beta completion'
     assert '[ ] TASK-A-001' in files['alpha'].read_text()
     assert not (files['alpha'].parent/'execution-log.md').exists()
-    assert (files['beta'].parent/'execution-log.md').read_text().count('<!-- nogg:SPEC-b:')==1
+    assert not (files['beta'].parent/'execution-log.md').exists(), 'sync wrote an execution log'
     assert (state/'last-success.json').read_text()==previous
     mirrored=head();assert nogg('sync','--now').returncode==3 and head()==mirrored
     assert json.loads(health_path.read_text())['failures']['alpha']['first_seen']==health['failures']['alpha']['first_seen']
     # Repair the fixture explicitly; no production code ever relabels it.
     issues=json.loads(tracker.read_text());issues[0]['labels'].append('openspec:followup');tracker.write_text(json.dumps(issues))
     assert nogg('sync','--now').returncode==0
-    assert '[x] TASK-A-001' in files['alpha'].read_text()
+    assert files['alpha'].read_bytes()==plan_bytes['alpha'] and head()==seeded, 'the repaired sync wrote the plan'
     assert strict_problems()==[], 'strict mapping audit still reports repaired scope'
     repaired=json.loads(health_path.read_text())
     assert repaired['failures']=={} and repaired['last_partial']['skipped_changes']==['alpha']
@@ -120,7 +134,7 @@ else:sys.exit(2)
             else:raise AssertionError('damaged health was accepted')
         assert health_path.read_text()==damaged
     health_path.write_bytes(original_health)
-    assert 'nogg:SPEC-bad:' not in (files['alpha'].parent/'execution-log.md').read_text()
+    assert not (files['alpha'].parent/'execution-log.md').exists()
     assert len(json.loads(tracker.read_text()))==before+1, 'followup invented a mapped Bead'
     assert files['alpha'].read_text().count('TASK-')==1, 'followup invented a checkbox'
     # Conflicting tracker identities and unreadable tracker responses prevent
@@ -129,5 +143,5 @@ else:sys.exit(2)
         tracker.write_text(json.dumps(corrupted));frozen=head()
         assert nogg('sync','--now').returncode!=0 and head()==frozen
         assert nogg('materialize','beta').returncode!=0
-print('Scoped mappings: target-only materialize, whole-change quarantine, independent mirror/idempotency, strict audit, repair and global fail-closed passed')
+print('Scoped mappings: legacy ticked rows, target-only materialize, whole-change quarantine, a sync that writes no plan file, strict audit, repair and global fail-closed passed')
 PY
