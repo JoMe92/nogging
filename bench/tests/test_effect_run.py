@@ -1,0 +1,690 @@
+"""``nogg-bench effect run``: small rules, and medium whole runs against the stub ``docker``, a stub
+agent, an injected clock and a temporary Nogging-like repository (``effect_fixtures``). The large
+test needs ``NOGG_BENCH_DOCKER=1`` and a real Docker; CI never sets it. No test starts a real agent."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+import yaml
+from conftest import BENCH
+from effect_fixtures import (
+    MODEL, RECORD, SECRET, TASK, agent_execs, agent_saw, docker_calls, docker_env, git, make_repo, record_data,
+    result_lines, stub_agent, write_record,
+)
+
+from nogg_bench import cli
+from nogg_bench import effect_run as er_run
+from nogg_bench.effect_schema import check_effect_result
+
+T0 = datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc)
+needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="the layer is built with the installer under node")
+
+
+def ticking_clock():
+    moments = iter(T0 + timedelta(minutes=3 * i) for i in range(100000))
+    return lambda: next(moments)
+
+
+# ===================================================================== small
+
+
+def test_claude_runs_as_one_print_call_with_web_tools_off():
+    agent = {"cli": "claude", "model": MODEL, "effort": "high", "disabled_tools": ["WebSearch", "WebFetch"],
+             "timebox_minutes": 30}
+    script = er_run.agent_script(agent)
+    assert script == ("set -e\nclaude -p --model claude-opus-5-5 --effort high --output-format stream-json --verbose "
+                      "--disallowedTools=WebSearch,WebFetch --dangerously-skip-permissions < ../brief.md\n")
+    assert "plan" not in script and "--continue" not in script  # one call, no plan mode
+    assert er_run.launch_command(agent) == (
+        "exec timeout --kill-after=30 1800 sh ../bench/agent.sh > ../bench/agent.log 2>&1")
+
+
+def test_codex_runs_as_one_exec_json_call():
+    agent = {"cli": "codex", "model": "gpt-5.3-codex", "effort": "high", "disabled_tools": ["web_search"],
+             "timebox_minutes": 10}
+    assert er_run.agent_script(agent) == (
+        "set -e\ncodex exec --json --model gpt-5.3-codex -c model_reasoning_effort=high -c tools.web_search=false "
+        "--dangerously-bypass-approvals-and-sandbox --skip-git-repo-check - < ../brief.md\n")
+
+
+def test_the_brief_is_the_prompt_with_the_issue():
+    assert er_run.brief("Fix it.\n\n{issue}\n", "# Bug\n") == "Fix it.\n\n# Bug\n\n"
+    assert er_run.brief("Fix it, no session.\n", "# Bug\n") == "Fix it, no session.\n\n# Bug\n"
+
+
+def _line(**overrides) -> dict:
+    line = {
+        "schema": 1, "record": "r", "record_hash": "e" * 40, "inputs_digest": "d" * 64, "run_id": "r-p0-before",
+        "pair": 0, "task": "t", "arm": "before", "repetition": 1, "started_at": "2026-12-25T12:00:00Z",
+        "ended_at": "2026-12-25T12:01:00Z", "wall_clock_seconds": 60.0, "status": "completed", "passed": True,
+        "tests": {"fail_to_pass": {"a": True}, "pass_to_pass": {}}, "usage": {MODEL: {"input": 1, "output": 1,
+                  "cache_read": 0, "cache_write": 0}}, "cost_usd": 0.1, "turns": 1, "tool_calls": 0,
+        "skills_loaded": {}, "layer_digest": "a" * 64, "stub": True,
+        "diff_stats": {"files_changed": 1, "insertions": 1, "deletions": 1}, "diff_path": "x",
+    }
+    line.update(overrides)
+    return line
+
+
+def test_the_inputs_digest_is_an_optional_sha256():
+    assert check_effect_result(_line()) == []
+    line = _line()
+    del line["inputs_digest"]
+    assert check_effect_result(line) == []
+
+
+def test_the_invalid_fixture_names_a_bad_inputs_digest():
+    from conftest import FIXTURES
+
+    from nogg_bench.validate import validate
+
+    invalid = FIXTURES / "effect" / "invalid"
+    path = invalid / "effect/changes/fixture-record/results.jsonl"
+    assert ("1", "inputs_digest") in {(p.file.rsplit(":", 1)[-1], p.field) for p in validate([path], invalid)}
+
+
+def test_history_refuses_another_hash_another_digest_and_mixed_stub_flags():
+    lines = [_line()]
+    assert er_run.history_problems(lines, "e" * 40, "d" * 64, True) == []
+    [hash_problem] = er_run.history_problems(lines, "f" * 40, "d" * 64, True)
+    assert "record hash " + "e" * 40 in hash_problem and "cannot change after its first run" in hash_problem
+    [digest_problem] = er_run.history_problems(lines, "e" * 40, "c" * 64, True)
+    assert "inputs digest " + "d" * 64 in digest_problem
+    [stub_problem] = er_run.history_problems(lines, "e" * 40, "d" * 64, False)
+    assert "keep stub and real runs of a record apart" in stub_problem
+
+
+def _saved(runs: Path, run_id: str, **data) -> None:
+    (runs / run_id).mkdir()
+    (runs / run_id / er_run.AGENT_FILE).write_text(json.dumps({"regrade_blocked": None, **data}))
+
+
+def test_progress_follows_the_last_line_of_each_slot(tmp_path):
+    failed = dict(status="infra_error", passed=False, cost_usd=None, usage={}, reason=er_run.GRADING_FAILED + "x")
+    lines = [
+        _line(),
+        _line(run_id="r-p1-before", pair=1, repetition=2, status="infra_error", passed=False,
+              reason="docker failed", cost_usd=None, usage={}),
+        _line(run_id="r-p1-after", arm="after", pair=1, repetition=2, **failed),
+        _line(run_id="r-p0-after", arm="after", **failed),
+        _line(run_id="r-p0-after-r2", arm="after", **failed),  # its regrade failed as well
+    ]
+    _saved(tmp_path, "r-p1-after")
+    _saved(tmp_path, "r-p0-after")
+    _saved(tmp_path, "r-p0-after-r2", regrade_of="r-p0-after", regrade_blocked="grading it again failed as well")
+    progress = er_run.Progress.of(lines, tmp_path)
+    assert progress.done == {("t", 1, "before")}
+    assert set(progress.regrade) == {("t", 2, "after")}
+    # A slot whose regrade failed again waits for --retry-infra instead of being regraded forever.
+    assert set(progress.infra) == {("t", 2, "before"), ("t", 1, "after")}
+    assert progress.infra[("t", 1, "after")]["run_id"] == "r-p0-after-r2"
+
+
+def test_every_agent_that_ran_is_counted_once_toward_the_ceiling(tmp_path):
+    graded = _line(run_id="r-p0-before", cost_usd=0.5)
+    no_agent = _line(run_id="r-p0-after", arm="after", status="infra_error", passed=False, cost_usd=None,
+                     usage={}, reason="docker failed")
+    paid = _line(run_id="r-p1-before", pair=1, repetition=2, status="infra_error", passed=False, cost_usd=None,
+                 usage={}, reason="saving the diff failed")  # the agent ran; its line could not be priced
+    failed = _line(run_id="r-p1-after", arm="after", pair=1, repetition=2, status="infra_error", passed=False,
+                   cost_usd=None, usage={}, reason=er_run.GRADING_FAILED + "x")
+    regraded = _line(run_id="r-p1-after-r2", arm="after", pair=1, repetition=2, cost_usd=0.25)
+    _saved(tmp_path, "r-p0-before")
+    _saved(tmp_path, "r-p1-before", regrade_blocked="the run failed before its diff and transcripts were saved")
+    _saved(tmp_path, "r-p1-after")
+    estimate = {"t": 2.0}
+    assert er_run.spent([graded, no_agent], tmp_path, estimate) == pytest.approx(0.5)
+    assert er_run.spent([graded, no_agent, paid, failed], tmp_path, estimate) == pytest.approx(4.5)
+    _saved(tmp_path, "r-p1-after-r2", regrade_of="r-p1-after")
+    assert er_run.spent([graded, no_agent, paid, failed, regraded], tmp_path, estimate) == pytest.approx(2.75)
+
+
+def test_a_regrade_is_faithful_only_without_commits_and_after_a_clean_setup():
+    clean = "a" * 40 + "\n"
+    assert er_run.regrade_blocked(clean, clean) is None
+    assert "moved HEAD" in er_run.regrade_blocked(clean, "b" * 40 + "\n")
+    assert er_run.regrade_blocked("a" * 40 + "\ndirty\nstash\n", clean) == (
+        "the task's setup left the repository not clean (dirty, stash)")
+    assert "merge" in er_run.regrade_blocked("a" * 40 + "\nmerge\n", clean)
+
+
+@pytest.mark.parametrize("saved,refusal", [
+    ('{"regrade_blocked": null}', None),
+    ('{"regrade_blocked": "the agent moved HEAD"}', "the agent moved HEAD"),
+    ("{}", "does not record the repository's state"),
+    ("not json", "cannot be read"),
+])
+def test_a_saved_agent_file_decides_the_regrade(tmp_path, saved, refusal):
+    line = _line(run_id="r-p0-before", status="infra_error", passed=False, reason=er_run.GRADING_FAILED + "x",
+                 cost_usd=None, usage={})
+    (tmp_path / "r-p0-before").mkdir()
+    (tmp_path / "r-p0-before" / er_run.AGENT_FILE).write_text(saved)
+    got = er_run.regrade_refusal(line, tmp_path)
+    assert got is None if refusal is None else refusal in got
+    assert er_run._regradable(line, tmp_path) is (refusal is None)
+
+
+# ===================================================================== medium
+
+
+@pytest.fixture
+def repo(tmp_path) -> dict:
+    return make_repo(tmp_path)
+
+
+@pytest.fixture
+def denv(tmp_path, monkeypatch) -> dict:
+    return docker_env(tmp_path, monkeypatch)
+
+
+def effect_run(repo: dict, *extra: str, record: str = RECORD, stub: Path | None = None,
+               environ: dict | None = None) -> int:
+    argv = ["effect", "run", "--change", record, "--bench-dir", str(repo["bench"])]
+    if stub is not None:
+        argv += ["--agent-stub", str(stub)]
+    args = cli.build_parser().parse_args([*argv, *extra])
+    environ = {"CLAUDE_CODE_OAUTH_TOKEN": SECRET, "PATH": os.environ["PATH"]} if environ is None else environ
+    return er_run.command(args, environ=environ, clock=ticking_clock())
+
+
+def run_tree(repo: dict, record: str = RECORD) -> str:
+    directory = repo["bench"] / "effect" / "changes" / record
+    return "".join(p.read_text(errors="replace") for p in directory.rglob("*") if p.is_file())
+
+
+@pytest.fixture(scope="module")
+def stub_run(tmp_path_factory) -> dict:
+    """One whole stub run of the demo record, shared by the tests that only read what it left."""
+    if shutil.which("node") is None:
+        pytest.skip("the layer is built with the installer under node")
+    tmp = tmp_path_factory.mktemp("stub-run")
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        repo = make_repo(tmp)
+        denv = docker_env(tmp, monkeypatch)
+        from io import StringIO
+        from contextlib import redirect_stdout
+        out = StringIO()
+        with redirect_stdout(out):
+            status = effect_run(repo, stub=stub_agent(tmp))
+    return {"repo": repo, "denv": denv, "status": status, "out": out.getvalue()}
+
+
+@needs_node
+def test_a_stub_record_runs_every_scheduled_run_and_appends_valid_lines(stub_run):
+    repo, denv, out = stub_run["repo"], stub_run["denv"], stub_run["out"]
+    assert stub_run["status"] == 0
+    assert out.splitlines()[0].startswith(f"effect run: {RECORD}: estimate USD ")  # the estimate comes first
+    lines = result_lines(repo["root"])
+    assert len(lines) == 4 and all(check_effect_result(line) == [] for line in lines)
+    blob = git(repo["root"], "rev-parse", f"HEAD:bench/effect/changes/{RECORD}/record.yaml").strip()
+    assert {line["record_hash"] for line in lines} == {blob}
+    assert len({line["inputs_digest"] for line in lines}) == 1
+    assert all(line["stub"] is True and line["status"] == "completed" and line["passed"] for line in lines)
+    digests = {arm: {line["layer_digest"] for line in lines if line["arm"] == arm} for arm in ("before", "after")}
+    assert len(digests["before"]) == len(digests["after"]) == 1 and digests["before"] != digests["after"]
+    # The pairs of the schedule, each arm adjacent to its partner.
+    for pair in (0, 1):
+        assert sorted(line["arm"] for line in lines if line["pair"] == pair) == ["after", "before"]
+    first = lines[0]
+    assert first["usage"] == {MODEL: {"input": 1000, "output": 200, "cache_read": 5000, "cache_write": 300}}
+    assert first["cost_usd"] == pytest.approx(0.0105)
+    assert (first["turns"], first["tool_calls"]) == (1, 0)
+    assert first["skills_loaded"] == {"nogging-ui": False}  # the changed skill, computed from the layers
+    assert first["agent_cli_version"] == "2.1.326 (Claude Code)"
+    assert first["wall_clock_seconds"] == 180  # the agent's own time on the injected clock
+    run_dir = repo["bench"] / "effect" / "changes" / RECORD / first["diff_path"].rsplit("/", 1)[0]
+    assert "+fixed" in (run_dir / "diff.patch").read_text()
+    assert list((run_dir / "transcripts" / "claude").rglob("*.jsonl"))
+    [saw] = [s for s in agent_saw(denv)][:1]
+    assert "app.txt says broken" in saw["brief"] and "Work without a Nogging session" in saw["brief"]
+    assert "--disallowedTools=WebSearch,WebFetch" in saw["argv"] and "-p" in saw["argv"]
+    assert len(agent_execs(denv)) == 4
+    assert not denv["tmux"].exists()  # no tmux, so no Nogging session either
+    assert "4 of 4" not in out and "2 of 2 pairs complete" in out
+
+
+@needs_node
+def test_the_scripts_come_from_the_before_ref_in_the_container(stub_run):
+    repo, denv = stub_run["repo"], stub_run["denv"]
+    assert stub_run["status"] == 0
+    repos = list(denv["root"].glob("*/work/repo"))
+    assert len(repos) == 4
+    for container_repo in repos:
+        assert (container_repo / "scripts" / "tool.sh").read_text() == "echo tool v1\n"
+        assert json.loads((container_repo / ".nogging" / "config.json").read_text()) == {"version": "1"}
+    skills = {(r / ".claude/skills/nogging-ui/SKILL.md").read_text().count("Check every label") for r in repos}
+    assert skills == {0, 1}  # before without, after with the changed line
+
+
+@needs_node
+def test_checks_cannot_read_the_transcript(stub_run):
+    repo, denv = stub_run["repo"], stub_run["denv"]
+    assert stub_run["status"] == 0
+    for line in result_lines(repo["root"]):
+        assert line["tests"]["pass_to_pass"]["tests/check.sh::blind"] is True
+    calls = docker_calls(denv)
+    agent = next(i for i, c in enumerate(calls) if c[0] == "exec" and "../bench/agent.sh" in c[-1])
+    removal = next(i for i, c in enumerate(calls) if c[0] == "exec" and c[-1].startswith("rm -rf -- /home/bench/ "))
+    hidden = next(i for i, c in enumerate(calls) if c[0] == "cp" and c[2].endswith(":/work/hidden.patch"))
+    copied_out = [i for i, c in enumerate(calls[:hidden]) if c[0] == "cp" and ":/home/bench/.claude/projects" in c[1]]
+    assert agent < copied_out[0] < removal < hidden
+    assert "--user" not in calls[removal]  # as root: the agent cannot keep them
+
+
+@needs_node
+def test_hidden_checks_arrive_only_after_the_agent(stub_run):
+    repo, denv = stub_run["repo"], stub_run["denv"]
+    assert stub_run["status"] == 0
+    calls = docker_calls(denv)
+    agent = next(i for i, c in enumerate(calls) if c[0] == "exec" and "../bench/agent.sh" in c[-1])
+    before = json.dumps(calls[:agent])
+    for needle in (str(repo["task_dir"] / "hidden"), "hidden.patch", "tests.patch", "check.sh"):
+        assert needle not in before
+    [first_run] = [c for c in calls if c[0] == "run"][:1]
+    assert not {"-v", "--volume", "--mount"} & set(first_run) and "--privileged" not in first_run
+    restart = next(i for i, c in enumerate(calls) if c[0] == "restart")
+    assert agent < restart
+    assert all(saw["hidden_visible"] == [] for saw in agent_saw(denv))
+    assert calls[agent][calls[agent].index("--user") + 1] == "bench"
+
+
+@needs_node
+def test_two_refs_with_equal_instruction_sets_are_refused(tmp_path, repo, denv, capsys):
+    write_record(repo["root"], record_data(repo["v1"], repo["v1b"]), "equal")
+    assert effect_run(repo, record="equal", stub=stub_agent(tmp_path)) == 2
+    err = capsys.readouterr().err
+    assert "both arms install the same instruction set (digest " in err
+    assert docker_calls(denv) == [] and result_lines(repo["root"], "equal") == []
+
+
+@needs_node
+def test_an_a_a_record_with_different_layers_is_refused(tmp_path, repo, denv, capsys):
+    (repo["root"] / "NONDETERMINISTIC").write_text("")
+    git(repo["root"], "add", "NONDETERMINISTIC")
+    git(repo["root"], "commit", "-qm", "an installer that is not deterministic")
+    head = git(repo["root"], "rev-parse", "HEAD").strip()
+    data = record_data(head, head, kind="a-a")
+    data["before"]["ref"] = data["after"]["ref"] = "main"
+    write_record(repo["root"], data, "aa")
+    assert effect_run(repo, record="aa", stub=stub_agent(tmp_path)) == 2
+    assert "an a-a record needs equal instruction layers" in capsys.readouterr().err
+    assert docker_calls(denv) == []
+
+
+@needs_node
+def test_a_run_resumes_without_paying_twice(tmp_path, repo, denv, monkeypatch):
+    write_record(repo["root"], record_data(repo["v1"], repo["v2"], repetitions=3), "resume")
+    stub = stub_agent(tmp_path)
+    real_run, real_grade = er_run.Runner.run, er_run.Runner._grade
+    calls = {"run": 0, "grade": 0}
+
+    def interrupted(self, slot):
+        calls["run"] += 1
+        if calls["run"] > 4:
+            raise KeyboardInterrupt  # the operator stops the run after four runs
+        return real_run(self, slot)
+
+    def flaky_grade(self, *args):
+        calls["grade"] += 1
+        if calls["grade"] == 2:
+            raise er_run.GradingError("the hidden checks timed out on a busy host")
+        return real_grade(self, *args)
+
+    monkeypatch.setattr(er_run.Runner, "run", interrupted)
+    monkeypatch.setattr(er_run.Runner, "_grade", flaky_grade)
+    with pytest.raises(KeyboardInterrupt):
+        effect_run(repo, record="resume", stub=stub)
+    lines = result_lines(repo["root"], "resume")
+    assert len(lines) == 4 and [l["status"] for l in lines].count("infra_error") == 1
+    failed = next(l for l in lines if l["status"] == "infra_error")
+    assert failed["reason"].startswith(er_run.GRADING_FAILED)
+    assert len(agent_execs(denv)) == 4
+
+    monkeypatch.setattr(er_run.Runner, "run", real_run)
+    monkeypatch.setattr(er_run.Runner, "_grade", real_grade)
+    denv["log"].unlink()
+    assert effect_run(repo, record="resume", stub=stub) == 0
+    lines = result_lines(repo["root"], "resume")
+    assert len(agent_execs(denv)) == 2  # only the two runs that never started
+    regraded = lines[4]
+    assert (regraded["task"], regraded["repetition"], regraded["arm"]) == (failed["task"], failed["repetition"], failed["arm"])
+    assert regraded["status"] == "completed" and regraded["passed"] and regraded["run_id"] == failed["run_id"] + "-r2"
+    assert regraded["cost_usd"] == pytest.approx(0.0105)  # counted from the saved transcripts
+    slots = {(l["task"], l["repetition"], l["arm"]) for l in lines if l["status"] != "infra_error"}
+    assert len(slots) == 6 and len(lines) == 7
+    denv["log"].unlink()
+    assert effect_run(repo, record="resume", stub=stub) == 0
+    assert docker_calls(denv) == [] and len(result_lines(repo["root"], "resume")) == 7  # nothing left to do
+
+
+@needs_node
+def test_regrade_starts_no_agent(tmp_path, repo, denv, monkeypatch, capsys):
+    stub = stub_agent(tmp_path)
+    real_grade = er_run.Runner._grade
+    monkeypatch.setattr(er_run.Runner, "_grade", lambda *a: (_ for _ in ()).throw(er_run.GradingError("checks broke")))
+    assert effect_run(repo, stub=stub) == 1
+    assert [l["status"] for l in result_lines(repo["root"])] == ["infra_error"] * 4
+    monkeypatch.setattr(er_run.Runner, "_grade", real_grade)
+    denv["log"].unlink()
+    # No credential at all: grading needs none.
+    assert effect_run(repo, "--regrade", stub=stub, environ={"PATH": os.environ["PATH"]}) == 0
+    assert agent_execs(denv) == [] and not any("--env-file" in c for c in docker_calls(denv))
+    lines = result_lines(repo["root"])
+    assert [l["status"] for l in lines[4:]] == ["completed"] * 4 and all(l["passed"] for l in lines[4:])
+    assert "regrade done; 2 of 2 pairs complete" in capsys.readouterr().out
+
+
+def _fail_grading_once(monkeypatch) -> None:
+    real_grade = er_run.Runner._grade
+    calls = {"n": 0}
+
+    def grade(self, *args):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise er_run.GradingError("the hidden checks timed out on a busy host")
+        return real_grade(self, *args)
+
+    monkeypatch.setattr(er_run.Runner, "_grade", grade)
+
+
+@needs_node
+@pytest.mark.parametrize("cause", ["the agent committed", "the setup left work"])
+def test_an_unfaithful_regrade_is_not_made(tmp_path, repo, denv, monkeypatch, capsys, cause):
+    if cause == "the agent committed":
+        monkeypatch.setenv("STUB_AGENT_MODE", "commit")
+        expect = "the agent moved HEAD"
+    else:
+        task_file = repo["task_dir"] / "task.yaml"
+        task = yaml.safe_load(task_file.read_text())
+        task["environment"]["setup"] = ["echo built > build.log"]
+        task_file.write_text(yaml.safe_dump(task, sort_keys=False))
+        git(repo["root"], "commit", "-qam", "a setup that leaves a file")
+        expect = "the task's setup left the repository not clean (dirty)"
+    write_record(repo["root"], record_data(repo["v1"], repo["v2"], repetitions=1), "unfaithful")
+    stub = stub_agent(tmp_path)
+    _fail_grading_once(monkeypatch)
+    assert effect_run(repo, record="unfaithful", stub=stub) == 1
+    failed = next(l for l in result_lines(repo["root"], "unfaithful") if l["status"] == "infra_error")
+    capsys.readouterr()
+    denv["log"].unlink()
+    assert effect_run(repo, record="unfaithful", stub=stub) == 0
+    out = capsys.readouterr().out
+    assert f"{failed['run_id']} cannot be graded again from its saved files: {expect}" in out
+    assert "runs again with --retry-infra" in out
+    assert docker_calls(denv) == [] and len(result_lines(repo["root"], "unfaithful")) == 2  # no regrade line
+    assert effect_run(repo, "--regrade", record="unfaithful", stub=stub) == 0
+    assert docker_calls(denv) == []  # --regrade does not make it either
+    assert effect_run(repo, "--retry-infra", record="unfaithful", stub=stub) == 0
+    lines = result_lines(repo["root"], "unfaithful")
+    assert len(agent_execs(denv)) == 1  # the run is made again, with its agent
+    again = lines[-1]
+    assert (again["arm"], again["status"], again["passed"]) == (failed["arm"], "completed", True)
+    assert not any(l["status"] != "infra_error" and not l["passed"] for l in lines)  # no failure from a regrade
+
+
+@needs_node
+def test_a_regrade_that_fails_again_waits_for_retry_infra(tmp_path, repo, denv, monkeypatch, capsys):
+    write_record(repo["root"], record_data(repo["v1"], repo["v2"], repetitions=1), "twice")
+    stub = stub_agent(tmp_path)
+    real_grade = er_run.Runner._grade
+    _fail_grading_once(monkeypatch)
+    assert effect_run(repo, record="twice", stub=stub) == 1
+    monkeypatch.setattr(er_run.Runner, "_grade",
+                        lambda *a: (_ for _ in ()).throw(er_run.GradingError("still broken")))
+    assert effect_run(repo, "--regrade", record="twice", stub=stub) == 1  # the regrade fails as well
+    capsys.readouterr()
+    denv["log"].unlink()
+    assert effect_run(repo, "--regrade", record="twice", stub=stub) == 0
+    assert docker_calls(denv) == []  # not regraded a second time
+    assert "grading it again from the saved files failed as well" in capsys.readouterr().out
+    monkeypatch.setattr(er_run.Runner, "_grade", real_grade)
+    assert effect_run(repo, "--retry-infra", record="twice", stub=stub) == 0
+    lines = result_lines(repo["root"], "twice")
+    assert len(agent_execs(denv)) == 1 and lines[-1]["status"] == "completed" and lines[-1]["run_id"].endswith("-r3")
+
+
+@needs_node
+def test_an_interrupted_run_leaves_its_directory_to_itself(tmp_path, repo, denv, monkeypatch):
+    write_record(repo["root"], record_data(repo["v1"], repo["v2"], repetitions=1), "cut")
+    stub = stub_agent(tmp_path)
+    real_grade = er_run.Runner._grade
+
+    def interrupted(self, *args):
+        raise KeyboardInterrupt  # Ctrl-C during the hidden checks: transcripts saved, no line
+
+    monkeypatch.setattr(er_run.Runner, "_grade", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        effect_run(repo, record="cut", stub=stub)
+    monkeypatch.setattr(er_run.Runner, "_grade", real_grade)
+    assert result_lines(repo["root"], "cut") == []
+    assert effect_run(repo, record="cut", stub=stub) == 0
+    lines = result_lines(repo["root"], "cut")
+    first = next(l for l in lines if l["pair"] == 0 and l["run_id"].endswith("-r2"))
+    # Its usage is its own session's only, not the interrupted attempt's as well.
+    assert first["usage"][MODEL]["output"] == 200 and first["turns"] == 1
+
+
+@needs_node
+def test_a_missing_credential_variable_is_refused_before_any_line(tmp_path, repo, denv, capsys):
+    assert effect_run(repo, stub=stub_agent(tmp_path), environ={"PATH": os.environ["PATH"]}) == 2
+    assert "credential variable CLAUDE_CODE_OAUTH_TOKEN is not set" in capsys.readouterr().err
+    assert docker_calls(denv) == [] and result_lines(repo["root"]) == []
+
+
+@needs_node
+def test_a_model_that_used_no_tokens_is_not_priced(tmp_path, repo, denv, monkeypatch):
+    monkeypatch.setenv("STUB_AGENT_MODE", "synthetic")  # Claude Code's "<synthetic>" error message, no tokens
+    write_record(repo["root"], record_data(repo["v1"], repo["v2"], repetitions=1), "synthetic")
+    assert effect_run(repo, record="synthetic", stub=stub_agent(tmp_path)) == 0
+    assert {model for line in result_lines(repo["root"], "synthetic") for model in line["usage"]} == {MODEL}
+
+
+@needs_node
+def test_the_ceiling_stops_a_run(tmp_path, repo, denv, monkeypatch, capsys):
+    write_record(repo["root"], record_data(repo["v1"], repo["v2"], budget={"ceiling_usd": 1}), "capped")
+    monkeypatch.setenv("STUB_AGENT_MODE", "expensive")  # 2 million output tokens: USD 40 in one run
+    assert effect_run(repo, record="capped", stub=stub_agent(tmp_path)) == 3
+    out = capsys.readouterr().out
+    assert "ceiling reached after 0 of 2 pairs" in out
+    assert len(result_lines(repo["root"], "capped")) == 1 and len(agent_execs(denv)) == 1
+
+
+@needs_node
+def test_an_estimate_above_the_ceiling_is_refused(tmp_path, repo, denv, capsys):
+    write_record(repo["root"], record_data(repo["v1"], repo["v2"], budget={"ceiling_usd": 0.01}), "too-dear")
+    assert effect_run(repo, record="too-dear", stub=stub_agent(tmp_path)) == 2
+    captured = capsys.readouterr()
+    assert "estimate USD 0.04 of ceiling USD 0.01" in captured.out
+    assert "is above the ceiling USD 0.01" in captured.err and docker_calls(denv) == []
+
+
+@needs_node
+def test_a_model_without_a_price_is_refused(tmp_path, repo, denv, capsys):
+    data = record_data(repo["v1"], repo["v2"])
+    data["agent"]["model"] = "claude-unpriced-1"
+    write_record(repo["root"], data, "unpriced")
+    assert effect_run(repo, record="unpriced", stub=stub_agent(tmp_path)) == 2
+    assert "model claude-unpriced-1 has no price" in capsys.readouterr().err and docker_calls(denv) == []
+
+
+@needs_node
+def test_an_uncommitted_record_is_refused(tmp_path, repo, denv, capsys):
+    record = repo["bench"] / "effect" / "changes" / RECORD / "record.yaml"
+    record.write_text(record.read_text().replace("repetitions: 2", "repetitions: 3"))
+    assert effect_run(repo, stub=stub_agent(tmp_path)) == 2
+    err = capsys.readouterr().err
+    assert f"record {RECORD} is not committed as it is" in err and "record.yaml has uncommitted changes" in err
+    git(repo["root"], "checkout", "-q", "--", ".")
+    (repo["task_dir"] / "notes.txt").write_text("not committed\n")
+    assert effect_run(repo, stub=stub_agent(tmp_path)) == 2
+    assert f"task {TASK} has files that are not committed as they are" in capsys.readouterr().err
+    assert docker_calls(denv) == []
+
+
+@needs_node
+def test_a_record_edited_after_its_first_run_is_refused(tmp_path, repo, denv, capsys):
+    stub = stub_agent(tmp_path)
+    assert effect_run(repo, stub=stub) == 0
+    before = len(result_lines(repo["root"]))
+    record = repo["bench"] / "effect" / "changes" / RECORD / "record.yaml"
+    record.write_text(record.read_text().replace("repetitions: 2", "repetitions: 3"))
+    git(repo["root"], "commit", "-qam", "more repetitions after looking")
+    denv["log"].unlink()
+    assert effect_run(repo, stub=stub) == 2
+    assert "cannot change after its first run" in capsys.readouterr().err
+    assert docker_calls(denv) == [] and len(result_lines(repo["root"])) == before
+
+
+@needs_node
+def test_the_prompt_and_tasks_cannot_change_after_the_first_run(tmp_path, repo, denv, capsys):
+    stub = stub_agent(tmp_path)
+    assert effect_run(repo, stub=stub) == 0
+    prompt = repo["bench"] / "effect" / "changes" / RECORD / "prompt.md"
+    prompt.write_text(prompt.read_text() + "Be quick.\n")
+    git(repo["root"], "commit", "-qam", "a different prompt")
+    assert effect_run(repo, stub=stub) == 2
+    assert "the prompt, patches and task files now give" in capsys.readouterr().err
+    git(repo["root"], "revert", "--no-edit", "HEAD")
+    issue = repo["task_dir"] / "issue.md"
+    issue.write_text(issue.read_text() + "Also check keep.txt.\n")
+    git(repo["root"], "commit", "-qam", "a different issue")
+    assert effect_run(repo, stub=stub) == 2
+    assert "inputs digest" in capsys.readouterr().err
+
+
+@needs_node
+def test_a_changed_layer_digest_is_refused(tmp_path, repo, denv, capsys):
+    stub = stub_agent(tmp_path)
+    assert effect_run(repo, stub=stub) == 0
+    path = repo["bench"] / "effect" / "changes" / RECORD / "results.jsonl"
+    rows = [json.loads(x) for x in path.read_text().splitlines()]
+    for row in rows:
+        if row["arm"] == "after":
+            row["layer_digest"] = "f" * 64  # as if the after layer had been built from other files
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    denv["log"].unlink()
+    assert effect_run(repo, stub=stub) == 2
+    err = capsys.readouterr().err
+    assert f"the after layer of task {TASK} now has digest" in err and "f" * 64 in err
+    assert docker_calls(denv) == []
+
+
+@needs_node
+def test_a_credential_directory_is_refused(tmp_path, repo, denv, capsys):
+    login = tmp_path / "login"
+    login.mkdir()
+    (login / ".credentials.json").write_text('{"claudeAiOauth": {"accessToken": "tok-never-read-0123"}}')
+    login.chmod(0)  # reading anything here would fail loudly
+    try:
+        data = record_data(repo["v1"], repo["v2"])
+        data["agent"]["credentials"] = {"dir": str(login)}
+        write_record(repo["root"], data, "login-dir")
+        assert effect_run(repo, record="login-dir", stub=stub_agent(tmp_path)) == 2
+    finally:
+        login.chmod(0o700)
+    assert "a credential directory is refused" in capsys.readouterr().err
+    assert docker_calls(denv) == []
+
+
+@needs_node
+def test_the_token_never_leaves_the_environment_file(tmp_path, repo, denv, monkeypatch, capsys):
+    monkeypatch.setenv("STUB_AGENT_MODE", "echo-env")  # into its transcript, its output and a file in the repo
+    assert effect_run(repo, stub=stub_agent(tmp_path)) == 0
+    captured = capsys.readouterr()
+    assert SECRET not in captured.out + captured.err
+    assert SECRET not in denv["log"].read_text()  # no docker argument
+    assert SECRET not in run_tree(repo)  # result lines, logs, diffs, agent output and transcripts
+    assert "[REDACTED]" in run_tree(repo)  # the stub did echo it, and it was redacted
+    assert all(saw["key_present"] for saw in agent_saw(denv))
+    entries = [json.loads(x) for x in denv["log"].read_text().splitlines()]
+    with_env = [e for e in entries if "--env-file" in e["argv"]]
+    assert len(with_env) == 4 and all("../bench/agent.sh" in e["argv"][-1] for e in with_env)
+    assert {e["env_file_mode"] for e in with_env} == {"0o600"}
+    env_file = Path(with_env[0]["argv"][with_env[0]["argv"].index("--env-file") + 1])
+    assert not env_file.exists() and not env_file.parent.exists()
+    assert all(SECRET not in json.dumps(line) for line in result_lines(repo["root"]))
+
+
+@needs_node
+def test_infra_errors_are_run_again_only_on_request(tmp_path, repo, denv, monkeypatch):
+    stub = stub_agent(tmp_path)
+    monkeypatch.setenv("STUB_DOCKER_FAIL", "run")
+    assert effect_run(repo, stub=stub) == 1
+    assert [l["status"] for l in result_lines(repo["root"])] == ["infra_error"] * 4
+    monkeypatch.delenv("STUB_DOCKER_FAIL")
+    denv["log"].unlink()
+    assert effect_run(repo, stub=stub) == 0
+    assert agent_execs(denv) == []  # an infra_error line is recorded
+    assert effect_run(repo, "--retry-infra", stub=stub) == 0
+    lines = result_lines(repo["root"])
+    assert len(agent_execs(denv)) == 4 and [l["status"] for l in lines[4:]] == ["completed"] * 4
+    assert all(l["run_id"].endswith("-r2") for l in lines[4:])
+
+
+ISOLATED = """
+import sys
+from nogg_bench import cli
+status = cli.main(sys.argv[1:])
+bad = [p for p in sys.path if p.rstrip('/').endswith(('/scripts', '/scripts/lib'))]
+loaded = sorted(n for n, m in sys.modules.items()
+                if getattr(m, '__file__', None) and '/scripts/' in m.__file__ and 'site-packages' not in m.__file__)
+print('ISOLATION', status, bad, loaded)
+"""
+
+
+@needs_node
+def test_the_effect_path_loads_no_nogging_module(tmp_path, repo, denv):
+    env = {**os.environ, "CLAUDE_CODE_OAUTH_TOKEN": SECRET}
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", ISOLATED, "effect", "run", "--change", RECORD, "--bench-dir", str(repo["bench"]),
+         "--agent-stub", str(stub_agent(tmp_path))],
+        capture_output=True, text=True, cwd=tmp_path, env=env, timeout=600,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines()[-1] == "ISOLATION 0 [] []"
+    assert len(result_lines(repo["root"])) == 4 and not denv["tmux"].exists()
+
+
+# ===================================================================== large
+
+
+@pytest.mark.skipif(os.environ.get("NOGG_BENCH_DOCKER") != "1", reason="needs NOGG_BENCH_DOCKER=1 and a real Docker")
+def test_one_stub_pair_on_the_example_task_in_a_real_container(tmp_path):
+    """The example record on the example effect task, one pair, real containers, a stub agent."""
+    from effect_fixtures import STUB_AGENT
+
+    clone = tmp_path / "nogging"
+    subprocess.run(["git", "clone", "--quiet", "--shared", str(BENCH.parent), str(clone)], check=True)
+    subprocess.run(["git", "-C", str(clone), "fetch", "--quiet", "--tags", str(BENCH.parent)], check=True)
+    record = clone / "bench" / "effect" / "changes" / "example-stub" / "record.yaml"
+    data = yaml.safe_load(record.read_text())
+    data["repetitions"] = 1
+    # Both arms at this checkout, which ships nogging-debugging; the example's v3.69.0 does not.
+    head = git(clone, "rev-parse", "HEAD").strip()
+    git(clone, "tag", "bench-large-test", head)
+    for side in ("before", "after"):
+        data[side].update(ref="bench-large-test", commit=head)
+    record.write_text(yaml.safe_dump(data, sort_keys=False))
+    for key, value in (("user.email", "t@example.invalid"), ("user.name", "t"), ("commit.gpgsign", "false")):
+        git(clone, "config", key, value)
+    git(clone, "commit", "-qam", "one pair")
+    stub = tmp_path / "stub-claude"
+    stub.write_text(STUB_AGENT)
+    stub.chmod(0o755)
+    args = cli.build_parser().parse_args(["effect", "run", "--change", "example-stub", "--bench-dir",
+                                          str(clone / "bench"), "--agent-stub", str(stub)])
+    status = er_run.command(args, environ={**os.environ, "CLAUDE_CODE_OAUTH_TOKEN": SECRET})
+    lines = result_lines(clone, "example-stub")
+    assert status == 0, lines
+    assert len(lines) == 2 and all(check_effect_result(line) == [] for line in lines)
+    assert all(line["stub"] and line["status"] == "completed" for line in lines)
+    assert SECRET not in run_tree({"bench": clone / "bench"}, "example-stub")
+
