@@ -1811,6 +1811,24 @@ def materialize_create(kind, fields):
         raise ToolError(f"bd create gave no Bead ID for {fields['title'].split(':', 1)[0]} (output: {bead[:80]!r})")
     return bead
 
+def materialize_update(task, bead, diff, epic=None):
+    """One `bd update` bringing the plan-owned fields in `diff` (`owned_differences`) and the
+    parent into an open Bead; one line names the fields. Notes, status and the rest stay."""
+    args = [CFG["beads_command"], "update", bead]
+    for name, plan_key, _bead_key in _PLAN_RECORDS.OWNED_FIELDS:
+        if name in diff:
+            args.append(f"--{plan_key.replace('_', '-')}={diff[name]}")
+    add, remove = diff.get("labels", ([], []))
+    for label in add:
+        args += ["--add-label", label]
+    for label in remove:
+        args += ["--remove-label", label]
+    if epic:
+        args += ["--parent", epic]
+    run(*args)
+    names = [name for name in diff] + (["parent"] if epic else [])
+    print(f"{task}: {bead} updated: {', '.join(names)}")
+
 def materialize_parent(task, bead, epic):
     """Make `bead` a child of the change epic; its ID and labels stay as they are."""
     run(CFG["beads_command"], "update", bead, "--parent", epic)
@@ -1831,11 +1849,16 @@ def blocking_targets(issue):
 
 def materialize(change):
     tasks, issues, diagnostics, _warnings = mapping_audit()
+    selected = [(task, info) for task, info in tasks.items()
+                if info["change"] == change and not info.get("archived")]
+    # The open Bead of a task that left the plan is reported below and left alone (Decision 8),
+    # so its `missing-task` defect does not refuse the change; `validate` still reports it.
+    orphans = _PLAN_RECORDS.orphan_beads(issues, change, set(tasks))
+    orphan_ids = {bead for bead, _task in orphans}
+    diagnostics = [d for d in diagnostics if not (d.code == "missing-task" and d.bead_ids and set(d.bead_ids) <= orphan_ids)]
     scoped_mapping_gate(diagnostics, target=change)
     for diagnostic in diagnostics:
         print(f"materialize: unrelated mapping defect skipped: {diagnostic.message}", file=sys.stderr)
-    selected = [(task, info) for task, info in tasks.items()
-                if info["change"] == change and not info.get("archived")]
     if not selected: raise RuntimeError(f"no tasks found for change {change}")
     # Refuse a new task that demands the full suite before the first `bd create`.
     refusals, _notes = task_format_findings(issues, only_changes={change})
@@ -1860,9 +1883,14 @@ def materialize(change):
     planned = [task for task, _ in selected]
     created = [task for task in planned if task in existing]
     to_create = [task for task in planned if task not in existing]
-    # A change materialized before epics existed gets its epic from the reconciliation of
-    # TASK-BOS-003; here an epic is created only together with a new task Bead.
-    epic_planned = epic_id is not None or bool(to_create)
+    # What an existing Bead that is not closed still lacks (Decision 8): the plan-owned fields
+    # that differ, and the epic as its parent when it has none. A closed Bead is never changed.
+    diffs = {task: _PLAN_RECORDS.owned_differences(existing[task], plan[task][0])
+             for task in planned if task in existing}
+    unparented = [task for task in planned if task in existing
+                  and existing[task].get("status") != "closed" and not existing[task].get("parent")]
+    # A change materialized before epics existed gets its epic when one of its open Beads needs it.
+    epic_planned = epic_id is not None or bool(to_create) or bool(unparented)
     journal = data_dir(STATE) / f"materialize-{change}.json"
     started = now()
     def write_journal():
@@ -1871,8 +1899,9 @@ def materialize(change):
              "tasks_planned": planned, "tasks_created": sorted(created)},
             indent=2, sort_keys=True) + "\n")
     # The `blocks` edges each Bead that is not closed still lacks; a new Bead lacks all of its own.
+    # An edge it has that the plan does not name is reported and kept.
     bead_of = {task: str(issue_id(issue)) for task, issue in existing.items()}
-    edges = []
+    edges, extra = [], []
     for task in planned:
         issue = existing.get(task)
         if issue is not None and issue.get("status") == "closed":
@@ -1882,31 +1911,36 @@ def materialize(change):
             print(f"materialize: {bead_of[task]} has unreadable dependency records; its edges are left as they are",
                   file=sys.stderr)
             continue
+        named = set()
         for kind, target in plan[task][1]:
             blocker = (bead_of.get(target) if kind == "task" else target)
+            if blocker is not None:
+                named.add(blocker)
             if blocker is None or blocker not in have:
                 edges.append((task, kind, target))
-    # An open task Bead without a parent gets the epic: a run interrupted between a create
-    # and its parent update leaves one (the full reconcile is TASK-BOS-003).
-    unparented = [task for task in planned if task in existing
-                  and existing[task].get("status") != "closed" and not existing[task].get("parent")]
-    if not (epic_id or to_create):
-        unparented = []
-    if not to_create and not edges and not unparented:
+        extra += [(task, bead_of[task], blocker) for blocker in sorted(have - named)]
+    def report_kept():
+        for task, bead, blocker in extra:
+            print(f"{task}: {bead} is blocked by {blocker}, which the plan does not name; kept")
+        for bead, task in orphans:
+            print(f"orphan: {bead} maps {task}, which is no longer in the plan; left as it is")
+    pending = {task: diff for task, diff in diffs.items() if diff}
+    if not to_create and not edges and not unparented and not pending:
         for task in planned:
             print(f"already materialized {task}")
+        report_kept()
         journal.unlink(missing_ok=True)   # a crashed run's journal: nothing is left to do
         return
     write_journal()
-    if epic_id is None and to_create:
+    if epic_id is None and epic_planned:
         epic_id = materialize_create("epic", epic_fields)
         write_journal()
         print(f"created epic {epic_id} for {change}")
     for task in planned:
         if task in existing:
             print(f"already materialized {task}")
-            if task in unparented:
-                materialize_parent(task, bead_of[task], epic_id)
+            if pending.get(task) or task in unparented:
+                materialize_update(task, bead_of[task], pending.get(task, {}), epic_id if task in unparented else None)
             continue
         bead_of[task] = materialize_create("task", plan[task][0])
         # The task counts as created only once it is the epic's child.
@@ -1918,6 +1952,7 @@ def materialize(change):
         blocker = bead_of[target] if kind == "task" else target
         run(CFG["beads_command"], "dep", "add", bead_of[task], blocker, "--type", "blocks")
         print(f"{task}: {bead_of[task]} is blocked by {blocker}")
+    report_kept()
     journal.unlink(missing_ok=True)
 def commit_refs(issue):
     """Implementation commit references for a closed Bead, determined without a

@@ -236,12 +236,33 @@ starts from `bd show <id>`:
 
 An epic is not work: it satisfies no task, archive readiness ignores it, and it blocks only
 through edges someone adds. Two epics for one change, or an epic with a task label, is a
-mapping defect that names the Beads, and `materialize` refuses that change. A second run
-creates nothing for a task or an epic that already has a Bead, open or closed, and gives an
-open task Bead without a parent (a run stopped between its create and the update) the epic. A change
-materialized before epics existed keeps its Beads as they are until a new task is added; the
-epic is then created, and the new Bead and the change's open Beads without a parent become its
-children.
+mapping defect that names the Beads, and `materialize` refuses that change.
+
+**Change the plan, not the Bead.** Running `materialize <change>` again reconciles a changed
+plan into the Beads that are not closed. The plan owns the title, description, acceptance
+criteria, spec id and design of a task Bead, its `tier:` and `security` labels, and its parent;
+people own status, assignee, priority, notes, every other label and every edge the plan does not
+name. For each open Bead whose owned fields differ from the plan, one `bd update` brings them
+in and one line names them:
+
+```text
+TASK-ABC-001: SPEC-xyz updated: description, acceptance
+```
+
+The same run adds a `Depends on:` edge an open Bead still lacks, gives an open Bead without a
+parent the epic (creating the epic first for a change materialized before epics existed; its
+closed Beads are not touched), and only reports what it leaves alone:
+
+```text
+TASK-ABC-002: SPEC-xyz is blocked by SPEC-hand, which the plan does not name; kept
+orphan: SPEC-gone maps TASK-ABC-009, which is no longer in the plan; left as it is
+```
+
+A hand edit of a field the plan owns is overwritten by the next run, so edit `tasks.md` and run
+`materialize` instead. A closed Bead is never changed, a field the plan leaves empty is never
+cleared, an edge is never removed and an orphan stays until someone closes it. A run that finds
+nothing to change makes no tracker write. A second run still creates nothing for a task or an
+epic that already has a Bead, open or closed.
 
 Task text describes behaviour and how it is checked, not the code that will
 carry it. When the ceremony mode is not `always-full` (see
