@@ -1987,7 +1987,16 @@ def commit_refs(issue):
 def closure_event_key(issue):
     """Stable per-closure marker: `closed_at`, falling back to `updated_at`."""
     stamp = issue.get("closed_at") or issue.get("updated_at") or "closed"
-    return f"<!-- nogg:{issue_id(issue)}:{stamp} -->"
+    return f"<!-- nogg:{log_token(issue_id(issue))}:{log_token(stamp)} -->"
+def log_token(value):
+    """A Bead ID or timestamp as the tracker gave it, cut to the characters either may hold: a
+    value that is agent- or tracker-written text can then never break a line, forge a key
+    or carry a control character into the log or the terminal."""
+    return re.sub(r"[^A-Za-z0-9_.:+\-]", "", str(value))
+def terminal_text(value, limit=80):
+    """Text of unknown origin for one line of the terminal: hidden characters replaced, cut."""
+    text = _lib_import("hidden_chars").clean(str(value), replace="?")
+    return text if len(text) <= limit else text[:limit - 1] + "…"
 # --- Bead note privacy filter (TASK-CCW-001, GitHub #382 point 3) ----------
 # `sync` copies a closed Bead's note into a tracked execution-log.md, which a
 # public repository publishes. The note goes through this filter first. It is
@@ -2123,6 +2132,9 @@ def filter_note(text):
     try:
         signals = _note_signals()
         clean = _NOTE_CONTROL_RE.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
+        # Format and separator characters (bidi overrides, zero-width marks, U+2028) are dropped
+        # before the rules run, so none can hide a value from them or reorder the shown text.
+        clean = _lib_import("hidden_chars").clean(clean, keep_newline=True, keep_tab=True)
         clean = _note_scrub(clean, signals)
         # Verified when a second pass changes nothing: what is left matches no rule.
         unsafe = _note_scrub(clean, signals) != clean
@@ -2148,8 +2160,9 @@ def execution_log_entry(issue, task):
     stderr line name only the Bead and a fixed reason, never the note, which
     stays unchanged in Beads.
     """
-    bid = issue_id(issue)
-    closed_at = issue.get("closed_at") or issue.get("updated_at") or "unknown"
+    bid = log_token(issue_id(issue))
+    closed_at = log_token(issue.get("closed_at") or issue.get("updated_at") or "unknown")
+    task = log_token(task)
     lines = [closure_event_key(issue),
              f"- {now()} — {bid} closed for {task} (Bead closed at {closed_at})."]
     refs = commit_refs(issue)
@@ -2161,7 +2174,7 @@ def execution_log_entry(issue, task):
             safe = filter_note(note)
         except NotePrivacyError as exc:
             shown = re.sub(r"[^\w.-]", "", str(bid))
-            print(f"sync: withheld the note of {shown}: {exc}", file=sys.stderr)
+            print(f"archive-record: withheld the note of {shown}: {exc}", file=sys.stderr)
             lines.append(f"  - Bead note: withheld ({exc}); it stays in Bead {shown}")
         else:
             lines.append("  - Bead note:")
@@ -2169,21 +2182,126 @@ def execution_log_entry(issue, task):
     else:
         lines.append("  - Bead note: (none recorded)")
     return "\n".join(lines) + "\n"
-def append_execution_log_entry(change, issue, task):
-    """Append the closed Bead's entry to `openspec/changes/<change>/execution-log.md`
-    unless its closure key is already a whole line there; return the log path when it
-    changed, else None. A whole line, never a substring: older evidence may quote a key.
-
-    `sync` wrote the log this way until beads-owned-status (Decision 2); no command
-    calls it while a change is live. It stays for the archive record (TASK-BOS-004).
-    """
-    log = ROOT / "openspec/changes" / change / "execution-log.md"
-    log.parent.mkdir(parents=True, exist_ok=True)
-    current = log.read_text() if log.exists() else "# Execution log\n"
-    if closure_event_key(issue) in current.splitlines():
-        return None
-    log.write_text(current + "\n" + execution_log_entry(issue, task))
-    return log
+ARCHIVE_RECORD_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+def archive_record_name_refusal(change):
+    """Why `change` cannot name a change directory, or None. Checked before any path is built."""
+    if not isinstance(change, str) or not ARCHIVE_RECORD_NAME_RE.fullmatch(change) or change == "archive":
+        return "is not a valid change name"
+    return None
+def archive_record_entries(rows, by_task, log_text):
+    """`[(task, entry)]` for the rows whose Bead has no entry in `log_text` yet, in the order of
+    `rows` (the order of tasks.md). A closure key counts as written only as a whole line: older
+    evidence may quote one. Each entry went through the privacy filter in `execution_log_entry`."""
+    written = set(log_text.splitlines())
+    return [(task, execution_log_entry(by_task[task], task)) for task, _title in rows
+            if closure_event_key(by_task[task]) not in written]
+def _archive_record_regular(path, what, missing_ok=False):
+    """Refuse a link or a non-regular file where the record writes; true when `path` exists."""
+    try:
+        mode = os.lstat(path).st_mode
+    except FileNotFoundError:
+        if missing_ok:
+            return False
+        raise RuntimeError(f"archive-record: refused: {what} does not exist; nothing was written") from None
+    if stat_module.S_ISLNK(mode) or not stat_module.S_ISREG(mode):
+        raise RuntimeError(f"archive-record: refused: {what} is a link or not a regular file; nothing was written")
+    return True
+def _archive_record_write(path, data):
+    """Replace `path` with `data` through a new file beside it, never through a link."""
+    mode = stat_module.S_IMODE(os.lstat(path).st_mode) if os.path.lexists(path) else 0o644
+    tmp = path.with_name(f".{path.name}.archive-record-{os.getpid()}")
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp, path)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            tmp.unlink()
+def archive_record(change):
+    """`nogg archive-record <change>` (beads-owned-status, Decisions 4 and 5): the planning lock's
+    owner writes a ready change's Git record from Beads: one execution-log entry per mapped Bead in
+    task order, through the privacy filter, none repeated, and every mapped row ticked. It refuses
+    anyone but the planning lock's owner (the commit guard's own admission), a change that is not
+    live and one the completion check `doctor` uses does not report ready, and checks everything
+    before it writes. It stages and commits nothing; a second run changes nothing."""
+    reason = archive_record_name_refusal(change)
+    if reason:
+        raise RuntimeError(f"archive-record: refused: {terminal_text(change, 40)!r} {reason}; nothing was written")
+    try:
+        denied = _planning_writer_refusal(ROOT)
+    except (RuntimeError, OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError, TaskTickRefusal) as exc:
+        denied = f"cannot be verified here ({terminal_text(exc, 120)})"
+    if denied:
+        raise RuntimeError("archive-record: refused: only the planning lock's owner writes the record; this caller "
+                           f"{denied}; nothing was written")
+    folder = ROOT / "openspec/changes" / change
+    for part in (ROOT / "openspec", ROOT / "openspec/changes", folder):
+        if os.path.islink(part) or not part.is_dir():
+            raise RuntimeError(f"archive-record: refused: {change} is not a live change under openspec/changes/"
+                               "; nothing was written")
+    tasks_path, log_path = folder / "tasks.md", folder / "execution-log.md"
+    _archive_record_regular(tasks_path, "tasks.md")
+    has_log = _archive_record_regular(log_path, "execution-log.md", missing_ok=True)
+    try:
+        tasks, issues, diagnostics, _warnings = mapping_audit(with_warnings=False)
+        scoped_mapping_gate(diagnostics, target=change)
+    except AuditError as exc:
+        raise RuntimeError(f"archive-record: refused: the mapping is not sound ({exc}); nothing was written") from None
+    completion = change_completion(change, tasks, issues)
+    if not completion.complete:
+        open_beads = []
+        for issue in issues:
+            classified = classify_mapping(issue)
+            if classified.kind == "mapped" and classified.change == change and issue.get("status") != "closed":
+                open_beads.append(f"{terminal_text(issue_id(issue), 40)} ({terminal_text(issue.get('status'), 20)})")
+        open_beads += [f"{terminal_text(b, 40)} (blocking)" for b in completion.blocking_ids if b not in open_beads]
+        raise RuntimeError(f"archive-record: refused: {change} is not ready to archive"
+                           + (f"; open: {', '.join(open_beads[:20])}" if open_beads else f" ({completion.reason})")
+                           + "; nothing was written")
+    data = tasks_path.read_bytes()
+    rows = _PLAN_RECORDS.task_rows(data.decode("utf-8", "replace"))
+    by_task, epics = {}, []
+    for issue in issues:
+        classified = classify_mapping(issue)
+        if classified.change != change:
+            continue
+        if classified.kind == "mapped":
+            by_task[classified.task] = issue
+        elif classified.kind == "epic":
+            epics.append(terminal_text(issue_id(issue), 40))
+    ticks = 0
+    for task, _title in rows:
+        state, ticked = tick_task_bytes(data, task)
+        if state in ("missing", "duplicate"):
+            raise RuntimeError(f"archive-record: refused: {task} has {'no row' if state == 'missing' else 'more than one row'}"
+                               " in tasks.md; nothing was written")
+        if state == "unticked":
+            data, ticks = ticked, ticks + 1
+    try:
+        current = log_path.read_text(encoding="utf-8") if has_log else "# Execution log\n"
+    except UnicodeDecodeError:
+        raise RuntimeError("archive-record: refused: execution-log.md is not valid UTF-8; nothing was written") from None
+    entries = archive_record_entries(rows, by_task, current)
+    if entries:
+        current = current if current.endswith("\n") else current + "\n"
+        _archive_record_write(log_path, (current + "".join("\n" + entry for _task, entry in entries)).encode())
+    if ticks:
+        _archive_record_write(tasks_path, data)
+    if not entries and not ticks:
+        print(f"archive-record: no-op: the record of {change} is complete; nothing was written")
+    else:
+        print(f"archive-record: wrote the record of {change}: {len(entries)} execution-log "
+              f"entr{'y' if len(entries) == 1 else 'ies'}, {ticks} row{'' if ticks == 1 else 's'} ticked; "
+              "nothing is staged or committed")
+    close = f"bd close {epics[0]}" if len(epics) == 1 else "bd close <epic>  (the change's epic Bead; none was found by label)"
+    print(f"Next steps, in this planning session:\n"
+          f"  1. review the record: git diff -- openspec/changes/{change}\n"
+          f"  2. openspec archive {change}   (every row is ticked, so it asks no incomplete-task question; "
+          "a change with spec updates still asks to confirm them)\n"
+          f"  3. ./scripts/nogg validate {change}\n"
+          f"  4. commit the result as the `planning` writer\n"
+          f"  5. {close}")
 FAILURE_RECORD = STATE / "sync-failure.json"
 def classify_failure(exc):
     """Mechanical classification by exception type/source.
@@ -13982,6 +14100,8 @@ def main():
     e.add_argument("--owner", metavar="LABEL",
         help="restate a terminal owner's label to end its lock from another checkout")
     m = sub.add_parser("materialize"); m.add_argument("change")
+    ar = sub.add_parser("archive-record", help="the planning lock's owner writes a ready change's execution log and ticks its rows from Beads")
+    ar.add_argument("change")
     td = sub.add_parser("task-done",
         help="check a closed Bead's completion; status lives in Beads, nothing is ticked (Lead close protocol)")
     td.add_argument("bead_id")
@@ -14287,6 +14407,7 @@ def main():
         release_planning_lock(args.force, owner_label=args.owner)
         print("planning session lock released; openspec write boundary closed")
     elif args.command == "materialize": materialize(args.change)
+    elif args.command == "archive-record": archive_record(args.change)
     elif args.command == "task-done": task_done(args.bead_id)
     elif args.command == "task-tick-check": task_tick_check(ROOT, CFG)
     elif args.command == "writer-check": writer_check(ROOT, CFG, args.writer)

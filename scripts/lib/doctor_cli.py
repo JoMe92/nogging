@@ -25,6 +25,16 @@ import uuid
 from pathlib import Path
 
 
+def archive_ready_note(change):
+    """The NOTE for a change whose every mapped Bead is closed. It names the next command, which
+    only the planning lock's owner can run (beads-owned-status, Decision 5). The change name is
+    a directory name, so it is quoted as one shell word and holds no control character."""
+    from task_tick import shell_quote
+    name = shell_quote(change)
+    return (f"change ready to archive: {name} (every mapped Bead is closed); next, in the planning "
+            f"session: `nogg archive-record {name}`")
+
+
 def codex_sandbox_argv(h, policy, extra=()):
     """`codex sandbox` argv carrying the resolved trusted-level session policy."""
     net = "true" if policy["network_access"] else "false"
@@ -1036,7 +1046,7 @@ def doctor(h, audit=False, with_recover=False, with_sandbox=False, refuse_task_f
     # doctor's exit code. `/plan`'s archive step (TASK-TCC-004) is what
     # actually archives a change; doctor only surfaces readiness.
     for change in h.archive_ready_changes(tasks, issues):
-        notes.append(f"change ready to archive: {change} (every mapped Bead is closed)")
+        notes.append(archive_ready_note(change))
     # Task sizing is advisory: an undersized, oversized or unestimated open task is a NOTE
     # (a malformed task_sizing a WARN, above); neither changes the exit code.
     try:

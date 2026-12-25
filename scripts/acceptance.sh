@@ -15,9 +15,10 @@
 # materializes, ends the planning session and integrates the planning branch,
 # then on a change branch simulates the closure of the first task's Bead, runs
 # task-done and sync twice and checks that no plan file changed and no commit was
-# made (task status lives in Beads), runs doctor/audit, and tears the repo down.
+# made (task status lives in Beads), writes the archive record from a second planning
+# checkout (once, then a no-op), runs doctor/audit, and tears the repo down.
 #
-# Covered [M] runbook steps: 1 2 3 5 7 8 9 11 12 13 15 16.
+# Covered [M] runbook steps: 1 2 3 5 7 8 9 11 12 13 13a 13b 15 16.
 # The [A] steps (4 real-npx install, 6 authoring, 10 delegation, 14 discovery
 # review, 17 report, 18 sign-off) are the human remainder recorded in the report.
 set -euo pipefail
@@ -321,6 +322,82 @@ else
 fi
 
 # ===========================================================================
+# 13a [M] — the archive record is written once, by the planning lock's owner
+# ===========================================================================
+step "[M] step 13a: the archive record is written from Beads by the planning lock's owner"
+# Without the planning lock the command refuses and writes nothing.
+if ( cd "$target" && "$sf" archive-record acceptance-example ) >"$work/record-refused.out" 2>&1; then
+  die "step 13a: archive-record ran without the planning lock"
+else
+  grep -q 'archive-record: refused' "$work/record-refused.out" \
+    || die "step 13a: the refusal does not say archive-record refused"
+  [[ -z "$(git -C "$target" status --porcelain -- "$example")" ]] \
+    || die "step 13a: a refused archive-record changed the example change"
+fi
+# Close the second task's Bead, then open a planning checkout for the record.
+if [[ $mechanical -eq 1 ]]; then
+  cat >"$BD_FIXTURE" <<JSON
+[
+  {"id": "SPEC-acc1", "status": "open", "issue_type": "epic",
+   "labels": ["openspec:change:acceptance-example", "openspec:epic"]},
+  {"id": "SPEC-ax1", "status": "closed",
+   "closed_at": "$closed_at", "updated_at": "$closed_at",
+   "notes": "acceptance stub: TASK-ACCEPTX-001 echo-note helper done",
+   "labels": ["openspec:change:acceptance-example", "openspec:task:TASK-ACCEPTX-001"]},
+  {"id": "SPEC-ax2", "status": "closed",
+   "closed_at": "$closed_at", "updated_at": "$closed_at",
+   "notes": "acceptance stub: TASK-ACCEPTX-002 done",
+   "labels": ["openspec:change:acceptance-example", "openspec:task:TASK-ACCEPTX-002"]}
+]
+JSON
+else
+  second=$(cd "$target" && bd list --json --limit 0 2>/dev/null \
+    | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s||"[]");const a=j.issues||j;const m=a.find(i=>(i.labels||[]).includes("openspec:task:TASK-ACCEPTX-002"));process.stdout.write(m?(m.id||""):"")})')
+  [[ -n "$second" ]] || die "step 13a: could not find the Bead for TASK-ACCEPTX-002"
+  ( cd "$target" && bd update "$second" --claim >/dev/null 2>&1 && bd close "$second" >/dev/null 2>&1 ) \
+    || die "step 13a: could not close $second"
+fi
+plan2="$work/plan2"
+git -C "$target" worktree add -q -b plan/acceptance/archive "$plan2"
+psf2="$plan2/scripts/nogg"
+( cd "$plan2" && "$psf2" plan-begin --owner acceptance ) >"$work/plan-begin2.out" 2>&1 \
+  || { die "step 13a: plan-begin for the record exited non-zero"; cat "$work/plan-begin2.out"; }
+head2=$(git -C "$plan2" rev-parse HEAD)
+if ( cd "$plan2" && "$psf2" archive-record acceptance-example ) >"$work/record1.out" 2>&1; then
+  grep -q 'archive-record: wrote the record of acceptance-example' "$work/record1.out" \
+    || die "step 13a: archive-record did not report the record written"
+  grep -q 'openspec archive acceptance-example' "$work/record1.out" \
+    || die "step 13a: archive-record did not print the next steps"
+else
+  die "step 13a: archive-record exited non-zero"
+  cat "$work/record1.out"
+fi
+record_dir="$plan2/$example"
+[[ "$(grep -c '^- \[x\] ' "$record_dir/tasks.md" || true)" == "2" && "$(grep -c '^- \[ \] ' "$record_dir/tasks.md" || true)" == "0" ]] \
+  || die "step 13a: not every example task row is ticked"
+[[ "$(grep -c '^<!-- nogg:' "$record_dir/execution-log.md" || true)" == "2" ]] \
+  || die "step 13a: the execution log does not hold one entry per Bead"
+[[ -z "$(git -C "$plan2" diff --cached --name-only)" ]] || die "step 13a: archive-record staged something"
+[[ "$(git -C "$plan2" rev-parse HEAD)" == "$head2" ]] || die "step 13a: archive-record made a commit"
+
+# ===========================================================================
+# 13b [M] — a second archive record changes nothing
+# ===========================================================================
+step "[M] step 13b: a second archive record changes nothing and says so"
+sum_before=$(cat "$record_dir/tasks.md" "$record_dir/execution-log.md" | sha256sum)
+if ( cd "$plan2" && "$psf2" archive-record acceptance-example ) >"$work/record2.out" 2>&1; then
+  grep -q 'archive-record: no-op' "$work/record2.out" || die "step 13b: the second archive-record did not report a no-op"
+  [[ "$(cat "$record_dir/tasks.md" "$record_dir/execution-log.md" | sha256sum)" == "$sum_before" ]] \
+    || die "step 13b: the second archive-record changed the record"
+else
+  die "step 13b: the second archive-record exited non-zero"
+  cat "$work/record2.out"
+fi
+( cd "$plan2" && "$psf2" plan-end ) >"$work/plan-end2.out" 2>&1 || die "step 13b: plan-end exited non-zero"
+git -C "$target" worktree remove --force "$plan2" || die "step 13b: the record worktree could not be retired"
+git -C "$target" branch -q -D plan/acceptance/archive || die "step 13b: the record branch could not be deleted"
+
+# ===========================================================================
 # 15 [M] — doctor and audit are clean   (step 14 [A]: discovery review)
 # ===========================================================================
 step "[M] step 15: doctor and audit are clean"
@@ -344,4 +421,4 @@ if [[ $fail -ne 0 ]]; then
   exit 1
 fi
 echo "acceptance: all [M] steps passed ($mode_label mode)"
-echo "covered [M] runbook steps: 1 2 3 5 7 8 9 11 12 13 15 16"
+echo "covered [M] runbook steps: 1 2 3 5 7 8 9 11 12 13 13a 13b 15 16"
