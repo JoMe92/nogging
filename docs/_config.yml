@@ -373,6 +373,12 @@ defaults:
       parent: Project & maintainers
       nav_order: 3
       description: Canonical Nogging project names, repository and package identifiers, and wording rules, for maintainers keeping documentation consistent.
+  - scope:
+      path: "measuring-changes.md"
+    values:
+      parent: Project & maintainers
+      nav_order: 4
+      description: Check whether a change to an instruction file helps or only costs more - the four tiers, effect runs, the Change-Effect trailer and when not measured is honest.
 
 twitter:
   card: summary_large_image

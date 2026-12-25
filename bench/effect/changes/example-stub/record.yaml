@@ -5,13 +5,13 @@ metric:
   name: cost
   direction: higher
 before:
-  ref: v3.69.0
-  commit: d8da32476bd939427f9957e2793f5dac084f70dd
+  ref: ec06007038ddf06ba5c9ef01f49942dc6ce7090f
+  commit: ec06007038ddf06ba5c9ef01f49942dc6ce7090f
   without_skills:
     - nogging-debugging
 after:
-  ref: v3.69.0
-  commit: d8da32476bd939427f9957e2793f5dac084f70dd
+  ref: ec06007038ddf06ba5c9ef01f49942dc6ce7090f
+  commit: ec06007038ddf06ba5c9ef01f49942dc6ce7090f
 agent:
   cli: claude
   version: 2.1.326

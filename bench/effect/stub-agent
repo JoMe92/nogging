@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+"""A free stand-in for the agent CLI, for `nogg-bench effect run --agent-stub`.
+
+Answers --version with the version the example record pins, reads the brief from stdin, writes one
+Claude transcript with plausible usage under $HOME/.claude/projects and leaves one trivial file.
+It fixes nothing, so graded runs fail: a stub run shows the path, never a result. It reads no
+credential, uses no network and never prints its environment.
+"""
+import json
+import os
+import sys
+import uuid
+from pathlib import Path
+
+if sys.argv[1:] == ["--version"]:
+    print("2.1.326 (Claude Code)")
+    sys.exit(0)
+
+sys.stdin.read()
+session = uuid.uuid4().hex
+row = {"type": "assistant", "sessionId": session, "message": {
+    "id": "msg-" + uuid.uuid4().hex, "role": "assistant", "model": "claude-opus-5-5",
+    "content": [{"type": "text", "text": "stub agent: no work done"}],
+    "usage": {"input_tokens": 1000, "output_tokens": 200,
+              "cache_read_input_tokens": 5000, "cache_creation_input_tokens": 300}}}
+dest = Path(os.environ["HOME"]) / ".claude" / "projects" / "-work-repo" / f"{session}.jsonl"
+dest.parent.mkdir(parents=True, exist_ok=True)
+dest.write_text(json.dumps(row) + "\n")
+Path("stub-note.txt").write_text("stub agent was here\n")

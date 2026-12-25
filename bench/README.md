@@ -677,6 +677,14 @@ the `NOGG_BENCH_SIZE_CLASS` you pass, and run the same arm/seed grid as the
 batch you are extending. A single proof run for BEN-007 is one task, arm A,
 seed 1, `NOGG_BENCH_SMOKE=1`.
 
+## Effect runs
+
+`nogg-bench effect plan|run|report|simulate` compares two instruction sets of Nogging on a fixed
+task suite and writes one verdict per change record under `effect/changes/<record>/`. A run starts
+real agents and costs money or usage limit, needs a budget ceiling, and is never started by CI.
+How to write a record, run it and read the verdict: [Measuring a change to
+Nogging](../docs/measuring-changes.md).
+
 ## Not yet here
 
 The first measured Harbor runs arrive with BEN-007.

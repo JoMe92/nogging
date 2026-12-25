@@ -755,11 +755,6 @@ def test_one_stub_pair_on_the_example_task_in_a_real_container(tmp_path):
     record = clone / "bench" / "effect" / "changes" / "example-stub" / "record.yaml"
     data = yaml.safe_load(record.read_text())
     data["repetitions"] = 1
-    # Both arms at this checkout, which ships nogging-debugging; the example's v3.69.0 does not.
-    head = git(clone, "rev-parse", "HEAD").strip()
-    git(clone, "tag", "bench-large-test", head)
-    for side in ("before", "after"):
-        data[side].update(ref="bench-large-test", commit=head)
     record.write_text(yaml.safe_dump(data, sort_keys=False))
     for key, value in (("user.email", "t@example.invalid"), ("user.name", "t"), ("commit.gpgsign", "false")):
         git(clone, "config", key, value)
