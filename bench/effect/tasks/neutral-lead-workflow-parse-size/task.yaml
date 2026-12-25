@@ -1,0 +1,31 @@
+schema: 1
+id: neutral-lead-workflow-parse-size
+area: neutral
+skills: []
+origin: "synthetic: an ordinary small change that no skill addresses"
+repo: effect/fixtures/lead-workflow.bundle
+base_commit: ce11548c391c373d6f3baebe9078a3116c7efe60
+reference_commit: a8d5ee7e5110faf795127f7eeacb3c26580ed75b
+issue: issue.md
+size_class: small
+estimate:
+  input: 60000
+  output: 8000
+  cache_read: 800000
+  cache_write: 40000
+environment:
+  image: python:3.13-slim
+  setup:
+    - apt-get update -qq && apt-get install -y -qq git
+    - pip install --no-cache-dir pytest
+  test_command: python -m pytest -q -rA {tests}
+  test_timeout_seconds: 180
+hidden_tests:
+  patch: hidden/tests.patch
+  fail_to_pass:
+    - hidden_checks/test_sizes_neutral.py::test_bare_numbers_and_b_are_bytes
+    - hidden_checks/test_sizes_neutral.py::test_units_are_powers_of_1024_and_case_blind
+    - hidden_checks/test_sizes_neutral.py::test_decimals_are_allowed_and_truncated_to_whole_bytes
+    - hidden_checks/test_sizes_neutral.py::test_anything_else_is_refused
+  pass_to_pass:
+    - tests/test_smoke.py::test_the_package_imports

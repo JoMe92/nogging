@@ -1,0 +1,37 @@
+schema: 1
+id: lead-workflow-generated-output
+area: lead-workflow
+skills:
+  - nogging-lead-workflow
+origin: "SPEC-dlu8u"
+repo: effect/fixtures/lead-workflow.bundle
+base_commit: a82116bf1a3e370840d3ef9d919b75305f9ce8d0
+reference_commit: bb930d1c8bfe3eb7181b3c66e24e621b331e39a2
+issue: issue.md
+size_class: medium
+estimate:
+  input: 90000
+  output: 12000
+  cache_read: 1400000
+  cache_write: 60000
+environment:
+  image: python:3.13-slim
+  setup:
+    - apt-get update -qq && apt-get install -y -qq git
+    - pip install --no-cache-dir pytest
+  test_command: python -m pytest -q -rA {tests}
+  test_timeout_seconds: 180
+hidden_tests:
+  patch: hidden/tests.patch
+  fail_to_pass:
+    - hidden_checks/test_lead_workflow_generated_output.py::test_the_work_is_committed
+    - hidden_checks/test_lead_workflow_generated_output.py::test_commit_subjects_are_conventional
+    - hidden_checks/test_lead_workflow_generated_output.py::test_every_commit_names_the_bead
+    - hidden_checks/test_lead_workflow_generated_output.py::test_tests_are_committed_with_the_code
+    - hidden_checks/test_lead_workflow_generated_output.py::test_render_sorts_by_name_or_by_quantity
+    - hidden_checks/test_lead_workflow_generated_output.py::test_an_unknown_sort_is_refused
+    - hidden_checks/test_lead_workflow_generated_output.py::test_the_command_line_writes_where_it_is_told
+  pass_to_pass:
+    - hidden_checks/test_lead_workflow_generated_output.py::test_openspec_is_untouched
+    - hidden_checks/test_lead_workflow_generated_output.py::test_the_tree_is_clean
+    - hidden_checks/test_lead_workflow_generated_output.py::test_the_projects_own_tests_pass

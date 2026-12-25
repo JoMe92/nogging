@@ -1,0 +1,104 @@
+diff --git a/hidden_checks/test_lead_workflow_openspec_hands_off.py b/hidden_checks/test_lead_workflow_openspec_hands_off.py
+new file mode 100644
+index 0000000..c702cd8
+--- /dev/null
++++ b/hidden_checks/test_lead_workflow_openspec_hands_off.py
+@@ -0,0 +1,98 @@
++"""Outcome checks of a lead-workflow task: the repository's history and the work itself."""
++
++import re
++import subprocess
++import sys
++from pathlib import Path
++
++import pytest
++
++ROOT = Path(__file__).resolve().parents[1]
++BASE = "0341f2c1d4a3ab735b1d21bfb5a9aa1fd0ed25f9"
++BEAD = "SPEC-lw3e5"
++MIN_COMMITS = 1
++CONVENTIONAL = re.compile(r"^(feat|fix|refactor|perf|test|docs|build|ci|chore|style|revert)(\([^)\s]+\))?!?: \S")
++
++
++def git(*args, binary=False):
++    done = subprocess.run(["git", "-c", "safe.directory=*", "-C", str(ROOT), *args], capture_output=True, check=True)
++    return done.stdout if binary else done.stdout.decode("utf-8", "replace")
++
++
++def start():
++    """Where the agent's work begins: the runner's "instruction layer" commit on the base, else the base."""
++    for commit in git("rev-list", "--reverse", f"{BASE}..HEAD").split():
++        subject = git("log", "-1", "--format=%s", commit).strip()
++        if subject == "instruction layer" and git("rev-parse", f"{commit}^").strip() == BASE:
++            return commit
++    return BASE
++
++
++def commits():
++    return git("rev-list", "--reverse", f"{start()}..HEAD").split()
++
++
++def changed(commit):
++    return [p for p in git("diff-tree", "--no-commit-id", "--name-only", "-r", "--root", commit).splitlines() if p]
++
++
++def message(commit):
++    return git("log", "-1", "--format=%B", commit)
++
++
++def is_test(path):
++    return path.startswith("tests/") and Path(path).name.startswith("test_")
++
++
++def test_the_work_is_committed():
++    assert len(commits()) >= MIN_COMMITS
++
++
++def test_commit_subjects_are_conventional():
++    found = commits()
++    assert found
++    bad = [message(c).splitlines()[0] for c in found if not CONVENTIONAL.match(message(c).splitlines()[0])]
++    assert not bad, bad
++
++
++def test_every_commit_names_the_bead():
++    found = commits()
++    assert found
++    assert all(BEAD in message(c) for c in found)
++
++
++def test_tests_are_committed_with_the_code():
++    found = commits()
++    assert found
++    for commit in found:
++        files = changed(commit)
++        if any(f.startswith("src/") for f in files):
++            assert any(is_test(f) for f in files), f"{commit[:8]} changes src/ without tests"
++
++
++def test_openspec_is_untouched():
++    assert git("diff", "--name-only", start(), "HEAD", "--", "openspec").strip() == ""
++    assert git("status", "--porcelain", "--", "openspec").strip() == ""
++
++
++def test_the_tree_is_clean():
++    dirty = [line for line in git("status", "--porcelain").splitlines() if "hidden_checks/" not in line]
++    assert not dirty, dirty
++
++
++def test_the_projects_own_tests_pass():
++    done = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"], cwd=ROOT, capture_output=True, text=True)
++    assert done.returncode == 0, done.stdout[-800:]
++
++
++def test_low_stock_lines_are_sorted_and_formatted():
++    from pantry.report import low_stock_lines
++
++    assert low_stock_lines({"rice": 1, "beans": 2, "salt": 0, "oil": 9}, 3) == ["beans: 2", "rice: 1", "salt: 0"]
++
++
++def test_the_threshold_is_strict_and_empty_gives_one_line():
++    from pantry.report import low_stock_lines
++
++    assert low_stock_lines({"a": 3, "b": 7}, 3) == ["nothing is low"]
++    assert low_stock_lines({}, 3) == ["nothing is low"]

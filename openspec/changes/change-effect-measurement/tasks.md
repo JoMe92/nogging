@@ -57,7 +57,7 @@ Each suite task follows design Decision 15 and the requirements "The suite targe
   Tests: medium "The reference passes and the base fails" for each of the five tasks, medium a review that flags the decoy fails, small each task validates and none repeats instruction text.
   Check: uv run --project bench --extra dev pytest bench/tests/test_effect_suite_design_review.py.
 
-- [ ] TASK-CEM-011 [standard] [~600 loc: fixture repository, five tasks and their checks] Four Lead-workflow tasks, checked on the repository's history (Conventional Commits with the given Bead ID, tests in the same commit as the code, nothing under `openspec/`, the functional checks pass), and one neutral task, run offline with failing base and passing reference.
+- [x] TASK-CEM-011 [standard] [~600 loc: fixture repository, five tasks and their checks] Four Lead-workflow tasks, checked on the repository's history (Conventional Commits with the given Bead ID, tests in the same commit as the code, nothing under `openspec/`, the functional checks pass), and one neutral task, run offline with failing base and passing reference.
   Also follow design Decision 15's *lead-workflow* line; the Bead ID is given in the issue text and no `bd` is needed.
   Tests: medium "The reference passes and the base fails" for each of the five tasks, medium a reference with the test in a separate commit fails, small each task validates and none repeats instruction text.
   Check: uv run --project bench --extra dev pytest bench/tests/test_effect_suite_lead_workflow.py.
