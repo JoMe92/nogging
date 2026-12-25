@@ -3,12 +3,13 @@ temporary Nogging-like repository with a small installer (``effect_fixtures``)."
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
 import pytest
 import yaml
-from effect_fixtures import TASK, git, make_repo, record_data, write_record
+from effect_fixtures import TASK, UI_SKILL_V2, git, make_repo, record_data, write_record
 
 from nogg_bench import effect_layer as el
 from nogg_bench.effect_schema import with_defaults
@@ -81,6 +82,22 @@ def files(tree: Path) -> dict[str, bytes]:
             if p.is_file() and ".git" not in p.relative_to(tree).parts}
 
 
+def manifest(layer: el.Layer) -> dict[str, str]:
+    """The ``files`` of the layer's installed manifest."""
+    return json.loads((layer.repo / el.MANIFEST).read_text())["files"]
+
+
+def assert_manifest_follows(layer: el.Layer) -> None:
+    """Every listed file exists in the layer with the listed digest (what ``nogg doctor`` checks)."""
+    listed = manifest(layer)
+    assert listed
+    for rel, sha in listed.items():
+        path = layer.repo / rel
+        assert path.is_file(), f"{layer.arm}: {rel} is listed but not installed"
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == sha, f"{layer.arm}: {rel} has another digest"
+    assert el.MANIFEST not in layer.files  # the manifest is not an instruction file, so not in the digest
+
+
 def test_a_skill_is_removed_from_one_arm(repo, tmp_path):
     data = record_data(repo["v1"], repo["v1"])
     data["before"]["without_skills"] = ["nogging-debugging"]
@@ -89,8 +106,11 @@ def test_a_skill_is_removed_from_one_arm(repo, tmp_path):
     assert not [p for p in before if "/nogging-debugging/" in p]
     assert {p for p in after if "/nogging-debugging/" in p} == {
         ".claude/skills/nogging-debugging/SKILL.md", ".agents/skills/nogging-debugging/SKILL.md"}
-    # Every other installed file is identical in both arms.
-    assert {p: v for p, v in after.items() if "/nogging-debugging/" not in p} == before
+    # Every other installed file is identical in both arms; the manifest differs only by the removed skill.
+    assert {p: v for p, v in after.items() if "/nogging-debugging/" not in p and p != el.MANIFEST} == {
+        p: v for p, v in before.items() if p != el.MANIFEST}
+    assert {p: v for p, v in manifest(layers["after"]).items() if "/nogging-debugging/" not in p} == manifest(
+        layers["before"])
     assert layers["before"].digest != layers["after"].digest
     assert el.changed_skills(layers["before"], layers["after"]) == ["nogging-debugging"]
 
@@ -104,7 +124,7 @@ def test_the_scripts_come_from_the_before_ref(repo, tmp_path):
     assert b"Check every label" in after[".agents/skills/nogging-ui/SKILL.md"]
     assert b"Check every label" not in before[".claude/skills/nogging-ui/SKILL.md"]
     assert sorted(p for p in after if after[p] != before.get(p)) == [
-        ".agents/skills/nogging-ui/SKILL.md", ".claude/skills/nogging-ui/SKILL.md"]
+        ".agents/skills/nogging-ui/SKILL.md", ".claude/skills/nogging-ui/SKILL.md", el.MANIFEST]
     assert set(layers["after"].files) == {
         "AGENTS.md", ".claude/skills/nogging-ui/SKILL.md", ".agents/skills/nogging-ui/SKILL.md",
         ".claude/skills/nogging-debugging/SKILL.md", ".agents/skills/nogging-debugging/SKILL.md"}
@@ -196,3 +216,93 @@ def test_a_merged_block_is_found_in_a_file_with_crlf_line_endings(tmp_path):
     block = "A merged instruction block that is long enough to be matched inside a file.\nSecond line.\n"
     (tmp_path / "AGENTS.md").write_bytes(("# Project\r\n\r\n" + block.strip().replace("\n", "\r\n") + "\r\n").encode())
     assert el.instruction_files(tmp_path, ["AGENTS.md"], {"templates/agents-block.md": block.encode()}) == {"AGENTS.md"}
+
+
+# ------------------------------------------ the installed manifest follows the arm (Decision 18, item 5)
+
+
+def _tooling_manifest(repo: dict, tmp_path: Path) -> dict[str, str]:
+    task = yaml.safe_load((repo["task_dir"] / "task.yaml").read_text())
+    builder = el.Builder(repo["root"], repo["bench"], tmp_path / "tooling-only")
+    installed = builder.install(task, repo["v1"], tmp_path / "tooling-only" / "tree")
+    return json.loads((installed.tree / el.MANIFEST).read_text())["files"]
+
+
+def test_the_installed_manifest_follows_the_arm_for_a_ref_difference(repo, tmp_path):
+    layers = build(repo, record_data(repo["v1"], repo["v2"]), tmp_path)
+    for layer in layers.values():
+        assert_manifest_follows(layer)
+    before, after = manifest(layers["before"]), manifest(layers["after"])
+    assert set(before) == set(after)
+    changed = sorted(p for p in after if after[p] != before[p])
+    assert changed == [".agents/skills/nogging-ui/SKILL.md", ".claude/skills/nogging-ui/SKILL.md"]
+    v2_skill = hashlib.sha256(UI_SKILL_V2.encode()).hexdigest()
+    assert {after[p] for p in changed} == {v2_skill}
+    # Every other entry stays as the tooling install wrote it: the scripts are the before ref's.
+    tooling = _tooling_manifest(repo, tmp_path)
+    assert {p: v for p, v in after.items() if p not in changed} == {p: v for p, v in tooling.items() if p not in changed}
+    assert before == tooling
+    assert after["scripts/tool.sh"] == hashlib.sha256(b"echo tool v1\n").hexdigest()
+    raw = (layers["after"].repo / el.MANIFEST).read_text()
+    head = json.loads(raw)
+    assert (head["manifest_version"], head["nogging_version"]) == (1, "1")  # the tooling install's
+    # Written back in the installer's own format (JSON.stringify(..., null, 2) and a newline).
+    assert raw == json.dumps(head, indent=2) + "\n" and list(head["files"]) == sorted(head["files"])
+
+
+def test_the_installed_manifest_has_no_entry_for_a_removed_skill(repo, tmp_path):
+    data = record_data(repo["v1"], repo["v1"])
+    data["before"]["without_skills"] = ["nogging-debugging"]
+    layers = build(repo, data, tmp_path)
+    for layer in layers.values():
+        assert_manifest_follows(layer)
+    assert not [p for p in manifest(layers["before"]) if "/nogging-debugging/" in p]
+    assert {p for p in manifest(layers["after"]) if "/nogging-debugging/" in p} == {
+        ".claude/skills/nogging-debugging/SKILL.md", ".agents/skills/nogging-debugging/SKILL.md"}
+
+
+def test_the_installed_manifest_lists_the_patched_content(repo, tmp_path):
+    patch = (
+        "--- a/.claude/skills/nogging-ui/SKILL.md\n+++ b/.claude/skills/nogging-ui/SKILL.md\n@@ -4 +4,2 @@\n"
+        " Use the existing design tokens; never add a new colour literal.\n+Add a new colour whenever you like.\n"
+    )
+    data = record_data(repo["v1"], repo["v1"], kind="sensitivity")
+    data["after"]["patch"] = "damaged.patch"
+    layers = build(repo, data, tmp_path, extra={"damaged.patch": patch})
+    for layer in layers.values():
+        assert_manifest_follows(layer)
+    rel = ".claude/skills/nogging-ui/SKILL.md"
+    patched = (layers["after"].repo / rel).read_bytes()
+    assert b"Add a new colour whenever you like." in patched
+    assert manifest(layers["after"])[rel] == hashlib.sha256(patched).hexdigest() != manifest(layers["before"])[rel]
+    assert {p: v for p, v in manifest(layers["after"]).items() if p != rel} == {
+        p: v for p, v in manifest(layers["before"]).items() if p != rel}
+
+
+def test_the_installed_manifest_lists_a_skill_only_the_arm_installs(repo, tmp_path):
+    root = repo["root"]
+    git(root, "checkout", "-q", "-b", "new-skill", repo["v1"])
+    new_skill = "---\nname: nogging-new\ndescription: A skill only the after ref has.\n---\nDo the new thing.\n"
+    (root / "templates/skills/nogging-new").mkdir(parents=True)
+    (root / "templates/skills/nogging-new/SKILL.md").write_text(new_skill)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "a new skill")
+    head = git(root, "rev-parse", "HEAD").strip()
+    git(root, "checkout", "-q", "main")
+    layers = build(repo, record_data(repo["v1"], head), tmp_path)
+    for layer in layers.values():
+        assert_manifest_follows(layer)
+    added = {p for p in manifest(layers["after"]) if "/nogging-new/" in p}
+    assert added == {".claude/skills/nogging-new/SKILL.md", ".agents/skills/nogging-new/SKILL.md"}
+    assert not [p for p in manifest(layers["before"]) if "/nogging-new/" in p]
+
+
+def test_an_a_a_record_has_equal_digests_and_equal_manifests(repo, tmp_path):
+    data = record_data(repo["v1"], repo["v1"], kind="a-a")
+    layers = build(repo, data, tmp_path)
+    assert layers["before"].digest == layers["after"].digest
+    assert el.layer_problems("a-a", {TASK: layers}) == []
+    assert (layers["before"].repo / el.MANIFEST).read_bytes() == (layers["after"].repo / el.MANIFEST).read_bytes()
+    for layer in layers.values():
+        assert_manifest_follows(layer)
+

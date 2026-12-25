@@ -23,6 +23,16 @@ one (a block merged into ``AGENTS.md``, say). Every file a ``patch`` touches is 
 
 The layer's digest is sha256 over the sorted paths and content hashes of its instruction files.
 
+The installed manifest follows the arm (Decision 3; Decision 18, item 5). The tooling install writes
+``.nogging/installed-manifest.json`` with the digests of what the ``before`` ref installed. In each
+layer its entries for instruction files (an instruction file of the tooling install, of the arm's
+own install or of the layer) describe the layer's files: the arm's own file, the patched content,
+an entry the arm's installer lists for a file the tooling ref does not have, and no entry for a
+file the layer does not have (a skill ``without_skills`` removed). Every other entry, and every
+other key, stays as the tooling install wrote it, so ``nogg doctor`` in either arm reports no
+locally modified installed file. The manifest is never an instruction file and so never in the
+digest: an a-a record still has two equal digests, and two equal manifests.
+
 Each install runs with a fresh scratch ``HOME`` and only ``PATH`` and the locale of the host's
 environment, so no credential variable reaches it and it does not find the host's agent login
 files under ``HOME``. It still runs as the host user with that user's file system access (the
@@ -37,6 +47,7 @@ gets a scratch ``HOME`` too, so a task repository cannot hand it a configuration
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -51,6 +62,7 @@ WATCHED_FILE = "effect/watched-paths.txt"
 INSTALL_ARGS = ("init", "--no-beads", "--no-hooks", "--no-systemd")
 INSTALL_TIMEOUT = 900
 LAYER_MESSAGE = "instruction layer"
+MANIFEST = ".nogging/installed-manifest.json"  # written by the tooling ref's installer
 MIN_MERGED_TEXT = 40  # a watched file shorter than this is matched by equal bytes only
 # Fixed identity, so the layer commit of the same files is the same commit every time; the date is
 # the base commit's committer date plus one second (:func:`layer_commit_env`).
@@ -87,6 +99,7 @@ class Layer:
 class _Installed:
     tree: Path
     instruction: set[str] = field(default_factory=set)
+    listed: set[str] = field(default_factory=set)  # the paths its installed manifest lists
 
 
 # ----------------------------------------------------------------- small helpers
@@ -259,8 +272,10 @@ class Builder:
              env=installer_env(self.home(), self.environ), timeout=INSTALL_TIMEOUT,
              what=f"installing Nogging {commit} into task {task['id']}")
         after = _snapshot(dest)
-        changed = sorted(rel for rel, sha in after.items() if before.get(rel) != sha)
-        return _Installed(dest, instruction_files(dest, changed, self._sources[commit]))
+        changed = sorted(rel for rel, sha in after.items() if before.get(rel) != sha and rel != MANIFEST)
+        manifest = read_manifest(dest, f"Nogging {commit}")
+        return _Installed(dest, instruction_files(dest, changed, self._sources[commit]),
+                          set(manifest["files"]) if manifest else set())
 
     def build(self, task: dict, record: dict, record_dir: Path) -> dict[str, Layer]:
         """Both arms' layers for one task: ``{"before": Layer, "after": Layer}``."""
@@ -278,6 +293,8 @@ class Builder:
             shutil.copytree(tooling.tree, repo, symlinks=True)
             instruction = self._swap(repo, tooling, source)
             instruction = self._vary(repo, instruction, side, record_dir, task_id, arm)
+            follow_manifest(repo, instruction, tooling.instruction | source.instruction, source.listed,
+                            f"Nogging {tooling_commit}")
             layers[arm] = self._commit(task, arm, repo, instruction, self.home())
         return layers
 
@@ -335,6 +352,51 @@ class Builder:
         commit = _run(["git", "-C", str(repo), "rev-parse", "HEAD"], cwd=repo, what="reading the layer commit").stdout.strip()
         files = {rel: _sha(repo / rel) for rel in sorted(instruction)}
         return Layer(task["id"], arm, repo, commit, digest(files), files)
+
+
+def read_manifest(tree: Path, who: str) -> dict | None:
+    """The installed manifest under ``tree``; None when the install wrote none (an older ref)."""
+    path = tree / MANIFEST
+    if path.is_symlink() or not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        raise LayerError(f"{who} wrote a {MANIFEST} that cannot be read: {exc}") from exc
+    files = data.get("files") if isinstance(data, dict) else None
+    if not isinstance(files, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in files.items()):
+        raise LayerError(f"{who} wrote a {MANIFEST} without a files mapping of path to digest")
+    return data
+
+
+def follow_manifest(repo: Path, instruction: set[str], installed: set[str], listed: set[str], who: str) -> None:
+    """Rewrite the instruction-file entries of the layer's manifest so they describe the layer.
+
+    ``instruction`` is the layer's instruction set, ``installed`` every file an install of either
+    ref took as an instruction file, ``listed`` what the arm's own install listed in its manifest.
+    An instruction file keeps or gains an entry with its own digest when either manifest lists it;
+    an entry for an instruction file the layer does not have is dropped; no other entry changes.
+    The file is written again only when an entry changed, in the installer's format.
+    """
+    data = read_manifest(repo, who)
+    if data is None:
+        return
+    files: dict[str, str] = data["files"]
+    candidates = installed | instruction
+    wanted = dict(files)
+    for rel in sorted((set(files) | listed) & candidates):
+        if rel in instruction and (repo / rel).is_file():
+            wanted[rel] = _sha(repo / rel)
+        else:
+            wanted.pop(rel, None)
+    if wanted == files:
+        return
+    data["files"] = {rel: wanted[rel] for rel in sorted(wanted)}
+    try:
+        text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"  # serializeManifest's format
+        (repo / MANIFEST).write_bytes(text.encode("utf-8"))
+    except UnicodeEncodeError as exc:  # a lone surrogate escape in the file the installer wrote
+        raise LayerError(f"{who} wrote a {MANIFEST} that cannot be written back: {exc}") from exc
 
 
 def layer_commit_env(repo: Path, base: str) -> dict[str, str]:

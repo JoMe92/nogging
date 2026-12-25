@@ -55,6 +55,23 @@ fs.writeFileSync(path.join(target, '.nogging/config.json'), JSON.stringify({ ver
 if (fs.existsSync(path.join(pkg, 'NONDETERMINISTIC'))) {
   fs.appendFileSync(path.join(target, '.claude/skills/nogging-ui/SKILL.md'), `nonce ${Math.random()}\n`);
 }
+// The installed manifest, as Nogging's installer writes it: the digest of every file it copied
+// verbatim (the skills under both roots and the scripts), not of AGENTS.md, which it merges into.
+const crypto = require('crypto');
+const listed = {};
+function list(dir) {
+  const abs = path.join(target, dir);
+  for (const e of fs.readdirSync(abs, { withFileTypes: true })) {
+    const rel = path.posix.join(dir, e.name);
+    if (e.isDirectory()) list(rel);
+    else listed[rel] = crypto.createHash('sha256').update(fs.readFileSync(path.join(target, rel))).digest('hex');
+  }
+}
+for (const dir of ['.claude/skills', '.agents/skills', 'scripts']) list(dir);
+const files = {};
+for (const k of Object.keys(listed).sort()) files[k] = listed[k];
+fs.writeFileSync(path.join(target, '.nogging/installed-manifest.json'),
+  JSON.stringify({ manifest_version: 1, nogging_version: version, files }, null, 2) + '\n');
 // What the installer saw: a secret-looking variable or the real home would be a leak.
 const seen = Object.keys(process.env).filter((k) => /TOKEN|KEY|SECRET|PASSWORD/i.test(k));
 // Beside the exported package, outside the installed tree, so the layer stays the same files.
@@ -297,7 +314,8 @@ def docker_env(tmp: Path, monkeypatch) -> dict:
     monkeypatch.setenv("PATH", f"{STUBS}:{bins}:{os.environ['PATH']}")
     monkeypatch.setenv("STUB_DOCKER_ROOT", str(root))
     monkeypatch.setenv("STUB_DOCKER_LOG", str(logfile))
-    monkeypatch.delenv("STUB_DOCKER_FAIL", raising=False)
+    for knob in ("STUB_DOCKER_FAIL", "STUB_DOCKER_GONE", "STUB_DOCKER_NOISE"):
+        monkeypatch.delenv(knob, raising=False)
     monkeypatch.delenv("STUB_AGENT_MODE", raising=False)
     return {"root": root, "log": logfile, "tmux": tmux_log}
 
