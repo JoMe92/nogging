@@ -1,0 +1,25 @@
+diff --git a/tests/test_hidden_neutral_planning_total_units.py b/tests/test_hidden_neutral_planning_total_units.py
+new file mode 100644
+index 0000000..eb945c0
+--- /dev/null
++++ b/tests/test_hidden_neutral_planning_total_units.py
+@@ -0,0 +1,19 @@
++from tidybox import Inventory
++
++
++def test_total_units_sums_every_quantity():
++    inv = Inventory()
++    inv.add("A1", "Widget", 3)
++    inv.add("B2", "Bolt", 10)
++    assert inv.total_units() == 13
++
++
++def test_total_units_of_an_empty_inventory_is_zero():
++    assert Inventory().total_units() == 0
++
++
++def test_total_units_follows_removals():
++    inv = Inventory()
++    inv.add("A1", "Widget", 3)
++    inv.remove("A1", 2)
++    assert inv.total_units() == 1

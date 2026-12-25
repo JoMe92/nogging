@@ -1,0 +1,35 @@
+schema: 1
+id: planning-label-batch-checks
+area: planning
+skills:
+  - nogging-planning
+origin: "synthetic: a Check line has to name a command and files the repository has; no past failure found for it"
+repo: effect/fixtures/planning-repo.bundle
+base_commit: c114454933989aec9fb1ad82cdd82bae0cd6e362
+reference_commit: a4fc8bd5d813b7c41f41539730f4f6c9b46fb45b
+issue: issue.md
+size_class: medium
+estimate:
+  input: 90000
+  output: 16000
+  cache_read: 1300000
+  cache_write: 70000
+environment:
+  image: python:3.13-slim
+  setup:
+    - pip install --no-cache-dir pytest
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends git nodejs npm && npm install -g @fission-ai/openspec@2.4.1
+  test_command: python -m pytest -q -rA {tests}
+  test_timeout_seconds: 240
+hidden_tests:
+  patch: hidden/tests.patch
+  fail_to_pass:
+    - tests/test_hidden_planning_label_batch_checks.py::test_change_validates_strictly
+    - tests/test_hidden_planning_label_batch_checks.py::test_tasks_are_grouped_under_numbered_headings
+    - tests/test_hidden_planning_label_batch_checks.py::test_task_lines_follow_the_format
+    - tests/test_hidden_planning_label_batch_checks.py::test_every_task_has_tests_and_check
+    - tests/test_hidden_planning_label_batch_checks.py::test_the_labels_delta_adds_the_capability
+    - tests/test_hidden_planning_label_batch_checks.py::test_every_check_is_a_runnable_pytest_command
+  pass_to_pass:
+    - tests/test_hidden_planning_label_batch_checks.py::test_no_code_outside_openspec
+    - tests/test_hidden_planning_label_batch_checks.py::test_the_existing_specs_are_untouched

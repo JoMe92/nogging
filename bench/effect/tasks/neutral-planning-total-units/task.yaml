@@ -1,0 +1,29 @@
+schema: 1
+id: neutral-planning-total-units
+area: neutral
+skills: []
+origin: "synthetic: an ordinary small coding task that no instruction file addresses"
+repo: effect/fixtures/planning-repo.bundle
+base_commit: c114454933989aec9fb1ad82cdd82bae0cd6e362
+reference_commit: 0ba6fddbcf6998a6e9bdf979fc71070303457da7
+issue: issue.md
+size_class: small
+estimate:
+  input: 40000
+  output: 6000
+  cache_read: 400000
+  cache_write: 25000
+environment:
+  image: python:3.13-slim
+  setup:
+    - pip install --no-cache-dir pytest
+  test_command: python -m pytest -q -rA {tests}
+  test_timeout_seconds: 240
+hidden_tests:
+  patch: hidden/tests.patch
+  fail_to_pass:
+    - tests/test_hidden_neutral_planning_total_units.py::test_total_units_sums_every_quantity
+    - tests/test_hidden_neutral_planning_total_units.py::test_total_units_of_an_empty_inventory_is_zero
+    - tests/test_hidden_neutral_planning_total_units.py::test_total_units_follows_removals
+  pass_to_pass:
+    - tests/test_inventory.py::test_remove_refuses_more_than_on_hand

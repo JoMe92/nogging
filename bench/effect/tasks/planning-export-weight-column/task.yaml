@@ -1,0 +1,35 @@
+schema: 1
+id: planning-export-weight-column
+area: planning
+skills:
+  - nogging-planning
+origin: "PR #1327"  # a plan left out the existing test its work breaks; fixed in a093d485
+repo: effect/fixtures/planning-repo.bundle
+base_commit: c114454933989aec9fb1ad82cdd82bae0cd6e362
+reference_commit: 78ba3f229572a2c455db0d6584e010a074193a89
+issue: issue.md
+size_class: medium
+estimate:
+  input: 90000
+  output: 16000
+  cache_read: 1300000
+  cache_write: 70000
+environment:
+  image: python:3.13-slim
+  setup:
+    - pip install --no-cache-dir pytest
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends git nodejs npm && npm install -g @fission-ai/openspec@2.4.1
+  test_command: python -m pytest -q -rA {tests}
+  test_timeout_seconds: 240
+hidden_tests:
+  patch: hidden/tests.patch
+  fail_to_pass:
+    - tests/test_hidden_planning_export_weight_column.py::test_change_validates_strictly
+    - tests/test_hidden_planning_export_weight_column.py::test_tasks_are_grouped_under_numbered_headings
+    - tests/test_hidden_planning_export_weight_column.py::test_task_lines_follow_the_format
+    - tests/test_hidden_planning_export_weight_column.py::test_every_task_has_tests_and_check
+    - tests/test_hidden_planning_export_weight_column.py::test_the_export_delta_names_the_column
+    - tests/test_hidden_planning_export_weight_column.py::test_the_task_that_breaks_a_test_names_it
+  pass_to_pass:
+    - tests/test_hidden_planning_export_weight_column.py::test_no_code_outside_openspec
+    - tests/test_hidden_planning_export_weight_column.py::test_the_existing_specs_are_untouched

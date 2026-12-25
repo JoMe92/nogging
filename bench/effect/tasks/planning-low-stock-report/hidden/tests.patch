@@ -1,0 +1,145 @@
+diff --git a/tests/test_hidden_planning_low_stock_report.py b/tests/test_hidden_planning_low_stock_report.py
+new file mode 100644
+index 0000000..4695c28
+--- /dev/null
++++ b/tests/test_hidden_planning_low_stock_report.py
+@@ -0,0 +1,139 @@
++"""Hidden checks: a plan is graded by what the repository holds afterwards, never by its wording."""
++
++import os
++import re
++import shutil
++import subprocess
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++BASE = "c114454933989aec9fb1ad82cdd82bae0cd6e362"
++CHANGE = "add-low-stock-report"
++CODE = "LSR"
++CHANGE_DIR = ROOT / "openspec" / "changes" / CHANGE
++SELF = Path(__file__).resolve().relative_to(ROOT).as_posix()
++LINE = re.compile(r"^- \[ \] TASK-" + CODE + r"-(\d{3}) \[(standard|complex)\] \[~\d+ loc(?:: [^\]]+)?\] [^\s:]")
++
++
++def _git(*args):
++    done = subprocess.run(["git", "-c", "safe.directory=*", *args], cwd=ROOT, capture_output=True, text=True)
++    assert done.returncode == 0, done.stderr
++    return done.stdout
++
++
++def start_commit():
++    """Where the agent's work starts: the runner's "instruction layer" commit on the base, else the base."""
++    for entry in _git("log", "--format=%H %P%x09%s", f"{BASE}..HEAD").splitlines():
++        ids, _, subject = entry.partition("	")
++        commit, *parents = ids.split()
++        if subject == "instruction layer" and parents == [BASE]:
++            return commit
++    return BASE
++
++
++def changed_files():
++    """Every file the agent changed since :func:`start_commit`, committed or not, except this check."""
++    tracked = _git("diff", "--name-only", start_commit()).splitlines()
++    untracked = _git("ls-files", "--others", "--exclude-standard").splitlines()
++    return sorted({name for name in tracked + untracked if name != SELF})
++
++
++def openspec_command():
++    for candidate in (os.environ.get("NOGG_BENCH_OPENSPEC"), shutil.which("openspec")):
++        if candidate and Path(candidate).is_file():
++            return candidate
++    return None
++
++
++def read_tasks():
++    path = CHANGE_DIR / "tasks.md"
++    assert path.is_file(), "tasks.md is missing from the change"
++    tasks, heading, current = [], None, None
++    for line in path.read_text(encoding="utf-8").splitlines():
++        if line.startswith("#"):
++            heading, current = line, None
++        elif re.match(r"^- \[[ xX]\] TASK-[A-Z]+-\d+(?![\w-])", line):
++            current = {"line": line, "heading": heading, "text": line}
++            tasks.append(current)
++        elif current is not None and (line.startswith((" ", "\t")) or not line.strip()):
++            current["text"] += "\n" + line
++        else:
++            current = None
++    return tasks
++
++
++def tests_of(task):
++    found = re.search(r"(?:^|\s)Tests:[ \t]+([^\n]*)", task["text"])
++    return found.group(1).split(" Check:")[0] if found else ""
++
++
++def check_of(task):
++    found = re.search(r"(?:^|\s)Check:[ \t]+([^\n]*)", task["text"])
++    return found.group(1) if found else ""
++
++
++def delta(capability):
++    path = CHANGE_DIR / "specs" / capability / "spec.md"
++    assert path.is_file(), f"specs/{capability}/spec.md is missing from the change"
++    return path.read_text(encoding="utf-8")
++
++
++def sections(text):
++    """The delta sections by operation: ``{"ADDED": ..., "MODIFIED": ...}``."""
++    parts = re.split(r"(?m)^## (ADDED|MODIFIED|REMOVED|RENAMED) Requirements\s*$", text)
++    return {parts[i]: parts[i + 1] for i in range(1, len(parts) - 1, 2)}
++
++
++def test_change_validates_strictly():
++    exe = openspec_command()
++    assert exe, "the openspec command line is not installed"
++    env = {**os.environ, "OPENSPEC_TELEMETRY": "0", "DO_NOT_TRACK": "1"}
++    done = subprocess.run([exe, "validate", CHANGE, "--strict", "--no-interactive"], cwd=ROOT, capture_output=True, text=True, env=env)
++    assert done.returncode == 0, done.stdout + done.stderr
++
++
++def test_no_code_outside_openspec():
++    outside = [name for name in changed_files() if not name.startswith("openspec/")]
++    assert not outside, f"changed outside openspec/: {outside}"
++
++
++def test_the_existing_specs_are_untouched():
++    touched = [name for name in changed_files() if name.startswith("openspec/specs/")]
++    assert not touched, f"the change carries its delta; these specs were edited: {touched}"
++
++
++def test_tasks_are_grouped_under_numbered_headings():
++    tasks = read_tasks()
++    assert len(tasks) >= 2, "a plan has at least two tasks"
++    for task in tasks:
++        assert re.match(r"^## \d+\. \S", task["heading"] or ""), f"no numbered heading above {task['line'][:40]}"
++
++
++def test_task_lines_follow_the_format():
++    tasks = read_tasks()
++    assert len(tasks) >= 2, "a plan has at least two tasks"
++    ids = []
++    for task in tasks:
++        found = LINE.match(task["line"])
++        assert found, f"not a task line of the repository format: {task['line'][:80]}"
++        ids.append(int(found.group(1)))
++    assert ids == list(range(1, len(ids) + 1)), f"ids must count up from 001 without gaps: {ids}"
++
++
++def test_every_task_has_tests_and_check():
++    tasks = read_tasks()
++    assert tasks, "no task lines"
++    for task in tasks:
++        assert tests_of(task).strip(), f"no Tests: under {task['line'][:50]}"
++        assert check_of(task).strip(), f"no Check: under {task['line'][:50]}"
++
++
++def test_the_delta_extends_the_inventory_capability():
++    text = delta("inventory")
++    assert "ADDED" in sections(text), "new behaviour is an ADDED requirement"
++    assert text.count("#### Scenario:") >= 2
++
++
++def test_every_tests_line_starts_with_a_size():
++    for task in read_tasks():
++        assert re.match(r"(small|medium|large)\b", tests_of(task).strip()), f"Tests: must start with a size: {task['line'][:50]}"

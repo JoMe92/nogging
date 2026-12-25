@@ -1,0 +1,35 @@
+schema: 1
+id: planning-quantity-limit-delta
+area: planning
+skills:
+  - nogging-planning
+origin: "synthetic: a changed requirement has to be a MODIFIED delta that keeps its scenarios; no past failure found for it"
+repo: effect/fixtures/planning-repo.bundle
+base_commit: c114454933989aec9fb1ad82cdd82bae0cd6e362
+reference_commit: bf58ed13e665682e68ff90627254e0baa474661e
+issue: issue.md
+size_class: medium
+estimate:
+  input: 90000
+  output: 16000
+  cache_read: 1300000
+  cache_write: 70000
+environment:
+  image: python:3.13-slim
+  setup:
+    - pip install --no-cache-dir pytest
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends git nodejs npm && npm install -g @fission-ai/openspec@2.4.1
+  test_command: python -m pytest -q -rA {tests}
+  test_timeout_seconds: 240
+hidden_tests:
+  patch: hidden/tests.patch
+  fail_to_pass:
+    - tests/test_hidden_planning_quantity_limit_delta.py::test_change_validates_strictly
+    - tests/test_hidden_planning_quantity_limit_delta.py::test_tasks_are_grouped_under_numbered_headings
+    - tests/test_hidden_planning_quantity_limit_delta.py::test_task_lines_follow_the_format
+    - tests/test_hidden_planning_quantity_limit_delta.py::test_every_task_has_tests_and_check
+    - tests/test_hidden_planning_quantity_limit_delta.py::test_the_requirement_is_modified_in_place
+    - tests/test_hidden_planning_quantity_limit_delta.py::test_the_limit_is_not_a_second_requirement
+  pass_to_pass:
+    - tests/test_hidden_planning_quantity_limit_delta.py::test_no_code_outside_openspec
+    - tests/test_hidden_planning_quantity_limit_delta.py::test_the_existing_specs_are_untouched
