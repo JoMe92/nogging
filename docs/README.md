@@ -86,6 +86,7 @@ empty search, followed from request to reviewed result in
 | --- | --- |
 | [Releasing Nogging](releasing.md) | Prepare and publish a release |
 | [Acceptance runbook](acceptance.md) | Run the release acceptance procedure |
+| [Measuring a change](measuring-changes.md) | Check whether an instruction change helps or only costs more |
 | [Project identity](project-identity.md) | Canonical project names, repositories, and identifiers |
 | [Contributing](../CONTRIBUTING.md) | Contribution process |
 | [Code of Conduct](../CODE_OF_CONDUCT.md) | Community expectations |
