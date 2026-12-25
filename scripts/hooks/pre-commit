@@ -4,11 +4,18 @@ set -euo pipefail
 # Keep staged names as NUL-delimited records. Quoting or line splitting can
 # hide a name whose bytes include non-ASCII, quotes or newlines.
 plan_paths=()
+# A failing `git diff` must not read as "nothing staged": read into a file and check its status.
+staged_names=$(mktemp) || { echo "Nogging: could not read the staged names (no temporary file); nothing was committed." >&2; exit 1; }
+trap 'rm -f "$staged_names"' EXIT
+if ! git -c core.quotePath=false diff --cached --name-only --no-renames -z >"$staged_names"; then
+  echo "Nogging: could not read the staged names (git diff --cached failed); nothing was committed." >&2
+  exit 1
+fi
 while IFS= read -r -d '' path; do
   if [[ "$path" =~ ^[Oo][Pp][Ee][Nn][Ss][Pp][Ee][Cc](/|$) ]]; then
     plan_paths+=("$path")
   fi
-done < <(git -c core.quotePath=false diff --cached --name-only --no-renames -z)
+done <"$staged_names"
 ((${#plan_paths[@]})) || exit 0
 
 top=$(git rev-parse --show-toplevel)

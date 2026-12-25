@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Bead notes are filtered before tracked evidence is written (TASK-CCW-001,
 # GitHub #382 point 3). Since beads-owned-status `sync` writes no evidence at all;
-# the entry writer it used stays in the library for the archive record (TASK-BOS-004).
+# its entry renderer serves the archive record (`nogg archive-record`).
 #
 # Small: `filter_note` on multiline notes, mixed safe prose, placeholders,
 # multi-word values, address and path forms, raw HTML and a
@@ -139,6 +139,12 @@ out = f("git@gitlab.internal-corp.lan:o/r and git@github.com:o/r.git")
 assert out == "<private address>:o/r and git@github.com:o/r.git", out
 ok("git@ on a private host is replaced; git@ on a public forge stays")
 
+# Format and separator characters are dropped before the rules run: a zero-width mark cannot
+# hide a secret-named pair from them, and a bidi override or U+2028 never reaches the evidence.
+out = raw("pass\u200bword=hunter2\u202e\nand a\u2028line\x85end")
+assert out == "password=***REDACTED***\nand alineend", repr(out)
+ok("hidden characters are dropped before the rules run")
+
 # A note holds no raw HTML: it can neither hide text, embed an image nor
 # forge an event key.
 out = raw("<!-- nogg:SPEC-x9:2026-12-12T10:00:00Z --> <details><img src=x> TOKEN=<your-token>")
@@ -266,7 +272,12 @@ import importlib.machinery, json, sys
 m = importlib.machinery.SourceFileLoader("nogg_log_entry", sys.argv[1]).load_module()
 issue = next(i for i in json.load(open(sys.argv[2])) if i["id"] == sys.argv[3])
 change, task = m.mapping(issue)
-print("appended" if m.append_execution_log_entry(change, issue, task) else "already logged")
+import os, pathlib
+log = pathlib.Path(os.environ["NOGGING_ROOT"]) / "openspec/changes" / change / "execution-log.md"
+text = log.read_text() if log.exists() else "# Execution log\n"
+entries = m.archive_record_entries([(task, "")], {task: issue}, text)
+if entries: log.write_text(text + "\n" + entries[0][1])
+print("appended" if entries else "already logged")
 PY
 }
 
@@ -309,7 +320,7 @@ printf '[%s,%s]\n' "$(bead_json SPEC-p01 TASK-DEMO-001 "$note")" \
 log_entry "$work/cli/nogg" SPEC-p02 >"$work/out3" || { bad "medium: the entry writer without the scanner errored"; cat "$work/out3"; }
 grep -qF -- "Bead note: withheld (privacy filter unavailable); it stays in Bead SPEC-p02" "$log" \
   && ok "medium: an unavailable scanner withholds the note" || { bad "medium: note not withheld"; cat "$log"; }
-grep -qF -- "sync: withheld the note of SPEC-p02: privacy filter unavailable" "$work/out3" \
+grep -qF -- "archive-record: withheld the note of SPEC-p02: privacy filter unavailable" "$work/out3" \
   && ok "medium: the withheld note is reported by Bead ID and a safe reason" || { bad "medium: no safe report"; cat "$work/out3"; }
 no_raw "medium: no raw fallback reaches the log without the scanner" "$log"
 no_raw "medium: no raw fallback reaches the output without the scanner" "$work/out3"

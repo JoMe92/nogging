@@ -39,6 +39,8 @@ Every row needs a note; a `fail` or `skipped` note must say why.
 | 11 | [M] | Close the planning session | | |
 | 12 | [M] | Simulate the closure: closing a Bead changes no plan file | | |
 | 13 | [M] | A second sync changes nothing either | | |
+| 13a | [M] | The archive record is written from Beads | | |
+| 13b | [M] | A second archive record changes nothing | | |
 | 14 | [A] | Review discoveries | | |
 | 15 | [M] | `doctor` and `audit` are clean | | |
 | 16 | [M] | Tear down | | |

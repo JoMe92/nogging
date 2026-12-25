@@ -251,14 +251,19 @@ STUB
 install_bd_stub
 
 # log_entry <bead-id> — append that $BD_FIXTURE Bead's execution-log entry through the
-# library writer the archive record uses (TASK-BOS-004); sync no longer writes it.
+# entry renderer the archive record uses (`archive_record_entries`); sync no longer writes it.
 log_entry() {
   python3 -B - "$nogg" "$BD_FIXTURE" "$1" 2>/dev/null <<'PY'
 import importlib.machinery, json, sys
 m = importlib.machinery.SourceFileLoader("nogg_log_entry", sys.argv[1]).load_module()
 issue = next(i for i in json.load(open(sys.argv[2])) if i["id"] == sys.argv[3])
 change, task = m.mapping(issue)
-print("appended" if m.append_execution_log_entry(change, issue, task) else "already logged")
+import os, pathlib
+log = pathlib.Path(os.environ["NOGGING_ROOT"]) / "openspec/changes" / change / "execution-log.md"
+text = log.read_text() if log.exists() else "# Execution log\n"
+entries = m.archive_record_entries([(task, "")], {task: issue}, text)
+if entries: log.write_text(text + "\n" + entries[0][1])
+print("appended" if entries else "already logged")
 PY
 }
 # plan_unchanged <label> — sync or task-done left openspec/ as committed and made no commit.

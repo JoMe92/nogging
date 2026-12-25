@@ -185,6 +185,28 @@ no network. That subset also runs in the `checks` CI job.
 - **Expected:** prints `sync: no changes`; the example change's files are
   unchanged and `HEAD` has not moved.
 
+### 13a. The archive record is written from Beads — [M]
+
+- **Prerequisite:** step 13; the epic and both example Beads exist.
+- **Do:** run `( cd "$target" && ./scripts/nogg archive-record acceptance-example )`
+  without the planning lock. Then close `TASK-ACCEPTX-002`'s Bead, open a planning
+  worktree from the change branch (`git -C "$target" worktree add -b
+  plan/acceptance/archive "$work/plan2"`), run `plan-begin --owner acceptance`
+  there and `( cd "$plan2" && ./scripts/nogg archive-record acceptance-example )`.
+- **Expected:** the first call refuses (`archive-record: refused`) and writes
+  nothing. The second prints `archive-record: wrote the record of
+  acceptance-example` and the next steps; both example rows are ticked,
+  `execution-log.md` holds one `<!-- nogg:… -->` entry per Bead, nothing is
+  staged and no commit is made.
+
+### 13b. A second archive record changes nothing — [M]
+
+- **Prerequisite:** step 13a.
+- **Do:** run `archive-record acceptance-example` again in the planning
+  worktree, then `plan-end` and retire the worktree and its branch.
+- **Expected:** `archive-record: no-op`; `tasks.md` and `execution-log.md` are
+  byte-identical.
+
 ### 14. Review discoveries — [A]
 
 - **Prerequisite:** step 9.

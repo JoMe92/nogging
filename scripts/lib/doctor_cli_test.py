@@ -41,6 +41,19 @@ class LoadTest(unittest.TestCase):
             self.assertFalse(hasattr(doctor_cli, name), name)
 
 
+class ArchiveReadyNoteTest(unittest.TestCase):
+    def test_the_note_names_the_archive_record_command(self):
+        note = doctor_cli.archive_ready_note("demo")
+        self.assertEqual(note, "change ready to archive: demo (every mapped Bead is closed); next, in the "
+                               "planning session: `nogg archive-record demo`")
+
+    def test_a_hostile_change_name_stays_one_quoted_word_on_one_line(self):
+        note = doctor_cli.archive_ready_note("a\nb\x1b[31m")
+        self.assertIn("`nogg archive-record $'a\\nb\\x1b[31m'`", note)
+        self.assertTrue(note.startswith("change ready to archive: $'a\\nb"))
+        self.assertTrue(note.isprintable())
+
+
 class MissingModuleTest(unittest.TestCase):
     def test_doctor_names_the_missing_module_and_other_commands_answer(self):
         with tempfile.TemporaryDirectory() as tmp:

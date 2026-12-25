@@ -305,5 +305,39 @@ for hooks in (False, True):
             ok(git(main, "diff", "--name-only", seed, "develop", "--", "openspec").stdout == "",
                f"{label}: the merged branches changed nothing under openspec/")
 
+# Review of PR #1448 (small fixes): the guidance a refusal prints is one line per path with every control
+# character escaped, and the hook fails closed when it cannot read the staged names.
+with tempfile.TemporaryDirectory(prefix="nogg hardening ") as tmp:
+    work = Path(tmp)
+    main, checkout = fixture(work, True)
+    for name, shown in (("line\nbreak.md", "$'openspec/changes/fix/line\\nbreak.md'"),
+                        ("esc\x1b[31mred.md", "$'openspec/changes/fix/esc\\x1b[31mred.md'"),
+                        ("bidi\u202eevil.md", "$'openspec/changes/fix/bidi\\u202eevil.md'"),
+                        ("it's.md", "'openspec/changes/fix/it'\"'\"'s.md'")):
+        path = f"openspec/changes/fix/{name}"
+        (checkout / path).write_text("staged\n")
+        git(checkout, "add", "--", path)
+        check = nogg(checkout, "task-tick-check")
+        ok(check.returncode == 1 and check.stderr.count("\n") == 1 and shown in check.stderr
+           and not any(ord(c) < 32 and c != "\n" or c in "\x7f\u202e" for c in check.stderr),
+           f"task-tick-check escapes {name!r} in its guidance", repr(check.stderr))
+        git(checkout, "reset", "-q")
+        (checkout / path).unlink()
+    (checkout / "openspec/changes/fix/design.md").write_text("# Design\nchanged\n")
+    git(checkout, "add", "-A")
+    fake = work / "fakebin"
+    fake.mkdir()
+    real_git = subprocess.run(["which", "git"], capture_output=True, text=True).stdout.strip()
+    (fake / "git").write_text(f'#!/usr/bin/env bash\nfor a in "$@"; do [[ "$a" == diff ]] && exit 3; done\nexec {real_git} "$@"\n')
+    (fake / "git").chmod(0o755)
+    hook = subprocess.run(["bash", str(source / "scripts/hooks/pre-commit")], cwd=checkout, capture_output=True, text=True,
+                          env={**base_env, "PATH": f"{fake}:{os.environ['PATH']}"}, timeout=60)
+    ok(hook.returncode != 0 and "could not read the staged" in hook.stderr,
+       "the pre-commit hook refuses when git diff --cached fails", hook.stderr)
+    hook = subprocess.run(["bash", str(source / "scripts/hooks/pre-commit")], cwd=checkout, capture_output=True, text=True,
+                          env=base_env, timeout=60)
+    ok(hook.returncode != 0 and RULE in hook.stderr, "the hook still refuses a staged openspec/ change with a readable index",
+       hook.stderr)
+
 print(f"ok   - pre-commit: a Lead finishes a Bead without an openspec/ change, with and without hooks; {checks} checks")
 PY

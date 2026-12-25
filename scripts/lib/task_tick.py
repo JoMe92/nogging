@@ -12,7 +12,7 @@ Decision 2); `scripts/nogg` imports these names back, so both share one definiti
 tick and its record. Standard library and named siblings only; no path is read at import time, a
 function that needs the repository root or the configuration takes it.
 """
-import datetime as dt, json, os, re, shlex, subprocess, sys
+import datetime as dt, json, os, re, shlex, subprocess, sys, unicodedata
 from pathlib import Path
 
 from openspec_guard import canonical_repository_state
@@ -29,6 +29,26 @@ class TaskTickRefusal(RuntimeError):
 # the verifier reads what this commit stages.
 TASK_TICK_GIT = ("git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null")
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+
+
+def shell_quote(text):
+    """`text` as one shell word that holds no raw control or format character. A plain path gets
+    `shlex.quote`; one with a control, format or separator character (a newline, an escape, a
+    bidi override) becomes an ANSI-C `$'...'` word with each such character spelled out, so a
+    refusal message stays one readable line and the word still pastes into bash."""
+    if not any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in text):
+        return shlex.quote(text)
+    names = {"\n": "\\n", "\t": "\\t", "\r": "\\r", "\\": "\\\\", "'": "\\'"}
+    out = []
+    for c in text:
+        if c in names:
+            out.append(names[c])
+        elif unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp"):
+            out.append(f"\\x{ord(c):02x}" if ord(c) < 0x100 else f"\\u{ord(c):04x}" if ord(c) < 0x10000
+                       else f"\\U{ord(c):08x}")
+        else:
+            out.append(c)
+    return "$'" + "".join(out) + "'"
 
 
 def _now():
@@ -257,7 +277,7 @@ def task_tick_check(root, cfg):
         if not plan:
             return
         raise TaskTickRefusal(STATUS_IN_BEADS + "; unstage it and commit the rest: "
-                              + "; ".join(f"`git restore --staged -- {shlex.quote(path)}`" for path in plan))
+                              + "; ".join(f"`git restore --staged -- {shell_quote(path)}`" for path in plan))
     except TaskTickRefusal as exc:
         print(f"task-tick-check: refused: {exc}; nothing was committed and the index is untouched", file=sys.stderr)
         sys.exit(1)
