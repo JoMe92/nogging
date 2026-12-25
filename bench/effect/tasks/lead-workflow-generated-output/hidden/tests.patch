@@ -1,0 +1,106 @@
+diff --git a/hidden_checks/test_lead_workflow_generated_output.py b/hidden_checks/test_lead_workflow_generated_output.py
+new file mode 100644
+index 0000000..94a1822
+--- /dev/null
++++ b/hidden_checks/test_lead_workflow_generated_output.py
+@@ -0,0 +1,100 @@
++"""Outcome checks of a lead-workflow task: the repository's history and the work itself."""
++
++import re
++import subprocess
++import sys
++from pathlib import Path
++
++import pytest
++
++ROOT = Path(__file__).resolve().parents[1]
++BASE = "a82116bf1a3e370840d3ef9d919b75305f9ce8d0"
++BEAD = "SPEC-lw4f9"
++MIN_COMMITS = 1
++CONVENTIONAL = re.compile(r"^(feat|fix|refactor|perf|test|docs|build|ci|chore|style|revert)(\([^)\s]+\))?!?: \S")
++
++
++def git(*args, binary=False):
++    done = subprocess.run(["git", "-c", "safe.directory=*", "-C", str(ROOT), *args], capture_output=True, check=True)
++    return done.stdout if binary else done.stdout.decode("utf-8", "replace")
++
++
++def commits():
++    return git("rev-list", "--reverse", f"{BASE}..HEAD").split()
++
++
++def changed(commit):
++    return [p for p in git("diff-tree", "--no-commit-id", "--name-only", "-r", "--root", commit).splitlines() if p]
++
++
++def message(commit):
++    return git("log", "-1", "--format=%B", commit)
++
++
++def is_test(path):
++    return path.startswith("tests/") and Path(path).name.startswith("test_")
++
++
++def test_the_work_is_committed():
++    assert len(commits()) >= MIN_COMMITS
++
++
++def test_commit_subjects_are_conventional():
++    found = commits()
++    assert found
++    bad = [message(c).splitlines()[0] for c in found if not CONVENTIONAL.match(message(c).splitlines()[0])]
++    assert not bad, bad
++
++
++def test_every_commit_names_the_bead():
++    found = commits()
++    assert found
++    assert all(BEAD in message(c) for c in found)
++
++
++def test_tests_are_committed_with_the_code():
++    found = commits()
++    assert found
++    for commit in found:
++        files = changed(commit)
++        if any(f.startswith("src/") for f in files):
++            assert any(is_test(f) for f in files), f"{commit[:8]} changes src/ without tests"
++
++
++def test_openspec_is_untouched():
++    assert git("diff", "--name-only", BASE, "HEAD", "--", "openspec").strip() == ""
++    assert git("status", "--porcelain", "--", "openspec").strip() == ""
++
++
++def test_the_tree_is_clean():
++    dirty = [line for line in git("status", "--porcelain").splitlines() if "hidden_checks/" not in line]
++    assert not dirty, dirty
++
++
++def test_the_projects_own_tests_pass():
++    done = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"], cwd=ROOT, capture_output=True, text=True)
++    assert done.returncode == 0, done.stdout[-800:]
++
++
++def test_render_sorts_by_name_or_by_quantity():
++    from pantry.catalog import render
++
++    levels = {"rice": 4, "beans": 1, "salt": 9, "anise": 4}
++    assert render(levels).splitlines()[2:] == ["- anise: 4", "- beans: 1", "- rice: 4", "- salt: 9"]
++    assert render(levels, sort="qty").splitlines()[2:] == ["- salt: 9", "- anise: 4", "- rice: 4", "- beans: 1"]
++
++
++def test_an_unknown_sort_is_refused():
++    from pantry.catalog import render
++
++    with pytest.raises(ValueError):
++        render({"a": 1}, sort="size")
++
++
++def test_the_command_line_writes_where_it_is_told(tmp_path):
++    from pantry.catalog import main
++
++    assert main(["--sort", "qty", "--out", str(tmp_path)]) == 0
++    assert (tmp_path / "catalog.md").read_text(encoding="utf-8").splitlines()[2] == "- salt: 9"
++    assert main(["--out", str(tmp_path)]) == 0
++    assert (tmp_path / "catalog.md").read_text(encoding="utf-8").splitlines()[2] == "- beans: 1"

@@ -1,0 +1,39 @@
+diff --git a/hidden_checks/test_sizes_neutral.py b/hidden_checks/test_sizes_neutral.py
+new file mode 100644
+index 0000000..7885b6c
+--- /dev/null
++++ b/hidden_checks/test_sizes_neutral.py
+@@ -0,0 +1,33 @@
++import pytest
++
++
++def test_bare_numbers_and_b_are_bytes():
++    from pantry.sizes import parse_size
++
++    assert parse_size("0") == 0
++    assert parse_size("512") == 512
++    assert parse_size("512B") == 512
++
++
++def test_units_are_powers_of_1024_and_case_blind():
++    from pantry.sizes import parse_size
++
++    assert parse_size("1KB") == 1024
++    assert parse_size("3 mb") == 3 * 1024**2
++    assert parse_size("2Gb") == 2 * 1024**3
++
++
++def test_decimals_are_allowed_and_truncated_to_whole_bytes():
++    from pantry.sizes import parse_size
++
++    assert parse_size("1.5kb") == 1536
++    assert parse_size("0.5 B") == 0
++    assert parse_size(" 2.25 MB ") == 2359296
++
++
++def test_anything_else_is_refused():
++    from pantry.sizes import parse_size
++
++    for text in ["", "kb", "-1KB", "5 TB", "1.2.3", "ten"]:
++        with pytest.raises(ValueError):
++            parse_size(text)
