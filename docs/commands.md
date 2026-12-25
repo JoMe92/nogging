@@ -369,6 +369,39 @@ idempotent, so a crash between commit and materialize is safe to repeat.
 
 **Read more.** [Operating model](operating-model.md).
 
+## archive-record
+
+**Purpose.** Write a finished change's Git record from Beads, once, before it
+is archived. Task status lives in Beads while a change is live, so no command
+ticks a row or writes the execution log then; `archive-record` writes both at
+the end: one execution-log entry per mapped Bead in task order (its closure
+time, its commit references or "none found", and its note after the privacy
+filter; a note the filter cannot clear is withheld whole) and every mapped row
+ticked. An entry an older `sync` already wrote is not repeated, and a second
+run changes nothing and says so. It stages and commits nothing.
+
+**Common forms.**
+
+```bash
+./scripts/nogg archive-record <change>
+```
+
+**Admission.** Only the planning lock's owner, in the checkout its lock opened
+(the same check the commit guard uses). It refuses a name that is not a change
+name, a change that is not live, a change whose mapped Beads are not all
+closed (naming the open ones; the epic does not count) and a `tasks.md` or
+`execution-log.md` that is a link. It checks everything before it writes.
+
+**Next steps it prints.** Review the record, `openspec archive <change>` (every
+row is ticked, so it asks no incomplete-task question; a change with spec
+updates still asks you to confirm them), `nogg validate <change>`, commit as
+the `planning` writer, then `bd close` on the change's epic. `doctor` names the
+command in its `change ready to archive` NOTE.
+
+**Used by.** The Planning Agent, in the archive step of `/plan`.
+
+**Read more.** [Operating model](operating-model.md).
+
 ## task-done
 
 **Purpose.** Tick the `tasks.md` line that maps to a closed Bead. It is the last
