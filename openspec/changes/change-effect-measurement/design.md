@@ -113,11 +113,23 @@ neither imports the other.
 
 The layer's digest (sha256 over sorted path and content hash of the installed instruction files)
 goes into every result line. `run` refuses when the two digests are equal in a record of kind
-`effect`, and when they differ in a record of kind `a-a` (Decision 11). The set of skills whose
+`effect`, and when they differ in a record of kind `a-a` (Decision 11), after building the layers
+and before any container starts. `plan` builds no layers and so does not make this check
+(Decision 18, item 4). The set of skills whose
 files differ between the arms is computed from the two layers and becomes the record's
 `exercised_skills` unless the record names them.
 
-An installer that refuses, or a ref without `bin/cli.js`, fails `plan` before any money is spent.
+An installer that refuses, or a ref without `bin/cli.js`, fails `run` before any container starts,
+so before any money is spent.
+
+**The installed manifest follows the arm.** The tooling install writes
+`.nogging/installed-manifest.json` with the digests of the files the `before` ref installed. In each
+layer the manifest's entries for instruction files describe that layer's files as they are: the
+digest of the arm's own file, the patched content for a patch, and no entry for a file that
+`without_skills` removed. Every other entry stays as the tooling install wrote it. So `nogg doctor`
+in either arm reports no locally modified installed file. The manifest is not an instruction file and
+is not part of the digest; it follows from the instruction files, so an A/A record still has two
+equal digests (Decision 18, item 5).
 
 **Same agent by construction.** A record has one `agent` block (cli, version, model, effort,
 timebox, disabled tools, credential reference, the same rules as an impact arm file). Both arms use
@@ -182,7 +194,14 @@ file); whether to spend API money on Codex runs is a Product Owner decision (Ope
 
 `run` refuses a record that is not committed or has uncommitted changes, records the record's git
 blob hash in every result line, and refuses to append when the file already holds lines with
-another hash. `report` refuses mixed hashes and lists any line whose `started_at` precedes the
+another hash. Every result line also records an `inputs_digest`: sha256 over the path and git blob
+hash, at HEAD, of the record's committed prompt, its patches and every committed file in the
+directories of the named tasks (`bench/effect/tasks/<id>/`, which hold the task file, the issue and
+the hidden checks). `run` refuses a prompt, patch or task file that is not committed as it is, and
+refuses to append under another digest (stub lines are compared among themselves). The fixture
+bundle is not hashed: the task file pins `base_commit` and `reference_commit`, and a commit id
+already fixes the whole tree it names. The record itself is covered by the record hash, the arms'
+instruction sets by their layer digests, the image by `image_digest`. `report` refuses mixed hashes and lists any line whose `started_at` precedes the
 record's first commit. Margins, repetitions and tasks can therefore not be changed after looking.
 
 ### Decision 7: Interleaved runs, a fixed number, resume without paying twice
@@ -212,10 +231,13 @@ whose line is `infra_error`. An agent timeout is a failed run, not an infrastruc
   `docker` and a stub agent; the one large test with a real container needs
   `NOGG_BENCH_DOCKER=1` and a stub agent, and CI never sets it. No real agent run in CI.
 
-Rough order of magnitude, for the Product Owner's budget decision only: one Claude Opus run of a
-suite task is assumed at about 2 USD at list price (mostly cache reads and writes). A single-skill
-tier-2 run (Decision 9) is 100 runs, about 200 USD at list price; a whole-set tier-2 run is 180
-runs, about 360 USD; the calibration runs (Decision 11) about 200 runs. On the subscription token
+Rough order of magnitude, for the Product Owner's budget decision only: the committed suite tasks'
+`estimate` token counts, priced at Claude Opus 5.5's list price in `bench/prices.yaml`, give 0.49 to
+1.60 USD per run (median 1.03), which is what `plan` uses until measured results exist. A
+single-skill tier-2 run (Decision 9) is 100 runs, about 100 USD at that price; a whole-set tier-2
+run is 180 runs, about 185 USD; the calibration runs (Decision 11) are 220 runs, about 222 USD
+(Decision 18). The task estimates are reasoned guesses by the suite's authors, so the first measured
+medians may differ. On the subscription token
 these are rate-limit hours, not money. `plan` replaces these guesses with measured medians once the
 calibration is committed.
 
@@ -273,9 +295,10 @@ tasks, with the overhead tasks shown apart because a cost rise there is pure ove
 
 First the two outcomes:
 
-- **passing** (primary tasks): `same` if the 90 percent interval of the pass-rate difference lies
-  within ± `margins.passed_points`; else `better` or `worse` if the exact test is below 0.025 in
-  that direction; else `unclear`.
+- **passing** (primary tasks): `same` if both the 90 percent bootstrap interval of the pass-rate
+  difference and the 90 percent score interval for a paired difference (Tango) lie within
+  ± `margins.passed_points`; else `better` or `worse` if the exact test is below 0.025 in that
+  direction; else `unclear` (Decision 18, item 1).
 - **cost** (all tasks): `same` if the 90 percent interval of the cost ratio lies within
   [1/(1 + m), 1 + m] with m = `margins.cost_ratio`; else `higher` or `lower` if the sign-flip test is
   below 0.025 in that direction; else `unclear`.
@@ -284,7 +307,9 @@ The margin comes before significance: a shift too small to matter is `same`. The
 the first rule that applies:
 
 1. **not exercised**: the record names exercised skills, the change touches only skills, and none
-   of them loaded in any after-arm run;
+   of them loaded in any run of the arm that has the skill: a skill that one arm's `without_skills`
+   removes, or that one arm's commit does not contain, is looked for in the other arm's runs; a
+   skill both arms have is looked for in the after arm's runs (Decision 18, item 2);
 2. **inconclusive (incomplete)**: fewer than 90 percent of the planned pairs are complete, or the
    ceiling stopped the run;
 3. **worse**: passing `worse`;
@@ -318,7 +343,7 @@ evidence".
    debugging and the six neutral tasks at 2 repetitions (20 pairs); expected "only more
    expensive" or at least cost `higher`; (b) *damaged*: the installed agents block gets
    a committed patch telling the agent to stop after its first edit and not to run tests; run on one task of each
-   area at 3 repetitions (18 pairs); expected "worse". A miss is a blocking discovery: the instrument is not trusted until planning decides.
+   area at 5 repetitions (30 pairs, 60 runs; Decision 18, item 1); expected "worse". A miss is a blocking discovery: the instrument is not trusted until planning decides.
 
 Until the A/A and sensitivity results are committed, every report carries the line "instrument
 not yet calibrated".
@@ -431,6 +456,8 @@ CEM-014 owner credential (po-only) ───────────────
 - Wave 3: CEM-005 after CEM-004 (it drives the verdict code).
 - Wave 4: CEM-007 after CEM-003, CEM-004, CEM-005 and CEM-006 (it documents them).
 - Wave 5: CEM-015 after CEM-003, CEM-004, CEM-005, CEM-014 and all six suite Beads.
+- Amendment (Decision 18): CEM-016 (verdict) and CEM-017 (runner) in parallel, they write disjoint
+  files; CEM-018 (the suite in real containers) after CEM-017; CEM-015 after all three.
 
 First end-to-end value: after CEM-001 to CEM-004, a stub-agent before/after run on the example
 effect task produces a report and a verdict.
@@ -444,12 +471,156 @@ affects. The repository check is a shell test in `scripts/` and is discovered by
 Large tests run only with `NOGG_BENCH_DOCKER=1`. Real agent runs happen only in CEM-015, on the run
 host, with the owner's credential.
 
+### Decision 18: Amendment for a trustworthy verdict before paid runs (brief SPEC-ritix)
+
+Planned 2026-12-25, after every task but CEM-014 and CEM-015 had merged; written from the merged
+`effect_{stats,report,run,plan,simulate}.py`, `effect_layer.py` and the discoveries on CEM-003,
+CEM-004 and CEM-009. Not under the feature freeze; no new tool and no new metric.
+
+**1. Passing counts as `same` only when two intervals agree.** With every primary pair concordant
+(both arms pass, or both fail) the stratified percentile bootstrap has zero width, so passing was
+`same` on 8 pairs, and rule 5 or 7 could follow (the CEM-004 Lead's probe: 200 of 200 seeds). Zero
+discordant pairs in 8 do not show a difference below 15 points: the exact one-sided 95 percent bound
+on the discordance is 1 − 0.05^(1/8) = 31 percent. The rule therefore adds a 90 percent score
+interval for a paired difference of proportions (Tango 1998) and needs both intervals within the
+margin. With b pairs where only the after arm passed, c where only the before arm passed, n pairs and
+d the difference after minus before, the score statistic is
+
+  T(d) = (b − c − n·d) / √(n·(2·q + d·(1 − d))),  q = (√(B² − 4AC) − B) / (2A),
+  A = 2n, B = −b − c + (2n − b + c)·d, C = −c·d·(1 − d),
+
+where q is the maximum-likelihood estimate of the before-only probability with the difference held
+at d. The interval is every d with |T(d)| ≤ z(0.95) = 1.645, found by bisection on each side of
+(b − c)/n; no dependency is needed. For b = c = 0, q is 0 for d > 0 (and −d for d < 0), so
+T(d)² = n·d/(1 − d) and the bounds are ±z²/(n + z²).
+
+Checked by our own calculation before writing it here (a script outside the repository): the closed
+form of q equals a numerical maximisation of the restricted likelihood (for example n = 20, b = 3,
+c = 1, d = 0.05 gives 0.069569 both ways; n = 48, b = 10, c = 12, d = 0.02 gives 0.219892), and the
+bisection roots with zero discordant pairs equal z²/(n + z²): n = 8 gives ±25.3 points, n = 16
+±14.5, n = 18 ±13.1, n = 20 ±11.9, n = 48 ±5.3. The brief's "about 25" and "about 12" hold. With
+the default 15-point margin, passing can be `same` from 16 primary pairs on, and only if they
+all agree: at 20 pairs one discordant pair already gives −7.5 to +19.6, and b = c = 1 gives ±15.7.
+At 48 pairs up to b = c = 6 (±12.4) is still `same`, and b = c = 10 (±15.5) is not. More hand values for
+the tests, in points: n = 20, b = c = 2 gives ±18.8; n = 18, b = 0, c = 7 gives −58.0 to −20.7.
+
+**Which n.** n is the number of complete primary pairs. Pairs of one task share the task, so they
+are not independent draws from a population of tasks; they are independent repetitions given the
+task (a fresh container each, nothing shared between runs). Decision 9 already makes the inference
+conditional on the suite's tasks ("on these N tasks"), and the bootstrap already resamples within
+tasks. Given the tasks, pooling all pairs into one score interval ignores the strata, which can only
+widen it (the pooled spread is the within-task spread plus the spread between tasks), so it stays
+conservative for that conditional question. Counting tasks instead (n = 4 for one area) would
+answer a different question, whether the effect holds for other tasks, which the design already
+declines; it would also give ±40 points at four tasks, so no one-skill run could ever show `same`.
+The report keeps saying "on these N tasks".
+
+The score interval is the second condition, not a replacement: the bootstrap also covers the
+stratified layout, and passing must clear both. Cost is unchanged: its log ratios are continuous,
+so its bootstrap interval has zero width only if every pair has the same ratio. The simulation's
+false-alarm check (Decision 11, item 1) still covers it.
+
+**Do the calibration shapes still reach their verdicts?** Checked with the merged simulator (200
+seeded draws each, the score condition added to a copy of the passing outcome outside the
+repository):
+
+| Shape | Scenario | Merged rule | With the score interval |
+| --- | --- | --- | --- |
+| A/A, 24 area tasks as primary + 6 neutral as overhead × 2 | no effect | rule 7 in 20, rule 8 in 176, a claimed effect in 4 | rule 7 in 2, rule 8 in 195, a claimed effect in 3 |
+| bloated, 4 primary + 6 overhead × 2 | cost × 1.5 | "only more expensive" in 173 | the same, 173 |
+| damaged, 6 primary × 3 | passing 75 → 25 percent | "worse" in 132 | the same, 132 |
+| tier 2 one skill, 4 + 6 × 5 | no effect | rule 8 in 196 | the same |
+
+The new condition can only turn passing `same` into `unclear` (or, rarely, a direction). The A/A
+acceptance (rule 7 or 8) and the bloated expectation ("only more expensive", or at least cost
+`higher`, which rule 6 gives with passing `unclear`) are unaffected. The A/A will now mostly say
+"inconclusive", which is the honest answer at 48 primary pairs. Expect the same of a one-skill tier-2
+run: with 20 primary pairs passing is `same` only if every pair agrees.
+
+The damaged run is not affected by the new rule, but the check shows it is too small: at 18 pairs
+a 50-point harm is seen as "worse" in only 62 to 66 percent of draws, and a miss is a blocking
+discovery that stops the calibration. Repetitions 4 and 5 give 78 and 90 percent at 50 points (97
+and 99.5 percent at 60 points). **The damaged record runs 5 repetitions: 30 pairs, 60 runs.** The
+bloated record stays at 20 pairs. Its smallest detectable cost effect at the uncalibrated spread
+is about 40 percent, so a padding that raises cost by less may be missed. CEM-015 prints `simulate
+--change` for both sensitivity records before their first run, so the owner sees this before paying.
+**Calibration total: 120 + 40 + 60 = 220 runs**, about 222 USD at list price by the tool's own
+estimate from the task estimates (Decision 8; the damaged figure depends on the six tasks chosen,
+and the bloated after arm will cost more than its estimate by design).
+
+**2. Rule 1 looks at the arm that has the skill.** On a record that removes a skill
+(`after.without_skills`), the after arm can never load it, so rule 1 always said "not exercised". The
+question rule 1 asks is whether the agent used the skill where it was offered. So it looks at the
+runs of the arm whose layer has the skill. A skill that one arm's `without_skills` removes, or that
+is absent from one arm's commit, is looked for in the other arm. A skill that both arms have (its
+content changed) is looked for in the after arm, as before. The shipped example record (before
+without the skill, after with it) does not show the difference, so CEM-016 tests the removal case
+directly.
+
+**3. What `inputs_digest` covers.** As implemented, and now stated in Decision 6 and the spec: the
+committed prompt, the patches and every committed file of the named tasks' directories. The fixture
+bundles need no entry because the task files pin commit ids. No task: CEM-003 built it and tests
+it ("the prompt and tasks cannot change after the first run").
+
+**4. `plan` builds no layers; the spec is corrected, no task.** The spec said `plan` and `run` refuse
+equal (`effect`) or different (`a-a`) layers. Building them means installing two refs per task,
+running their installers as the host user (Decision 3), and takes minutes. `plan` is meant to be the
+free, quick step before committing a record. `run` builds the layers and refuses before any
+container starts, so nothing is spent on a wrong record either way. The scenarios now say `run`.
+
+**5. The manifest follows the arm (task CEM-017).** Otherwise `nogg doctor` in the after arm
+reports the changed skill as a locally modified installed file. That is a difference between the
+arms outside the instruction set, and it names the skill under test. No reason against was found:
+the manifest is written by the tooling ref's installer, and only its instruction-file entries change.
+
+**6. Output that is not UTF-8 (task CEM-017).** `docker.py` (SPEC-n677's file, not edited here)
+decodes docker output strictly. Hidden-check output with other bytes raises an error: the run
+ends as `infra_error`, and in a regrade the error is not caught at all. The effect side decodes every
+docker call it makes with the undecodable bytes replaced, as it already does for the repository
+state and the diff. A check's PASSED/FAILED lines are ASCII, so replacing other bytes changes no
+grade.
+
+**7. Exit 126 and 137 (tasks CEM-016 and CEM-017).** 125 is docker's own failure. 126 (cannot run)
+and 137 (killed) also happen inside a healthy container, for example a check killed for memory
+because of the agent's code. Counting those as `infra_error` would drop the pair instead of failing
+the run, and the drop can be uneven between the arms. So the rule is narrowed to what is certainly
+docker: 125 always; 126 or 137 only when the container is no longer running afterwards. Otherwise the
+run is graded as not passed, with the exit status in its reason. The report also shows the
+`infra_error` count per arm and says when the two differ, so uneven exclusion stays visible either way.
+
+**8. The UI area is all invented.** Recorded as a known limitation under Risks; no task.
+
+**9. What the calibration checks (CEM-015 and task CEM-018).** Three things learned from the suite
+reviews:
+
+- Tasks that pass in every run of both arms have no room to show an improvement. The
+  design-review issues list their ten rules, so that area may be one. The A/A report's per-task
+  view names them, and CEM-015 records a discovery for planning naming every such task.
+- Design-review runs that fail only `test_correct_code_is_not_flagged` (the decoy) suggest a fixture
+  problem. If the decoy is flagged often in both arms, the area is not used for a verdict until its
+  fixture is fixed.
+- No suite task has run in a real container. The planning tasks install node and the OpenSpec CLI
+  inside `python:3.13-slim`, and the recovery tasks build their state in setup. CEM-018 runs every
+  suite task in real containers with a stub agent before any paid run: the reference passes and an
+  agent that changes nothing fails, in both arms. It costs no money, so a broken environment is found
+  for free.
+
+**For the owner, restated in CEM-014 and CEM-015.** 220 runs (A/A 120, bloated 40, damaged 60).
+The tool's estimate is 0.49 to 1.60 USD per run at list price, about 222 USD in all, which
+`plan` prints per record. The runs happen on the x86_64 PC with Docker (impact design Decision 22).
+No paid run starts without the Product Owner's explicit yes and the ceiling they set.
+
 ## Risks / Trade-offs
 
 - **Most single-skill pass effects will be invisible.** → Stated in every report through the
   smallest detectable effect; the instrument's strength is cost and gross harm (Decision 9).
 - **Fixture tasks may not represent real work.** → Origins from real failures, outcome grading,
   neutral tasks; the impact benchmark (tier 3) remains the external check.
+- **Known limitation: all four UI tasks are invented.** No closed UI failure Bead or pull request
+  existed to rebuild (discovery on TASK-CEM-009), so guard 3 of Decision 15 (half of an area from
+  real failures) is not met for `ui`. A UI result says less about real work than the other areas';
+  the procedure page and a UI record's hypothesis should say so. A later Bead can replace one or two
+  tasks when a real UI failure is closed.
 - **Installing two refs could differ in more than instructions.** → Tooling from the `before` ref
   for both arms, digests in every line, refusal on equal or unexpected layers (Decision 3).
 - **Credentials in containers.** → Environment variable only, `0600`, redacted, no login file
@@ -471,8 +642,9 @@ page announces it. Removing the change means deleting both and the one call in
 
 Only Product Owner decisions; every technical point is decided above.
 
-1. **Budget.** The hard ceiling for the calibration runs of CEM-015 (about 200 runs; Decision 8's
-   rough figure is about 400 USD at list price, or rate-limit hours on the subscription token), and
+1. **Budget.** The hard ceiling for the calibration runs of CEM-015 (220 runs; the tool's own
+   estimate from the task estimates is about 222 USD at list price, or rate-limit hours on the
+   subscription token; Decision 18), and
    the default ceiling the procedure page recommends for one tier-2 run.
 2. **The owner's credential step** (CEM-014): run `claude setup-token` and put
    `CLAUDE_CODE_OAUTH_TOKEN` into the run host's environment, never into a file in the repository.
