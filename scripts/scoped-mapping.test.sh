@@ -60,7 +60,9 @@ p=pathlib.Path(os.environ['TRACKER']);issues=json.loads(p.read_text())
 if sys.argv[1]=='list':print(json.dumps(issues))
 elif sys.argv[1]=='create':
  labels=sys.argv[sys.argv.index('--labels')+1].split(',')
- issues.append(dict(id='SPEC-created',labels=labels,status='open'));p.write_text(json.dumps(issues))
+ issues.append(dict(id='SPEC-created%d'%len(issues),labels=labels,status='open'));p.write_text(json.dumps(issues))
+ print(issues[-1]['id'])
+elif sys.argv[1:3]==['dep','add']:pass
 else:sys.exit(2)
 ''');stub.chmod(0o755)
     env={**os.environ,'NOGGING_ROOT':str(root),'TRACKER':str(tracker),'PATH':str(binaries)+os.pathsep+os.environ['PATH']}
@@ -72,10 +74,11 @@ else:sys.exit(2)
         return json.loads(subprocess.check_output([sys.executable,'-c',code,str(source/'scripts/nogg')],env=env,text=True))
     assert nogg('materialize','alpha').returncode!=0
     before=len(json.loads(tracker.read_text()))
+    # The first run creates beta's epic, then its task (beads-owned-status Decision 6).
     assert nogg('materialize','beta').returncode==0
-    assert len(json.loads(tracker.read_text()))==before+1
+    assert len(json.loads(tracker.read_text()))==before+2
     assert nogg('materialize','beta').returncode==0
-    assert len(json.loads(tracker.read_text()))==before+1
+    assert len(json.loads(tracker.read_text()))==before+2
     # Independently finish the newly materialized beta task in the tracker;
     # alpha remains malformed throughout beta's readiness. Sync reads, never writes.
     seeded=head();plan_bytes={change:path.read_bytes() for change,path in files.items()}
@@ -135,7 +138,7 @@ else:sys.exit(2)
         assert health_path.read_text()==damaged
     health_path.write_bytes(original_health)
     assert not (files['alpha'].parent/'execution-log.md').exists()
-    assert len(json.loads(tracker.read_text()))==before+1, 'followup invented a mapped Bead'
+    assert len(json.loads(tracker.read_text()))==before+2, 'followup invented a mapped Bead'
     assert files['alpha'].read_text().count('TASK-')==1, 'followup invented a checkbox'
     # Conflicting tracker identities and unreadable tracker responses prevent
     # every reconciliation write, even to an otherwise valid change.

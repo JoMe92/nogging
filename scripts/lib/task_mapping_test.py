@@ -58,6 +58,15 @@ class TaskMappingTest(unittest.TestCase):
         # An unmapped Bead does not need a Git ref or an active tasks.md.
         self.assertIsNone(tm.require_task_mapping_at_ref(bead, self.root, "missing-ref"))
 
+    def test_a_change_epic_is_unmapped_and_an_epic_with_a_task_label_is_refused(self):
+        # beads-owned-status Decision 6: the epic satisfies no task, so a launch needs no base for it.
+        epic = {"labels": ["openspec:change:board-filters", "openspec:epic"]}
+        self.assertIsNone(tm.require_task_mapping_at_ref(epic, self.root, "missing-ref"))
+        both = {"labels": ["openspec:change:board-filters", "openspec:epic", "openspec:task:TASK-BRD-001"]}
+        with self.assertRaises(tm.TaskMappingRefused) as caught:
+            tm.require_task_mapping_at_ref(both, self.root, "HEAD")
+        self.assertIn("mismatched OpenSpec task mapping", str(caught.exception))
+
     def test_a_task_label_for_an_archived_change_is_unmapped(self):
         archived = self.root / "openspec/changes/archive/2026-12-13-board-filters"
         archived.parent.mkdir(parents=True)

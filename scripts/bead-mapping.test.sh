@@ -67,6 +67,28 @@ for extra in ([], [fast], [dict(fast,status='open')], [dict(fast,status='blocked
     opened=dict(mapped,status='open')
     assert not m.change_completion('alpha',tasks,[opened]+extra).complete
     assert m.archive_ready_changes(tasks,[opened]+extra)==[]
+# beads-owned-status Decision 6: the change epic (classified in plan_records_test.py) satisfies no
+# task, the audit reports two epics of one change naming both, and archive readiness ignores
+# an open epic.
+epic = {'id':'SPEC-epic','status':'open','labels':[change,'openspec:epic'],'dependencies':[]}
+with patch.object(m,'task_map',return_value=(tasks,[])), patch.object(m,'beads',return_value=[mapped,epic]), patch.object(m,'limbo_warnings',return_value=[]):
+    _tasks,_returned,problems,_warnings=m.validate()
+    assert problems==[], problems
+    _t,_i,diagnostics,_w=m.mapping_audit()
+    plans,quarantined=m.reconciliation_plan(tasks,[mapped,epic],diagnostics)
+    assert plans=={'alpha':[mapped]} and not quarantined
+twin = dict(epic, id='SPEC-epic2')
+with patch.object(m,'task_map',return_value=(tasks,[])), patch.object(m,'beads',return_value=[mapped,epic,twin]), patch.object(m,'limbo_warnings',return_value=[]):
+    _tasks,_returned,problems,_warnings=m.validate()
+    assert problems==['change alpha has more than one epic: SPEC-epic, SPEC-epic2'], problems
+    _t,_i,diagnostics,_w=m.mapping_audit()
+    blocking,_left=m.scoped_mapping_selection(diagnostics,'alpha')
+    assert [d.bead_ids for d in blocking]==[('SPEC-epic','SPEC-epic2')], blocking
+    assert m.scoped_mapping_selection(diagnostics,'beta')[0]==[], 'two epics of alpha must not block beta'
+assert m.change_completion('alpha',tasks,[mapped,epic]).complete
+assert m.archive_ready_changes(tasks,[mapped,epic])==['alpha']
+assert not m.change_completion('alpha',tasks,[epic]).complete, 'an epic alone satisfies no task'
 print('Bead mapping: mapped/followup/unmapped, inherited duplicates, illegal combinations and typed scoped diagnostics passed; '
-      'a fast-lane Bead is a valid unmapped Bead for validate, sync, completion and archive readiness')
+      'a fast-lane Bead is a valid unmapped Bead for validate, sync, completion and archive readiness; '
+      'a change epic is valid, two epics are a scoped defect, and an open epic never holds back the archive')
 PY

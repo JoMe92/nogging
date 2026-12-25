@@ -16,6 +16,7 @@ from spec_ids import COMMIT_FULL as SHA, KEBAB_NAME as CHANGE, TASK_ID as TASK
 
 CHANGE_LABEL = "openspec:change:"
 TASK_LABEL = "openspec:task:"
+EPIC_LABEL = "openspec:epic"
 
 
 def labels_of(bead: dict[str, Any]) -> tuple[set[str], set[str]]:
@@ -104,7 +105,9 @@ def require_task_mapping_at_ref(bead: dict[str, Any], repo: str | Path, ref: str
     changes, tasks = labels_of(bead)
     if not tasks:
         return
-    if len(changes) != 1 or len(tasks) != 1 or not all(TASK.fullmatch(item) for item in tasks):
+    labels = bead.get("labels")
+    epic = isinstance(labels, list) and EPIC_LABEL in labels   # an epic is no task (beads-owned-status Decision 6)
+    if epic or len(changes) != 1 or len(tasks) != 1 or not all(TASK.fullmatch(item) for item in tasks):
         raise TaskMappingRefused("worker launch refused: the Bead has a mismatched OpenSpec task mapping; "
                                  "inspect its labels and the approved task list before retrying")
     change = next(iter(changes))

@@ -168,7 +168,8 @@ check "sync leaves the tree clean" is "$(git -C "$repo" status --porcelain)" ""
 echo "[$fast_closed]" > "$work/beads.json"
 rc=0; out=$(run materialize demo) || rc=$?
 check "materialize runs beside the fast-lane Bead" is "$rc" 0
-check "materialize creates only the change's own task" is "$(creates)" 1
+check "materialize creates only the change's own task" is "$(grep -c $'\x1f--type\x1ftask\x1f' "$bd_log")" 1
+check "materialize creates the change's epic beside it" is "$(grep -c $'\x1f--type\x1fepic\x1f' "$bd_log")" 1
 check "materialize maps the task, not the fast-lane Bead" has "$(cat "$bd_log")" "openspec:change:demo,openspec:task:TASK-DEMO-001"
 rm -f "$bd_log"
 

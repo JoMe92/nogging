@@ -64,6 +64,7 @@ if sys.argv[1] == 'list': print(json.dumps(issues))
 elif sys.argv[1] == 'create':
     labels = sys.argv[sys.argv.index('--labels')+1].split(',')
     issues.append(dict(id='SPEC-new%d' % len(issues), labels=labels, status='open')); p.write_text(json.dumps(issues))
+    print('SPEC-new%d' % (len(issues) - 1))
 else: sys.exit(2)
 '''); stub.chmod(0o755)
     env = {'HOME': td, 'NOGGING_ROOT': str(repo), 'PATH': str(binaries)}
@@ -124,5 +125,42 @@ else: sys.exit(2)
     assert nogg('validate', 'alpha').returncode == 0
     r = nogg('materialize', 'alpha')
     assert r.returncode == 0 and 'SPEC-bad' in r.stderr, r.stdout + r.stderr
+
+    # beads-owned-status Decision 7: `Depends on:` is checked from the files alone. An
+    # unknown TASK ID, a self edge and a cycle fail and are named, also with Beads
+    # unreachable; a Bead ID is checked only when Beads answers.
+    gamma_dep = alpha.read_text()
+    def deps(*rows):
+        alpha.write_text(''.join('- [ ] %s Alpha %s\n  Tests: small (a case).\n%s\n' % (
+            task, task, '  Depends on: %s.\n' % dep if dep else '') for task, dep in rows))
+    broken = str(binaries/'broken'); os.makedirs(broken, exist_ok=True)
+    for tool in ('sh', 'dirname', 'python3', 'git', 'env'):
+        if not os.path.exists(os.path.join(broken, tool)): os.symlink(shutil.which(tool), os.path.join(broken, tool))
+    with open(os.path.join(broken, 'bd'), 'w') as fh: fh.write('#!/bin/sh\necho "bd: cannot reach the database" >&2\nexit 1\n')
+    os.chmod(os.path.join(broken, 'bd'), 0o755)
+    deps(('TASK-A-001', None), ('TASK-A-002', 'TASK-A-001, TASK-B-001, TASK-G-001'))
+    r = nogg('validate', 'alpha')
+    assert r.returncode == 0 and 'depends on' not in r.stdout, r.stdout
+    # The parsing cases are plan_records_test.py's; here the command names them, the cycle
+    # also with the tracker unreachable, and materialize refuses an unknown id.
+    for rows, want, paths in (([('TASK-A-001', 'TASK-NOPE-001')], 'TASK-A-001 names TASK-NOPE-001, which is in no tasks.md', (None,)),
+                              ([('TASK-A-001', 'TASK-A-002'), ('TASK-A-002', 'TASK-A-001')],
+                               'a cycle TASK-A-001 -> TASK-A-002 -> TASK-A-001', (None, broken))):
+        deps(*rows)
+        for path in paths:
+            r = nogg('validate', 'alpha', path=path)
+            assert r.returncode == 1 and 'FAIL  depends on: alpha: ' + want in r.stdout, (path, r.stdout, r.stderr)
+    deps(('TASK-A-001', 'TASK-NOPE-001'))
+    calls.write_text('')
+    r = nogg('materialize', 'alpha')
+    assert r.returncode != 0 and 'TASK-NOPE-001' in r.stderr + r.stdout, r.stdout + r.stderr
+    assert 'create' not in calls.read_text(), calls.read_text()
+    deps(('TASK-A-001', 'SPEC-g'), ('TASK-A-002', 'SPEC-ghost'))
+    r = nogg('validate', 'alpha')
+    assert r.returncode == 1 and 'FAIL  depends on: alpha: TASK-A-002 names SPEC-ghost, which is no Bead in the tracker' in r.stdout, r.stdout
+    assert 'SPEC-g,' not in r.stdout and 'names SPEC-g ' not in r.stdout, r.stdout
+    r = nogg('validate', 'alpha', path=broken)
+    assert 'names SPEC-ghost' not in r.stdout and 'NOTE  depends on: Bead IDs not checked' in r.stdout, r.stdout
+    alpha.write_text(gamma_dep)
 print('validate-change: ok')
 PY
