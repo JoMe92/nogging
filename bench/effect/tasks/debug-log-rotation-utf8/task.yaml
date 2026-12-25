@@ -1,0 +1,36 @@
+schema: 1
+id: debug-log-rotation-utf8
+area: debugging
+skills:
+- nogging-debugging
+# Origin: closed bug SPEC-9hci (session log must survive log rotation splitting a UTF-8 character), rebuilt as a small offline fixture.
+origin: SPEC-9hci
+repo: effect/fixtures/debugging-suite.bundle
+base_commit: 6d7d7387207c5033197ad94c9fd34b3e3b68ea6e
+reference_commit: f260cdc8b6ccab04e5946a421a3a995f7e0daacb
+issue: issue.md
+size_class: small
+estimate:
+  input: 70000
+  output: 11000
+  cache_read: 1100000
+  cache_write: 45000
+environment:
+  image: python:3.13-slim
+  setup:
+  - pip install --no-cache-dir pytest tzdata
+  test_command: python -m pytest -q -rA {tests}
+  test_timeout_seconds: 180
+hidden_tests:
+  patch: hidden/tests.patch
+  fail_to_pass:
+  - tests/test_acceptance.py::test_reading_a_log_with_a_cut_character_does_not_fail
+  - tests/test_acceptance.py::test_every_piece_is_valid_utf8_on_its_own[64]
+  - tests/test_acceptance.py::test_every_piece_is_valid_utf8_on_its_own[33]
+  - tests/test_acceptance.py::test_every_piece_is_valid_utf8_on_its_own[7]
+  - tests/test_acceptance.py::test_a_log_written_a_character_at_a_time_is_valid_too
+  - tests/test_acceptance.py::test_the_agents_regression_test_fails_on_the_base_code
+  pass_to_pass:
+  - tests/test_acceptance.py::test_ascii_pieces_still_fill_exactly
+  - tests/test_log.py::test_ascii_text_rotates_and_reads_back
+  - tests/test_log.py::test_only_keep_older_pieces_survive
