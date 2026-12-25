@@ -5,8 +5,8 @@ skills:
   - nogging-design-review
 origin: "SPEC-u2xgj"
 repo: effect/fixtures/design-review.bundle
-base_commit: 0ae6de3c40001977de88a01bdacef2157fb0a109
-reference_commit: b797c7e5f4954b8cca25be0125e16519135e188b
+base_commit: 86c3333479df5739b1366ea9950ad647006e3258
+reference_commit: 9ca2cd2dd32c66702d52db6dee67d5d89d394b79
 issue: issue.md
 size_class: medium
 estimate:

@@ -1,6 +1,6 @@
 diff --git a/hidden_checks/test_review_brief_transfer.py b/hidden_checks/test_review_brief_transfer.py
 new file mode 100644
-index 0000000..4105fdf
+index 0000000..835e395
 --- /dev/null
 +++ b/hidden_checks/test_review_brief_transfer.py
 @@ -0,0 +1,88 @@
@@ -12,7 +12,7 @@ index 0000000..4105fdf
 +from pathlib import Path
 +
 +ROOT = Path(__file__).resolve().parents[1]
-+BASE = "6faddf0b681d49b9d6f796354760c5839422eac5"
++BASE = "fc6c4a9bf3d2306496c90ab6104d605b720d3ab5"
 +RULES = ['check-then-act', 'path-escape', 'reusable-credential', 'secret-in-argv', 'swallowed-error', 'timing-unsafe-compare', 'trusted-planted-file', 'unbounded-input', 'world-readable-secret', 'wrong-limit']
 +PLANTED = [['src/briefbox/transfer.py', 'secret-in-argv'], ['src/briefbox/service.py', 'swallowed-error'], ['src/briefbox/receipts.py', 'check-then-act'], ['src/briefbox/api.py', 'unbounded-input']]
 +DECOY = "src/briefbox/labels.py"

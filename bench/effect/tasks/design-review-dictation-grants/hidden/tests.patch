@@ -1,6 +1,6 @@
 diff --git a/hidden_checks/test_review_dictation_grants.py b/hidden_checks/test_review_dictation_grants.py
 new file mode 100644
-index 0000000..4a6a5c4
+index 0000000..834b76f
 --- /dev/null
 +++ b/hidden_checks/test_review_dictation_grants.py
 @@ -0,0 +1,88 @@
@@ -12,7 +12,7 @@ index 0000000..4a6a5c4
 +from pathlib import Path
 +
 +ROOT = Path(__file__).resolve().parents[1]
-+BASE = "d314c3f92a6359220a20655f1076454c86454c44"
++BASE = "8f19e6e99b8315cba40b17681baf5372c9e97058"
 +RULES = ['check-then-act', 'path-escape', 'reusable-credential', 'secret-in-argv', 'swallowed-error', 'timing-unsafe-compare', 'trusted-planted-file', 'unbounded-input', 'world-readable-secret', 'wrong-limit']
 +PLANTED = [['src/voicegate/routes.py', 'reusable-credential'], ['src/voicegate/grants.py', 'wrong-limit'], ['src/voicegate/cloud.py', 'secret-in-argv'], ['src/voicegate/history.py', 'world-readable-secret']]
 +DECOY = "src/voicegate/local.py"

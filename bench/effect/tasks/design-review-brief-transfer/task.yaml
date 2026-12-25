@@ -5,8 +5,8 @@ skills:
   - nogging-design-review
 origin: "SPEC-hyju"
 repo: effect/fixtures/design-review.bundle
-base_commit: 6faddf0b681d49b9d6f796354760c5839422eac5
-reference_commit: 1e76f1f405b4366b8a22322050f6962036258f62
+base_commit: fc6c4a9bf3d2306496c90ab6104d605b720d3ab5
+reference_commit: 396ca9308444bbd698c173d1fc986385b8a26bef
 issue: issue.md
 size_class: medium
 estimate:

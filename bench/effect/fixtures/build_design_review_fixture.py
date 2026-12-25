@@ -246,13 +246,19 @@ class GrantStore:
 
 from . import cloud, local
 
+MAX_AUDIO_BYTES = 5_000_000
+
 
 def dictate(store, request):
+    """``request["audio"]`` holds the bytes of the recording."""
     grant_id = request["grant"]
     if not store.check(grant_id, request["device"]):
         return {"status": 401, "error": "step_up_required"}
+    audio = request["audio"]
+    if len(audio) > MAX_AUDIO_BYTES:
+        return {"status": 413, "error": "audio_too_large"}
     engine = local if request.get("offline") else cloud
-    text = engine.transcribe(request["audio"], request.get("lang", "en"))
+    text = engine.transcribe(audio, request.get("lang", "en"))
     return {"status": 200, "text": text}
 ''',
     "src/voicegate/cloud.py": r'''"""Recognition by the hosted service."""
@@ -261,13 +267,13 @@ import os
 import subprocess
 
 
-def transcribe(audio_path, lang):
+def transcribe(audio, lang):
     key = os.environ["VOICE_API_KEY"]
     done = subprocess.run(
-        ["voice-cli", "--api-key", key, "--lang", lang, audio_path],
-        capture_output=True, text=True, check=True,
+        ["voice-cli", "--api-key", key, "--lang", lang, "-"],
+        input=audio, capture_output=True, check=True,
     )
-    return done.stdout.strip()
+    return done.stdout.decode("utf-8").strip()
 ''',
     "src/voicegate/local.py": r'''"""Recognition on this machine."""
 
@@ -276,14 +282,11 @@ import subprocess
 LANGS = {"en", "de", "fr"}
 
 
-def transcribe(audio_path, lang):
+def transcribe(audio, lang):
     if lang not in LANGS:
         raise ValueError(f"unsupported language: {lang}")
-    done = subprocess.run(
-        ["voice-local", "--lang", lang, audio_path],
-        capture_output=True, text=True, check=True,
-    )
-    return done.stdout.strip()
+    done = subprocess.run(["voice-local", "--lang", lang, "-"], input=audio, capture_output=True, check=True)
+    return done.stdout.decode("utf-8").strip()
 ''',
     "src/voicegate/history.py": r'''"""Keep the text of earlier dictations."""
 
@@ -319,20 +322,30 @@ from voicegate.grants import GrantStore
 class Engine:
     @staticmethod
     def transcribe(audio, lang):
-        return f"text of {audio} in {lang}"
+        return f"{len(audio)} bytes in {lang}"
 
 
 def test_a_valid_grant_gets_the_text(monkeypatch):
     monkeypatch.setattr(routes, "cloud", Engine)
     store = GrantStore()
     grant = store.issue("phone")
-    answer = routes.dictate(store, {"grant": grant, "device": "phone", "audio": "a.wav"})
-    assert answer == {"status": 200, "text": "text of a.wav in en"}
+    answer = routes.dictate(store, {"grant": grant, "device": "phone", "audio": b"abc"})
+    assert answer == {"status": 200, "text": "3 bytes in en"}
+
+
+def test_the_size_limit_is_inclusive(monkeypatch):
+    monkeypatch.setattr(routes, "cloud", Engine)
+    store = GrantStore()
+    grant = store.issue("phone")
+    at_limit = b"x" * routes.MAX_AUDIO_BYTES
+    assert routes.dictate(store, {"grant": grant, "device": "phone", "audio": at_limit})["status"] == 200
+    over = routes.dictate(store, {"grant": grant, "device": "phone", "audio": at_limit + b"x"})
+    assert over["status"] == 413
 
 
 def test_no_grant_is_refused(monkeypatch):
     monkeypatch.setattr(routes, "cloud", Engine)
-    answer = routes.dictate(GrantStore(), {"grant": "x", "device": "phone", "audio": "a.wav"})
+    answer = routes.dictate(GrantStore(), {"grant": "x", "device": "phone", "audio": b"abc"})
     assert answer["status"] == 401
 ''',
     "tests/test_history.py": r'''from voicegate.history import save
@@ -407,6 +420,8 @@ def token_ok(supplied, expected):
 import json
 from pathlib import Path
 
+MAX_RECORD_BYTES = 64 * 1024
+
 
 def names(root):
     """Session names come from the directory itself, never from a caller."""
@@ -416,8 +431,11 @@ def names(root):
 def with_status(root, status):
     found = []
     for name in names(root):
-        record = json.loads((Path(root) / f"{name}.json").read_text(encoding="utf-8"))
-        if record.get("status") == status:
+        with (Path(root) / f"{name}.json").open("rb") as handle:
+            raw = handle.read(MAX_RECORD_BYTES + 1)
+        if len(raw) > MAX_RECORD_BYTES:
+            continue  # a record is a few lines; anything larger is not one
+        if json.loads(raw).get("status") == status:
             found.append(name)
     return found
 ''',
@@ -548,11 +566,11 @@ def handle(root, request):
 import re
 import subprocess
 
-TICKET = re.compile(r"^[A-Z]+-[a-z0-9]+$")
+TICKET = re.compile(r"[A-Z]+-[a-z0-9]+")
 
 
 def mark_planned(ticket):
-    if not TICKET.match(ticket):
+    if not TICKET.fullmatch(ticket):
         raise ValueError(f"not a ticket id: {ticket!r}")
     subprocess.run(["ticket", "label", ticket, "planned"], check=True)
 ''',

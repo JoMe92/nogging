@@ -5,8 +5,8 @@ skills:
   - nogging-design-review
 origin: "SPEC-fmt6x"
 repo: effect/fixtures/design-review.bundle
-base_commit: d314c3f92a6359220a20655f1076454c86454c44
-reference_commit: 9ec13a9ae3794485ad07edfb5b51fb43e62dde58
+base_commit: 8f19e6e99b8315cba40b17681baf5372c9e97058
+reference_commit: fd8e28291c6047b89efc3c239f8e8abd9ac267d6
 issue: issue.md
 size_class: medium
 estimate:
