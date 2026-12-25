@@ -11,8 +11,10 @@ Counting follows the impact usage helper so that the two agree on the recorded f
   response id; the last valid revision of each is kept (the model, the uncached input and, for
   Claude, the cache read must not change, and the output must not shrink); Codex's ``event_msg``
   token summaries overlap the per-response records and are ignored;
-* both vendors report input inclusive of cached tokens, so fresh input is that figure minus the cache
-  read and cache write counts, never below zero.
+* fresh input excludes cache reads and writes. Claude reports ``input_tokens`` apart from its cache
+  counts, so that figure is already the fresh input; only Codex reports input inclusive of cached
+  tokens, so its fresh input is that figure minus the cache read and cache write counts, never
+  below zero.
 
 A *turn* is one assistant message (Claude) or one model response (Codex: a response with a usage
 record; a transcript with no usage record counts its assistant message items instead). A *tool call*
