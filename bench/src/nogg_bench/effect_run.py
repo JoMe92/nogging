@@ -26,8 +26,11 @@ mounted:
 3. kill what the agent left running; save the diff against the layer commit, the agent's output
    and its transcripts, redacted; then delete the transcript directories and the output inside
    the container, and check that they are gone;
-4. only then copy the hidden checks in, put the hidden paths back and run the checks (a docker
-   failure there is a grading failure; a timeout fails the work and the line's reason says so);
+4. only then copy the hidden checks in, put the hidden paths back and run the checks. Only
+   docker's own failure there is a grading failure: exit 125 always, 126 or 137 only when the
+   container is no longer running afterwards; a 126 or 137 inside a running container (a check
+   killed for memory, say) and a timeout fail the work: no check counts as passed, whatever the
+   step printed before it ended, and the line's reason says so;
 5. count usage with bench's own reader (:mod:`effect_usage`), price it, append one line.
 
 A run whose agent finished but whose grading failed leaves an ``infra_error`` line whose reason
@@ -43,6 +46,10 @@ cost (every started agent once, at its price or else its task's estimate, a run 
 its line included) plus the next run's estimate is compared with the ceiling; the run stops with "ceiling
 reached after n of N pairs" when it would exceed it. No Nogging session, tmux, routing or T3 is
 started, and nothing under Nogging's ``scripts/`` is imported.
+
+Every docker call of the effect path, in a run and in a regrade, goes through
+:class:`EffectDocker`, which reads output that is not UTF-8 with the undecodable bytes replaced
+(Decision 18, item 6): a check's PASSED and FAILED lines are ASCII, so no grade changes.
 
 Exit status: 0 done, 1 a run ended in ``infra_error``, 2 refused (nothing started), 3 stopped at
 the ceiling.
@@ -69,7 +76,7 @@ from typing import Any, Callable, Mapping
 from nogg_bench import agents, effect_layer, effect_plan, effect_usage, workspace
 from nogg_bench import effect_record as er
 from nogg_bench.credentials import CredentialError, Credentials, Redactor
-from nogg_bench.docker import Docker, DockerError, RunLog
+from nogg_bench.docker import Docker, DockerError, Done, RunLog
 from nogg_bench.effect_schema import check_effect_result
 from nogg_bench.prices import load_prices, run_cost
 from nogg_bench.records import RecordError, read_jsonl
@@ -98,9 +105,12 @@ REPO_STATE = (
 # Ignored files every test run makes; comparing them would block nearly every regrade.
 NOISE_PARTS = ("__pycache__", ".pytest_cache")
 LOCK_FILE = ".lock"  # in the record's runs/ directory, which git ignores
-# docker exec's own failures (the container is gone, the daemon refused) and a kill from outside:
-# the checks did not judge the work, so the run is graded again rather than failed.
-DOCKER_FAILURES = (125, 126, 137)
+# Exit statuses of the hidden-check exec (Decision 18, item 7). 125 is docker's own failure: the
+# checks did not judge the work, so the run is graded again rather than failed. 126 (cannot run)
+# and 137 (killed) also happen inside a healthy container, a check killed for memory because of
+# the agent's code: they are docker's only when the container is no longer running afterwards.
+DOCKER_FAILURE = 125
+KILLED = (126, 137)
 AGENT_KINDS = {"claude": "claude-code", "codex": "codex"}  # agents.INSTALL's first argument
 # Removed inside the container, as root, before the hidden checks arrive (Decision 15, guard 2).
 # The agent's whole home: its transcripts and any other copy (``.claude.json.backup``, ``.config``).
@@ -108,6 +118,48 @@ AGENT_KINDS = {"claude": "claude-code", "codex": "codex"}  # agents.INSTALL's fi
 TRANSCRIPT_PATHS = (f"{agents.HOME}/",
                     "../bench/agent.log")  # relative to /work/repo, the working directory of every exec
 EXIT_OK, EXIT_INFRA, EXIT_REFUSED, EXIT_CEILING = 0, 1, 2, 3
+
+
+class EffectDocker(Docker):
+    """``docker`` as the effect path calls it: output that is not UTF-8 is read with the undecodable
+    bytes replaced instead of raising (Decision 18, item 6). ``docker.py`` belongs to the impact
+    runner and decodes strictly, so this repeats its ``call``, the refusals included: no credential
+    value on a command line, no privileged container. The one difference is the decoding: always
+    UTF-8 with replacement, where ``docker.py`` uses the locale's encoding strictly; line endings
+    are made ``\n`` as its text mode makes them. What is returned and logged is text, and the run
+    log redacts every line as before."""
+
+    def call(self, args: list[str], *, timeout: float | None = None) -> Done:
+        argv = [self.binary, *args]
+        if self.log.redactor.contains("\0".join(argv)):
+            raise DockerError("refused a docker call that would carry a credential value on its command line")
+        if any(a == "--privileged" or a.startswith("--cap-add") for a in args):
+            raise DockerError("refused a docker call that would start a privileged container")
+        self.log.write("$ " + shlex.join(argv))
+        try:
+            done = subprocess.run(argv, capture_output=True, timeout=timeout, check=False)
+        except FileNotFoundError as exc:
+            raise DockerError(f"{self.binary} not found") from exc
+        except subprocess.TimeoutExpired as exc:
+            self.log.write(f"  timed out after {timeout:.0f}s")
+            return Done(None, _decode(exc.stdout), _decode(exc.stderr))
+        stdout, stderr = _decode(done.stdout), _decode(done.stderr)
+        self.log.write(f"  exit {done.returncode}")
+        if done.returncode and stderr.strip():
+            self.log.write("  " + stderr.strip().splitlines()[-1])
+        return Done(done.returncode, stdout, stderr)
+
+    def running(self, name: str) -> bool:
+        """Whether the container is still running; False when docker cannot say (it is gone)."""
+        done = self.call(["container", "inspect", "--format", "{{.State.Running}}", name], timeout=120)
+        return done.returncode == 0 and done.stdout.strip() == "true"
+
+
+def _decode(value: bytes | str | None) -> str:
+    if value is None:
+        return ""
+    text = value.decode("utf-8", "replace") if isinstance(value, bytes) else value
+    return text.replace("\r\n", "\n").replace("\r", "\n")  # as text mode's universal newlines
 
 
 class StepError(Exception):
@@ -360,7 +412,7 @@ class Runner:
         run_dir = self.runs_dir / run_id
         run_dir.mkdir(parents=True, exist_ok=True)
         log = RunLog(run_dir / "run.log", Redactor())
-        docker = Docker(log, self.docker_binary)
+        docker = EffectDocker(log, self.docker_binary)
         name = f"nogg-bench-effect-{run_id}-{uuid.uuid4().hex[:8]}"
         scratch = Path(tempfile.mkdtemp(prefix="nogg-bench-effect-"))
         started = self.clock()
@@ -389,7 +441,7 @@ class Runner:
         values.pop("agent_ended_at", None)  # a fresh run ends now, after its grading
         return self._finish(slot, run_id, values, log)
 
-    def _agent_part(self, slot, run_id, run_dir, docker: Docker, name, scratch, creds, values) -> None:
+    def _agent_part(self, slot, run_id, run_dir, docker: EffectDocker, name, scratch, creds, values) -> None:
         task = self.tasks[slot.task]
         agent = self.record["agent"]
         layer = self.layers[slot.task][slot.arm]
@@ -478,7 +530,7 @@ class Runner:
         if done.returncode != 0:
             raise StepError(f"installing git and timeout in the container failed (exit {done.returncode})")
 
-    def _grade(self, slot: Slot, run_dir: Path, docker: Docker, name: str, values: dict) -> None:
+    def _grade(self, slot: Slot, run_dir: Path, docker: EffectDocker, name: str, values: dict) -> None:
         """The hidden checks, then usage and price. The transcripts are gone from the container."""
         task = self.tasks[slot.task]
         layer = self.layers[slot.task][slot.arm]
@@ -490,15 +542,27 @@ class Runner:
             raise GradingError(f"applying the hidden checks failed: {_last_line(applied.stderr)}")
         limit = task["environment"]["test_timeout_seconds"]
         tested = docker.exec(name, workspace.test_script(task), timeout=limit)
-        if tested.returncode in DOCKER_FAILURES:
-            raise GradingError(f"the hidden checks did not run: docker exec exited {tested.returncode} "
+        code = tested.returncode
+        if code == DOCKER_FAILURE:
+            raise GradingError(f"the hidden checks did not run: docker exec exited {code} "
                                f"({_last_line(tested.stderr)})")
-        if tested.returncode is None:  # the checks ran out of time: a failure of the work, said so
-            note = f"the hidden checks timed out after {limit} s"
+        killed = code in KILLED
+        if killed and not docker.running(name):
+            raise GradingError(f"the hidden checks did not run: docker exec exited {code} and the container is "
+                               f"no longer running ({_last_line(tested.stderr)})")
+        note = None
+        if code is None:  # the checks ran out of time: a failure of the work, said so
+            note = f"the hidden checks timed out after {limit} s; no check counts as passed"
+        elif killed:  # inside a running container: the work's failure (a check killed for memory, say)
+            note = (f"the hidden checks exited {code} inside a container that is still running; "
+                    "no check counts as passed")
+        if note:
             values["reason"] = f"{values['reason']}; {note}" if values.get("reason") else note
         output = tested.stdout + tested.stderr
         (run_dir / "tests.log").write_text(docker.log.redactor.redact(output), encoding="utf-8")
         tests = workspace.parse_test_output(output, task)
+        if killed or code is None:  # the step did not complete: none of the outcomes it printed is trusted
+            tests = {group: {ident: False for ident in outcomes} for group, outcomes in tests.items()}
         transcripts = run_dir / "transcripts"
         counted = effect_usage.read_transcripts([transcripts / "claude"], [transcripts / "codex"], self.skills)
         # A model with no tokens at all (Claude Code's "<synthetic>" error messages) costs nothing.
@@ -526,7 +590,7 @@ class Runner:
                 shutil.copytree(source / "transcripts", run_dir / "transcripts", dirs_exist_ok=True)
         log = RunLog(run_dir / "run.log", Redactor())
         log.write(f"regrade of {failed['run_id']} from its saved diff and transcripts; no agent runs")
-        docker = Docker(log, self.docker_binary)
+        docker = EffectDocker(log, self.docker_binary)
         name = f"nogg-bench-effect-{run_id}-{uuid.uuid4().hex[:8]}"
         scratch = Path(tempfile.mkdtemp(prefix="nogg-bench-effect-"))
         values: dict[str, Any] = {k: saved.get(k) for k in SAVED}
@@ -547,6 +611,8 @@ class Runner:
             self._grade(slot, run_dir, docker, name, values)
         except (GradingError, StepError, DockerError, workspace.WorkspaceError) as exc:
             values.update(status="infra_error", reason=GRADING_FAILED + str(exc))
+        except Exception as exc:  # a regrade leaves a line too, whatever broke
+            values.update(status="infra_error", reason=GRADING_FAILED + f"unexpected {type(exc).__name__}: {exc}")
         finally:
             self._save_agent(run_dir, values, log.redactor, regrade_of=failed["run_id"],
                              regrade_blocked=None if values.get("status") != "infra_error"

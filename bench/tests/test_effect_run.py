@@ -518,14 +518,14 @@ def test_a_second_run_of_the_same_record_is_refused(tmp_path, repo, denv, capsys
     assert effect_run(repo, stub=stub_agent(tmp_path)) == 0  # released: it runs
 
 
-def _checks_end(monkeypatch, returncode, stderr: str) -> None:
+def _checks_end(monkeypatch, returncode, stderr: str, stdout: str = "") -> None:
     """The hidden-check exec ends with ``returncode`` (None: it timed out) without running."""
     real_exec = er_run.Docker.exec
 
     def exec_(self, name, script, **kwargs):
         if script.startswith("TRANSCRIPTS="):  # the task's test command
             self.log.write("$ docker exec ... (the hidden checks)")
-            return Done(returncode, "", stderr)
+            return Done(returncode, stdout, stderr)
         return real_exec(self, name, script, **kwargs)
 
     monkeypatch.setattr(er_run.Docker, "exec", exec_)
@@ -541,6 +541,137 @@ def test_a_docker_failure_in_the_hidden_checks_is_not_a_failed_run(tmp_path, rep
                for l in lines)
 
 
+ALL_PASSED = "PASSED tests/check.sh::fixed\nPASSED tests/check.sh::keeps\nPASSED tests/check.sh::blind\n"
+
+
+def _inspections(denv: dict) -> list[list[str]]:
+    return [c for c in docker_calls(denv) if c[:2] == ["container", "inspect"]]
+
+
+def test_exit_125_of_the_hidden_checks_is_an_infra_error_while_the_container_runs(tmp_path, repo, denv, monkeypatch):
+    write_record(repo["root"], record_data(repo["v1"], repo["v2"], repetitions=1), "daemon")
+    _checks_end(monkeypatch, 125, "Error response from daemon: OCI runtime exec failed", ALL_PASSED)
+    assert effect_run(repo, record="daemon", stub=stub_agent(tmp_path)) == 1
+    lines = result_lines(repo["root"], "daemon")
+    assert {(l["status"], l["passed"]) for l in lines} == {("infra_error", False)}
+    assert all("docker exec exited 125" in l["reason"] for l in lines)
+    assert _inspections(denv) == []  # 125 never depends on the container's state
+
+
+@pytest.mark.parametrize("code", [126, 137])
+def test_a_check_killed_inside_a_running_container_fails_the_run(tmp_path, repo, denv, monkeypatch, code):
+    write_record(repo["root"], record_data(repo["v1"], repo["v2"], repetitions=1), f"killed-{code}")
+    # Even a check step that printed PASSED for every check before it was killed does not pass.
+    _checks_end(monkeypatch, code, "Killed", ALL_PASSED)
+    assert effect_run(repo, record=f"killed-{code}", stub=stub_agent(tmp_path)) == 0
+    lines = result_lines(repo["root"], f"killed-{code}")
+    assert len(lines) == 2 and all(check_effect_result(l) == [] for l in lines)
+    for line in lines:
+        assert (line["status"], line["passed"]) == ("completed", False)
+        assert f"exited {code}" in line["reason"] and "still running" in line["reason"]
+        assert not any(v for group in line["tests"].values() for v in group.values())
+        assert isinstance(line["cost_usd"], float)  # a graded run: its agent is priced
+    inspections = _inspections(denv)
+    assert len(inspections) == 2 and all("--env-file" not in c and SECRET not in json.dumps(c) for c in inspections)
+
+
+@pytest.mark.parametrize("gone", ["stopped", "removed"])
+@pytest.mark.parametrize("code", [126, 137])
+def test_a_check_killed_with_its_container_is_an_infra_error(tmp_path, repo, denv, monkeypatch, code, gone):
+    name = f"gone-{code}-{gone}"
+    write_record(repo["root"], record_data(repo["v1"], repo["v2"], repetitions=1), name)
+    _checks_end(monkeypatch, code, "Killed", ALL_PASSED)
+    monkeypatch.setenv("STUB_DOCKER_GONE", gone)
+    assert effect_run(repo, record=name, stub=stub_agent(tmp_path)) == 1
+    lines = result_lines(repo["root"], name)
+    assert {(l["status"], l["passed"]) for l in lines} == {("infra_error", False)}
+    for line in lines:
+        assert line["reason"].startswith(er_run.GRADING_FAILED + f"the hidden checks did not run: docker exec exited {code}")
+        assert "no longer running" in line["reason"]
+    assert len(_inspections(denv)) == 2
+
+
+def _checks_by_name(line: dict) -> dict[str, bool]:
+    return {**line["tests"]["fail_to_pass"], **line["tests"]["pass_to_pass"]}
+
+
+def test_output_that_is_not_utf8_is_graded(tmp_path, repo, denv, monkeypatch):
+    monkeypatch.setenv("STUB_DOCKER_NOISE", "1")  # invalid bytes around the PASSED and FAILED lines
+    monkeypatch.setenv("STUB_AGENT_MODE", "nothing")  # so ::fixed FAILS while the other two pass
+    write_record(repo["root"], record_data(repo["v1"], repo["v2"], repetitions=1), "noisy")
+    assert effect_run(repo, record="noisy", stub=stub_agent(tmp_path)) == 0
+    lines = result_lines(repo["root"], "noisy")
+    assert len(lines) == 2
+    for line in lines:
+        assert (line["status"], line["passed"]) == ("completed", False)
+        assert _checks_by_name(line) == {"tests/check.sh::fixed": False, "tests/check.sh::keeps": True,
+                                         "tests/check.sh::blind": True}
+        log = (repo["bench"] / "effect" / "changes" / "noisy" / er_run.RUNS / line["run_id"] / "tests.log").read_text()
+        assert "\ufffd" in log and "FAILED tests/check.sh::fixed" in log
+
+
+def test_output_that_is_not_utf8_is_graded_in_a_regrade(tmp_path, repo, denv, monkeypatch):
+    monkeypatch.setenv("STUB_DOCKER_NOISE", "1")
+    write_record(repo["root"], record_data(repo["v1"], repo["v2"], repetitions=1), "noisy-regrade")
+    stub = stub_agent(tmp_path)
+    _fail_grading_once(monkeypatch)
+    assert effect_run(repo, record="noisy-regrade", stub=stub) == 1
+    failed = next(l for l in result_lines(repo["root"], "noisy-regrade") if l["status"] == "infra_error")
+    assert effect_run(repo, "--regrade", record="noisy-regrade", stub=stub) == 0
+    lines = result_lines(repo["root"], "noisy-regrade")
+    regraded = lines[-1]
+    assert regraded["run_id"] == failed["run_id"] + "-r2" and len(lines) == 3
+    assert (regraded["status"], regraded["passed"]) == ("completed", True)
+    assert set(_checks_by_name(regraded).values()) == {True}
+    assert {(l["status"], l["passed"]) for l in lines if l["run_id"] != failed["run_id"]} == {("completed", True)}
+
+
+def test_a_regrade_that_breaks_unexpectedly_leaves_an_infra_error_line(tmp_path, repo, denv, monkeypatch):
+    write_record(repo["root"], record_data(repo["v1"], repo["v2"], repetitions=1), "broken-regrade")
+    stub = stub_agent(tmp_path)
+    _fail_grading_once(monkeypatch)
+    assert effect_run(repo, record="broken-regrade", stub=stub) == 1
+    failed = next(l for l in result_lines(repo["root"], "broken-regrade") if l["status"] == "infra_error")
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("a bug in the regrade")
+
+    monkeypatch.setattr(er_run.Runner, "_prepare_container", staticmethod(broken))
+    assert effect_run(repo, "--regrade", record="broken-regrade", stub=stub) == 1
+    line = result_lines(repo["root"], "broken-regrade")[-1]
+    assert line["run_id"] == failed["run_id"] + "-r2" and line["status"] == "infra_error"
+    assert line["reason"] == er_run.GRADING_FAILED + "unexpected RuntimeError: a bug in the regrade"
+    saved = json.loads((repo["bench"] / "effect" / "changes" / "broken-regrade" / er_run.RUNS / line["run_id"]
+                        / er_run.AGENT_FILE).read_text())
+    assert saved["regrade_blocked"] == "grading it again from the saved files failed as well"
+
+
+def test_the_effect_docker_reads_undecodable_bytes_and_keeps_the_refusals(tmp_path):
+    from nogg_bench.credentials import Redactor
+    from nogg_bench.docker import DockerError, RunLog
+
+    binary = tmp_path / "fake-docker"
+    binary.write_text("#!/bin/sh\nprintf 'PASSED a\\n\\377\\376caf\\351\\n'\nprintf 'err \\351\\n' >&2\nexit 3\n")
+    binary.chmod(0o755)
+    log = RunLog(tmp_path / "run.log", Redactor([SECRET]))
+    docker = er_run.EffectDocker(log, str(binary))
+    done = docker.call(["exec", "c", "sh", "-c", "true"])
+    assert done.returncode == 3 and done.stdout == "PASSED a\n\ufffd\ufffdcaf\ufffd\n" and done.stderr == "err \ufffd\n"
+    assert "err \ufffd" in (tmp_path / "run.log").read_text()  # the log line went through the redactor
+    with pytest.raises(DockerError, match="credential value"):
+        docker.call(["exec", "--env", f"T={SECRET}", "c", "true"])
+    with pytest.raises(DockerError, match="privileged"):
+        docker.call(["run", "--privileged", "img"])
+    with pytest.raises(DockerError, match="privileged"):
+        docker.call(["run", "--cap-add=SYS_ADMIN", "img"])
+    assert SECRET not in (tmp_path / "run.log").read_text()
+    slow = tmp_path / "slow-docker"
+    slow.write_text("#!/bin/sh\nprintf '\\377 partial\\n'\nexec sleep 5\n")
+    slow.chmod(0o755)
+    timed = er_run.EffectDocker(log, str(slow)).call(["exec", "c", "true"], timeout=1)
+    assert timed.returncode is None and "partial" in timed.stdout
+
+
 def test_a_timeout_of_the_hidden_checks_fails_the_work_and_says_so(tmp_path, repo, denv, monkeypatch):
     write_record(repo["root"], record_data(repo["v1"], repo["v2"], repetitions=1), "slow")
     _checks_end(monkeypatch, None, "")
@@ -548,6 +679,19 @@ def test_a_timeout_of_the_hidden_checks_fails_the_work_and_says_so(tmp_path, rep
     lines = result_lines(repo["root"], "slow")
     assert {(l["status"], l["passed"]) for l in lines} == {("completed", False)}
     assert all("the hidden checks timed out after" in l["reason"] for l in lines)
+
+
+def test_a_timeout_after_every_check_printed_passed_still_fails_the_run(tmp_path, repo, denv, monkeypatch):
+    write_record(repo["root"], record_data(repo["v1"], repo["v2"], repetitions=1), "hung")
+    # The checks print PASSED for every id, then hang until the limit: the step did not complete.
+    _checks_end(monkeypatch, None, "", ALL_PASSED)
+    assert effect_run(repo, record="hung", stub=stub_agent(tmp_path)) == 0
+    lines = result_lines(repo["root"], "hung")
+    assert len(lines) == 2 and all(check_effect_result(l) == [] for l in lines)
+    for line in lines:
+        assert (line["status"], line["passed"]) == ("completed", False)
+        assert "the hidden checks timed out after 60 s" in line["reason"]
+        assert not any(v for group in line["tests"].values() for v in group.values())
 
 
 def test_a_patch_names_a_file_that_is_not_utf8():
