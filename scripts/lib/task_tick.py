@@ -8,8 +8,8 @@ tick and record functions stay for the archive record (TASK-BOS-004) until step 
 them.
 
 The check runs from this module without compiling `scripts/nogg` (architecture-improvements-8
-Decision 2); `scripts/nogg` imports these names back, so `task-done` writes the record the
-check reads. Standard library and named siblings only; no path is read at import time, a
+Decision 2); `scripts/nogg` imports these names back, so both share one definition of the
+tick and its record. Standard library and named siblings only; no path is read at import time, a
 function that needs the repository root or the configuration takes it.
 """
 import datetime as dt, json, os, re, shlex, subprocess, sys

@@ -92,34 +92,31 @@ print(json.dumps([{'id': bid, 'status': 'open' if bid == 'SPEC-open' else 'close
                                text=True, env=env).stdout
         return files, index
 
-    # beads-owned-status, Decision 2: task-done sends no broker request. A broker of any
-    # age listens on the session's socket and is never contacted; task-done checks the
-    # closure in the caller's checkout and writes nothing there or in the launch checkout.
-    for reply in ({'ok': False, 'error': 'broker accepts only one closed Bead identifier'},
-                  {'ok': True, 'output': 'task-done: ticked TASK-PROOF-001 in openspec/changes/proof/tasks.md\n'}):
-        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        server.bind(str(address))
-        server.listen(1)
-        server.settimeout(0.5)
-        before, launch = tree_and_index(checkout), tree_and_index(main)
-        result = subprocess.run([str(source / 'scripts/nogg'), 'task-done', 'SPEC-proof'], cwd=checkout,
-                                env={**env, 'NOGGING_ROOT': str(main), 'NOGG_TASK_DONE_SOCKET': str(address)},
-                                text=True, capture_output=True, timeout=15)
-        try:
-            connection, _ = server.accept()
-        except socket.timeout:
-            connection = None
-        else:
-            connection.sendall(json.dumps(reply).encode())
-            connection.close()
-        server.close()
-        address.unlink()
-        assert connection is None, 'task-done opened the broker socket'
-        assert result.returncode == 0, (result.stdout, result.stderr)
-        assert 'status lives in Beads; nothing to tick' in result.stdout, result.stdout
-        assert tree_and_index(checkout) == before, 'task-done changed the caller checkout'
-        assert tree_and_index(main) == launch, 'task-done changed the launch checkout'
-        assert not (main / '.nogging/state/task-ticks').exists(), 'task-done wrote a tick record'
+    # beads-owned-status, Decision 2: task-done sends no broker request. A broker listens on
+    # the session's socket and is never contacted; task-done checks the closure against the
+    # plan of NOGGING_ROOT (the launch checkout here) and writes nothing in either checkout.
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(address))
+    server.listen(1)
+    server.settimeout(0.5)
+    before, launch = tree_and_index(checkout), tree_and_index(main)
+    result = subprocess.run([str(source / 'scripts/nogg'), 'task-done', 'SPEC-proof'], cwd=checkout,
+                            env={**env, 'NOGGING_ROOT': str(main), 'NOGG_TASK_DONE_SOCKET': str(address)},
+                            text=True, capture_output=True, timeout=15)
+    try:
+        connection, _ = server.accept()
+    except socket.timeout:
+        connection = None
+    else:
+        connection.close()
+    server.close()
+    address.unlink()
+    assert connection is None, 'task-done opened the broker socket'
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert 'status lives in Beads; nothing to tick' in result.stdout, result.stdout
+    assert tree_and_index(checkout) == before, 'task-done changed the caller checkout'
+    assert tree_and_index(main) == launch, 'task-done changed the launch checkout'
+    assert not (main / '.nogging/state/task-ticks').exists(), 'task-done wrote a tick record'
 
     # The broker itself is unchanged (Decision 10): its task-done request runs the same
     # check in the caller's checkout, and nothing is ticked or staged there.

@@ -163,8 +163,9 @@ class RetiredExceptions(unittest.TestCase):
         self.assertIn("`git restore --staged -- 'OpenSpec/x y.md'`", text)
         self.assertNotIn("code.py", text)
 
-    def test_a_recorded_tick_admits_nothing(self):
-        # The check reads only the staged names: no tick record, HEAD or tracker is consulted.
+    def test_the_check_reads_only_the_staged_names(self):
+        # One Git call for the staged names: no tick record, HEAD or tracker can admit a change.
+        # A real recorded tick is refused in scripts/hooks/pre-commit.test.sh.
         calls = []
         def run(args, **kwargs):
             calls.append(list(args))

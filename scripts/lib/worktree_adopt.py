@@ -9,7 +9,7 @@ removes the directory of an origin `t3` worktree, because T3 removes it with its
 
 The helpers of `nogg` arrive through the host object, as in `worktree_cli`. The record
 is written to the main checkout's `.nogging/state/worktrees/`, where `recover`,
-`worktree cleanup` and the `task-done` tick check read records, even when `adopt` runs
+`worktree cleanup` and the sandbox broker read records, even when `adopt` runs
 inside the adopted worktree itself.
 """
 from __future__ import annotations
