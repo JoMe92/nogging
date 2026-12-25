@@ -1,0 +1,40 @@
+schema: 1
+label: x
+kind: effect
+hypothesis: The debugging skill leads the agent to the root cause with fewer tokens.
+metric:
+  name: cost
+  direction: lower
+before:
+  ref: v3.6.0
+  commit: "1111111111111111111111111111111111111111"
+after:
+  ref: v3.7.0
+  commit: "2222222222222222222222222222222222222222"
+agent:
+  cli: claude
+  version: 2.1.326
+  model: claude-opus-5-5
+  effort: high
+  timebox_minutes: 30
+  disabled_tools:
+    - WebSearch
+    - WebFetch
+  credentials:
+    dir: ~/.claude
+prompt: prompt.md
+tasks:
+  primary:
+    - fixture-debug-task
+  overhead:
+    - fixture-neutral-task
+repetitions: 2
+margins:
+  passed_points: 15
+  cost_ratio: 0.1
+alpha: 0.05
+budget: {}
+seed: seven
+tier: 1
+exercised_skills:
+  - nogging-debugging

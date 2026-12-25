@@ -1,0 +1,11 @@
+AGENTS.md
+templates/agents-block.md
+templates/skills/
+templates/antigravity/skills/
+.agents/skills/
+.claude/agents/
+.claude/commands/
+.codex/prompts/
+.pi/prompts/
+templates/t3/roles/
+.nogging/launch-prompts/

@@ -1,0 +1,30 @@
+schema: 1
+id: fixture-debug-task
+area: neutral
+flavour: spicy
+skills:
+  - nogging-debugging
+repo: examples/fixture-repo.bundle
+base_commit: d8c4c553bf975c4449c3486f50fbf5dbe46c86fb
+reference_commit: 00ccd954624cdd3b0ef31622be2c944e6bad2668
+issue: issue.md
+size_class: small
+estimate:
+  input: 60000
+  output: 9000
+  cache_read: 900000
+  cache_write: 40000
+environment:
+  image: python:3.13-slim
+  setup:
+    - pip install --no-cache-dir pytest
+  test_command: python -m pytest -q -rA {tests}
+  test_timeout_seconds: 120
+hidden_tests:
+  patch: hidden/tests.patch
+  fail_to_pass:
+    - tests/test_text.py::test_slugify_collapses_separators
+  pass_to_pass:
+    - tests/test_text.py::test_slugify_basic
+    - tests/test_text.py::test_slugify_strips_edges
+    - tests/test_text.py::test_truncate_adds_marker

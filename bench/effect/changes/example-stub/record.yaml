@@ -1,0 +1,41 @@
+schema: 1
+kind: effect
+hypothesis: Without the debugging skill the agent needs more tokens to fix the slugify bug.
+metric:
+  name: cost
+  direction: higher
+before:
+  ref: v3.69.0
+  commit: d8da32476bd939427f9957e2793f5dac084f70dd
+  without_skills:
+    - nogging-debugging
+after:
+  ref: v3.69.0
+  commit: d8da32476bd939427f9957e2793f5dac084f70dd
+agent:
+  cli: claude
+  version: 2.1.326
+  model: claude-opus-5-5
+  effort: high
+  timebox_minutes: 30
+  disabled_tools:
+    - WebSearch
+    - WebFetch
+  credentials:
+    env: CLAUDE_CODE_OAUTH_TOKEN
+prompt: prompt.md
+tasks:
+  primary:
+    - example-slugify
+  overhead: []
+repetitions: 2
+margins:
+  passed_points: 15
+  cost_ratio: 0.1
+alpha: 0.05
+budget:
+  ceiling_usd: 25
+seed: 20261225
+tier: 1
+exercised_skills:
+  - nogging-debugging

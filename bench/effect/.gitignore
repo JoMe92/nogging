@@ -1,0 +1,3 @@
+# Run directories hold diffs, redacted transcripts and logs: large, and only the
+# result lines, the record and the verdict are evidence.
+changes/*/runs/

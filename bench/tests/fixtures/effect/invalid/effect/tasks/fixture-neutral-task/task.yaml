@@ -1,0 +1,31 @@
+schema: 1
+id: fixture-neutral-task
+area: neutral
+skills: []
+origin: "synthetic: an ordinary small change that no skill addresses"
+repo: examples/fixture-repo.bundle
+base_commit: 00ccd954624cdd3b0ef31622be2c944e6bad2668
+reference_commit: c4891d8642c2dd02979ee7176518bf5b30ae8839
+issue: issue.md
+size_class: medium
+estimate:
+  input: 80000
+  output: 12000
+  cache_read: 1200000
+  cache_write: 50000
+environment:
+  image: python:3.13-slim
+  setup:
+    - pip install --no-cache-dir pytest
+  test_command: python -m pytest -q -rA {tests}
+  test_timeout_seconds: 120
+hidden_tests:
+  patch: hidden/tests.patch
+  fail_to_pass:
+    - tests/test_durations.py::test_compound_duration
+    - tests/test_durations.py::test_day_unit
+    - tests/test_durations.py::test_format_duration
+    - tests/test_durations.py::test_format_round_trips
+  pass_to_pass:
+    - tests/test_durations.py::test_single_unit
+    - tests/test_durations.py::test_rejects_garbage

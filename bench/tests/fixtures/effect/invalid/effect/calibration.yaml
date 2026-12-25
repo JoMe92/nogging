@@ -1,0 +1,7 @@
+schema: 1
+calibrated_on: yesterday
+log_token_spread: -1
+a_a:
+  record: fixture-missing
+sensitivity:
+  bloated: fixture-record
