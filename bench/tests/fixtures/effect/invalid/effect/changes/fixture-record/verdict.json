@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "record": "fixture-record",
+  "record_hash": "e85c40d29217bbf285081c56b3ce0e0a2c564a61",
+  "kind": "effect",
+  "before_commit": "1111111111111111111111111111111111111111",
+  "verdict": "equal",
+  "summary": "No difference could be shown on these 2 tasks; this run could have seen a pass effect of 88 points and a cost effect of 71 percent.",
+  "stub": "no",
+  "calibrated": false,
+  "pairs": {
+    "planned": 4,
+    "complete": 9
+  },
+  "passing": {
+    "outcome": "unclear",
+    "difference_points": 25.0,
+    "interval90": [
+      -25.0,
+      75.0
+    ],
+    "p_value": 1.0,
+    "after_only": 1,
+    "before_only": 0,
+    "n_pairs": 2
+  },
+  "cost": {
+    "outcome": "unclear",
+    "ratio": 0.97,
+    "interval90": [
+      0.9,
+      1.05
+    ],
+    "interval95": [
+      0.88,
+      1.07
+    ],
+    "p_value": 0.5,
+    "n_pairs": 4
+  },
+  "tokens": {
+    "ratio": 0.98,
+    "interval95": [
+      0.9,
+      1.06
+    ]
+  },
+  "smallest_effects": {
+    "passing_points": 88.0,
+    "cost_ratio": 0.71
+  },
+  "exercised_skills": {
+    "nogging-debugging": 1.0
+  }
+}

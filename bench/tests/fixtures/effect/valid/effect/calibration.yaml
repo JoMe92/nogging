@@ -1,0 +1,8 @@
+schema: 1
+calibrated_on: 2026-12-30
+log_token_spread: 0.31
+a_a:
+  record: fixture-aa
+sensitivity:
+  bloated: fixture-sensitivity
+  damaged: fixture-sensitivity
