@@ -74,6 +74,7 @@ npm_config_cache="$snapshot/.npm-cache" npm pack --dry-run --json >"$pack_json"
 node - "$pack_json" <<'NODE'
 const fs = require('fs');
 const manifest = require('./bin/lib/manifest');
+const pkg = require('./package.json');
 const report = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))[0];
 const packed = new Set(report.files.map(file => file.path));
 
@@ -135,6 +136,13 @@ for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony comm
   if (!manifest.verbatim.includes(module) || !packed.has(module)) {
     throw new Error(`${module} (${what} and their help) must ship with init and update`);
   }
+}
+// change-effect-measurement (TASK-CEM-006): the pull-request measurement check is repository-only, so a
+// consumer's scripts/check-test-integrity finds no such file beside it and behaves as before.
+if ([...packed].some(file => /(^|\/)check-change-effect/.test(file)) ||
+    JSON.stringify(manifest).includes('check-change-effect') ||
+    pkg.files.some(entry => entry.includes('check-change-effect'))) {
+  throw new Error('scripts/check-change-effect must not ship in the package or the manifest');
 }
 // t3-remove-console (TASK-T3R-009): no read API module, reader or schema ships, and `update` retires
 // what a 3.x install holds of them.

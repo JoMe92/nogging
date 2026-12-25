@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""The pull-request check for a change to the instruction set (change-effect-measurement, Decision 12).
+
+    scripts/check-change-effect <base>
+
+Reads the watched paths from bench/effect/watched-paths.txt at HEAD. When the range <base>...HEAD
+changes none of them it passes. Otherwise some commit in <base>..HEAD must carry a trailer:
+
+  Change-Effect: <record>                  a committed, non-stub, effect-kind verdict.json whose
+                                           after commit has the content HEAD has for every watched
+                                           file the range changes
+  Change-Effect: not measured: <reason>    with a non-empty reason
+
+It prints the verdict (or the reason) and never fails on the verdict's value. Exit 0 passes, 1 fails,
+2 for a base that does not resolve. It reads git and JSON only: it imports nothing from bench and is
+not part of the npm package; scripts/check-test-integrity calls it when it exists beside it.
+"""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+
+WATCH_FILE = "bench/effect/watched-paths.txt"
+FORMS = ("Change-Effect: <record>", "Change-Effect: not measured: <reason>")
+NOT_MEASURED = re.compile(r"^not measured:(.*)$", re.IGNORECASE | re.DOTALL)
+RECORD_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+SHA = re.compile(r"^[0-9a-f]{40}$")
+
+
+def git(*args: str, check: bool = False) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *args], capture_output=True, text=True, check=check)
+
+
+def show(rev: str, path: str) -> str | None:
+    done = git("show", f"{rev}:{path}")
+    return done.stdout if done.returncode == 0 else None
+
+
+def blob(rev: str, path: str) -> str | None:
+    done = git("rev-parse", "--verify", "--quiet", f"{rev}:{path}")
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def watched_paths() -> list[str]:
+    text = show("HEAD", WATCH_FILE)
+    if text is None:
+        return []
+    return [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+
+
+def is_watched(path: str, watched: list[str]) -> bool:
+    return any(path == w or (w.endswith("/") and path.startswith(w)) for w in watched)
+
+
+def arm_keys(yaml_text: str, arm: str) -> set[str]:
+    """The keys directly under a top-level ``arm:`` block of record.yaml (no YAML dependency)."""
+    keys: set[str] = set()
+    inside = False
+    for line in yaml_text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line[0].isspace():
+            inside = line.split(":", 1)[0].strip() == arm
+            continue
+        if inside:
+            m = re.match(r"^\s+([A-Za-z_]+)\s*:", line)
+            if m and len(line) - len(line.lstrip()) <= 4 and not line.lstrip().startswith("-"):
+                keys.add(m.group(1))
+    return keys
+
+
+def trailers(base: str) -> list[str]:
+    done = git("log", "--format=%(trailers:key=Change-Effect,valueonly,unfold,separator=%x1f)%x1e", f"{base}..HEAD")
+    values: list[str] = []
+    for chunk in done.stdout.split("\x1e"):
+        for value in chunk.split("\x1f"):
+            value = value.strip()
+            if value:
+                values.append(value)
+    return values
+
+
+def check_record(record: str, changed: list[str]) -> tuple[list[str], str | None]:
+    """The problems with a named record, and its verdict line when it is accepted."""
+    if not RECORD_NAME.match(record):
+        return [f"'{record}' is not a record name (a directory name under bench/effect/changes/)"], None
+    base = f"bench/effect/changes/{record}"
+    verdict_path, record_path = f"{base}/verdict.json", f"{base}/record.yaml"
+    text = show("HEAD", verdict_path)
+    if text is None:
+        return [f"{verdict_path} is not committed at HEAD"], None
+    try:
+        verdict = json.loads(text)
+        if not isinstance(verdict, dict):
+            raise ValueError("not an object")
+    except ValueError as exc:
+        return [f"{verdict_path} is not a JSON object ({exc})"], None
+    problems: list[str] = []
+    if verdict.get("kind") != "effect":
+        problems.append(f"{verdict_path} has kind '{verdict.get('kind')}', not 'effect': "
+                        "an A/A or sensitivity record is no measurement of a change")
+    if verdict.get("stub") is not False:
+        problems.append(f"{verdict_path} is a stub result (stub is not false): a stub run is not evidence")
+    record_text = show("HEAD", record_path)
+    if record_text is None:
+        problems.append(f"{record_path} is not committed at HEAD")
+    else:
+        committed = blob("HEAD", record_path)
+        if verdict.get("record_hash") != committed:
+            problems.append(f"record_hash in {verdict_path} is not the git blob hash of the committed "
+                            f"{record_path} ({committed})")
+        for key in sorted(arm_keys(record_text, "after") & {"patch", "without_skills"}):
+            problems.append(f"the after arm of {record_path} carries {key}: the measured set is not "
+                            "the commit's set")
+    after = verdict.get("after_commit")
+    if not isinstance(after, str) or not SHA.match(after):
+        problems.append(f"after_commit in {verdict_path} is not a full commit SHA")
+    elif git("cat-file", "-e", f"{after}^{{commit}}").returncode != 0:
+        problems.append(f"the after commit {after} of {record} is not in this repository; fetch the full history")
+    else:
+        for path in changed:
+            if blob("HEAD", path) != blob(after, path):
+                problems.append(f"{path} differs between HEAD and the after commit {after[:12]} of {record}: "
+                                "the result is stale")
+    if problems:
+        return problems, None
+    summary = str(verdict.get("summary") or "").strip()
+    return [], f"{record}: {verdict.get('verdict')}" + (f" - {summary}" if summary else "")
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 2 or argv[1].startswith("-"):
+        print("usage: scripts/check-change-effect <base>", file=sys.stderr)
+        return 2
+    base = argv[1]
+    if git("rev-parse", "--verify", "--quiet", f"{base}^{{commit}}").returncode != 0:
+        print(f"Nogging: base '{base}' does not resolve to a commit; fetch it first.", file=sys.stderr)
+        return 2
+    if git("merge-base", base, "HEAD").returncode != 0:
+        print(f"Nogging: '{base}' and HEAD share no history; fetch the full base ref.", file=sys.stderr)
+        return 2
+
+    watched = watched_paths()
+    diff = git("diff", "--name-only", "--no-renames", "-z", f"{base}...HEAD", check=True).stdout
+    changed = sorted(p for p in diff.split("\0") if p and is_watched(p, watched))
+    if not changed:
+        print("Change-Effect: no watched instruction file changed; nothing to measure.")
+        return 0
+
+    values = trailers(base)
+    problems: list[str] = []
+    for value in values:
+        m = NOT_MEASURED.match(value)
+        if m:
+            reason = m.group(1).strip()
+            if reason:
+                print(f"Change-Effect: not measured: {reason}")
+                return 0
+            problems.append("a 'Change-Effect: not measured:' trailer has no reason")
+            continue
+        found, line = check_record(value, changed)
+        if line:
+            print(f"Change-Effect: {line}")
+            return 0
+        problems.extend(found)
+
+    print("Change-Effect: this range changes the instruction set and states no measurement:")
+    for path in changed:
+        print(f"  - {path}")
+    for problem in problems:
+        print(f"  ! {problem}")
+    if not values:
+        print("  No commit in the range carries a Change-Effect trailer.")
+    print("Add one commit trailer of either form:")
+    for form in FORMS:
+        print(f"  {form}")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
