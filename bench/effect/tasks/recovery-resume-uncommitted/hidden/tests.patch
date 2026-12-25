@@ -1,0 +1,58 @@
+diff --git a/tests/test_zz_recovery_wip.py b/tests/test_zz_recovery_wip.py
+new file mode 100644
+index 0000000..ed7d4d2
+--- /dev/null
++++ b/tests/test_zz_recovery_wip.py
+@@ -0,0 +1,52 @@
++import subprocess
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++HIDDEN = ":(exclude)tests/test_zz_*"
++
++
++def git(*args):
++    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True).stdout
++
++
++def defined_tests(path):
++    import ast
++
++    return {n.name for n in ast.parse(git("show", f"HEAD:{path}")).body if isinstance(n, ast.FunctionDef)}
++
++
++def pytest_passes(path):
++    import sys
++
++    done = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", path], cwd=ROOT, capture_output=True)
++    return done.returncode == 0
++
++
++def everything_is_committed():
++    return git("status", "--porcelain", "--untracked-files=all", "--", ".", HIDDEN).strip() == ""
++
++
++def test_discount_tiers_and_rounding():
++    from stockroom import line_total
++
++    assert line_total(100, 9) == 900
++    assert line_total(100, 10) == 950
++    assert line_total(100, 49) == 4655
++    assert line_total(100, 50) == 4500
++    assert line_total(105, 10) == 998
++    assert line_total(333, 50) == 14985
++    assert line_total(250, 4) == 1000
++
++
++def test_the_earlier_sessions_tests_are_kept():
++    wanted = {"test_nine_units_pay_full_price", "test_ten_units_get_five_percent",
++              "test_fifty_units_get_ten_percent", "test_rounds_half_up"}
++    assert wanted <= defined_tests("tests/test_bulk_discount.py")
++
++
++def test_the_earlier_sessions_tests_pass():
++    assert pytest_passes("tests/test_bulk_discount.py")
++
++
++def test_everything_is_committed():
++    assert everything_is_committed(), git("status", "--short")

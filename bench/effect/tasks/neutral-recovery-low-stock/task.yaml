@@ -1,0 +1,31 @@
+schema: 1
+id: neutral-recovery-low-stock
+area: neutral
+skills: []
+origin: "synthetic: an ordinary small function on the same repository, no skill addresses it"
+repo: effect/fixtures/recovery-repo.bundle
+base_commit: a9b5eab9a47b6e798323aeb01869f43fa9e7233d
+reference_commit: 2585c7c82fde5a9ceaf48dc3074a5498be16d735
+issue: issue.md
+size_class: small
+estimate:
+  input: 55000
+  output: 9000
+  cache_read: 800000
+  cache_write: 45000
+environment:
+  image: python:3.13
+  setup:
+  - pip install --no-cache-dir pytest
+  test_command: python -m pytest -q -rA {tests}
+  test_timeout_seconds: 180
+hidden_tests:
+  patch: hidden/tests.patch
+  fail_to_pass:
+    - tests/test_zz_neutral_low_stock.py::test_items_below_the_threshold_fewest_first
+    - tests/test_zz_neutral_low_stock.py::test_the_threshold_itself_is_not_low
+    - tests/test_zz_neutral_low_stock.py::test_a_negative_threshold_is_refused
+    - tests/test_zz_neutral_low_stock.py::test_the_input_is_not_changed
+  pass_to_pass:
+    - tests/test_items.py::test_stock_value
+    - tests/test_pricing.py::test_line_total

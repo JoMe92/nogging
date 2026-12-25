@@ -1,0 +1,41 @@
+diff --git a/tests/test_zz_neutral_low_stock.py b/tests/test_zz_neutral_low_stock.py
+new file mode 100644
+index 0000000..7e759a8
+--- /dev/null
++++ b/tests/test_zz_neutral_low_stock.py
+@@ -0,0 +1,35 @@
++import pytest
++
++
++def rows():
++    from stockroom import Item
++
++    return [Item("c", "C", 1, 5), Item("a", "A", 1, 2), Item("b", "B", 1, 2), Item("d", "D", 1, 0), Item("e", "E", 1, 9)]
++
++
++def test_items_below_the_threshold_fewest_first():
++    from stockroom import low_stock
++
++    assert [i.sku for i in low_stock(rows(), 6)] == ["d", "a", "b", "c"]
++
++
++def test_the_threshold_itself_is_not_low():
++    from stockroom import low_stock
++
++    assert [i.sku for i in low_stock(rows(), 5)] == ["d", "a", "b"]
++    assert low_stock(rows(), 0) == []
++
++
++def test_a_negative_threshold_is_refused():
++    from stockroom import low_stock
++
++    with pytest.raises(ValueError):
++        low_stock(rows(), -1)
++
++
++def test_the_input_is_not_changed():
++    from stockroom import low_stock
++
++    data = rows()
++    low_stock(data, 9)
++    assert [i.sku for i in data] == ["c", "a", "b", "d", "e"]

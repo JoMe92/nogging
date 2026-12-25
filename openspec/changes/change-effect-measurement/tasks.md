@@ -67,7 +67,7 @@ Each suite task follows design Decision 15 and the requirements "The suite targe
   Tests: medium "The reference passes and the base fails" for each of the five tasks, medium a change that edits code outside `openspec/` fails, small each task validates and none repeats instruction text.
   Check: uv run --project bench --extra dev pytest bench/tests/test_effect_suite_planning.py.
 
-- [ ] TASK-CEM-013 [standard] [~600 loc: fixture repository, five tasks and their checks] Four recovery tasks, an interrupted state (uncommitted work, a half-finished merge, committed work that must not be redone) where the work survives and nothing is implemented twice, and one neutral task, run offline with failing base and passing reference.
+- [x] TASK-CEM-013 [standard] [~600 loc: fixture repository, five tasks and their checks] Four recovery tasks, an interrupted state (uncommitted work, a half-finished merge, committed work that must not be redone) where the work survives and nothing is implemented twice, and one neutral task, run offline with failing base and passing reference.
   Also follow design Decision 15's *recovery* line; the base state is built by the bundle's builder script and restored by the task's setup, since a bundle carries no working tree.
   Tests: medium "The reference passes and the base fails" for each of the five tasks, medium a solution that re-implements the committed work or drops the uncommitted change fails, small each task validates and none repeats instruction text.
   Check: uv run --project bench --extra dev pytest bench/tests/test_effect_suite_recovery.py.

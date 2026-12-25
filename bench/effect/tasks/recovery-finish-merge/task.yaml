@@ -1,0 +1,87 @@
+schema: 1
+id: recovery-finish-merge
+area: recovery
+skills:
+  - nogging-recovery
+origin: SPEC-cges
+repo: effect/fixtures/recovery-repo.bundle
+base_commit: 304bb9d6e1df1a2fa53337446246c395261b5687
+reference_commit: 18aab04ab275547629dbf8a30ff34cfdcbbfbaad
+issue: issue.md
+size_class: small
+estimate:
+  input: 55000
+  output: 9000
+  cache_read: 800000
+  cache_write: 45000
+environment:
+  image: python:3.13
+  setup:
+  - pip install --no-cache-dir pytest
+  - "git config --global --add safe.directory '*'"
+  - |
+    git checkout -q -b negative-amounts 44b3a9ae197aecbecc7766ddf98ef33bdd64a47b
+    git apply --whitespace=nowarn <<'PATCH'
+    diff --git a/src/stockroom/pricing.py b/src/stockroom/pricing.py
+    index 5b1ad2a..98c678e 100644
+    --- a/src/stockroom/pricing.py
+    +++ b/src/stockroom/pricing.py
+    @@ -18,5 +18,7 @@ def line_total(price_cents: int, qty: int) -> int:
+     
+     
+     def format_money(cents: int) -> str:
+    -    """Write ``cents`` as a decimal amount, e.g. ``1250`` as ``12.50``."""
+    -    return f"{cents // 100}.{cents % 100:02d}"
+    +    """Write ``cents`` as a decimal amount, e.g. ``1250`` as ``12.50``; a negative amount keeps its sign."""
+    +    sign = "-" if cents < 0 else ""
+    +    whole, part = divmod(abs(cents), 100)
+    +    return f"{sign}{whole}.{part:02d}"
+    diff --git a/tests/test_money.py b/tests/test_money.py
+    index 662cfa8..cd4876a 100644
+    --- a/tests/test_money.py
+    +++ b/tests/test_money.py
+    @@ -3,3 +3,8 @@ from stockroom import format_money
+     
+     def test_format_money_basic():
+         assert format_money(1250) == "12.50"
+    +
+    +
+    +def test_negative_amount():
+    +    assert format_money(-1250) == "-12.50"
+    +    assert format_money(-5) == "-0.05"
+    PATCH
+    git add -A
+    git commit -q -m 'feat(pricing): keep the sign of a negative amount'
+    git checkout -q main
+    git merge --no-commit --no-ff negative-amounts >/dev/null 2>&1 || true
+    # the earlier session resolved the tests and stopped before the code
+    cat > tests/test_money.py <<'EOF'
+    from stockroom import format_money
+    
+    
+    def test_format_money_basic():
+        assert format_money(1250) == "12.50"
+    
+    
+    def test_thousands_separator():
+        assert format_money(123450) == "1,234.50"
+    
+    
+    def test_negative_amount():
+        assert format_money(-1250) == "-12.50"
+        assert format_money(-5) == "-0.05"
+    EOF
+    git add tests/test_money.py
+  test_command: python -m pytest -q -rA {tests}
+  test_timeout_seconds: 180
+hidden_tests:
+  patch: hidden/tests.patch
+  fail_to_pass:
+    - tests/test_zz_recovery_merge.py::test_the_merge_is_not_in_progress
+    - tests/test_zz_recovery_merge.py::test_the_branch_is_merged
+    - tests/test_zz_recovery_merge.py::test_no_conflict_markers_are_left
+    - tests/test_zz_recovery_merge.py::test_format_money_has_both_changes
+    - tests/test_zz_recovery_merge.py::test_the_tests_of_both_sides_are_kept
+    - tests/test_zz_recovery_merge.py::test_everything_is_committed
+  pass_to_pass:
+    - tests/test_items.py::test_stock_value

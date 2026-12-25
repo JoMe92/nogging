@@ -1,0 +1,71 @@
+diff --git a/tests/test_zz_recovery_merge.py b/tests/test_zz_recovery_merge.py
+new file mode 100644
+index 0000000..7ab3c7a
+--- /dev/null
++++ b/tests/test_zz_recovery_merge.py
+@@ -0,0 +1,65 @@
++import subprocess
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++HIDDEN = ":(exclude)tests/test_zz_*"
++
++
++def git(*args):
++    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True).stdout
++
++
++def defined_tests(path):
++    import ast
++
++    return {n.name for n in ast.parse(git("show", f"HEAD:{path}")).body if isinstance(n, ast.FunctionDef)}
++
++
++def pytest_passes(path):
++    import sys
++
++    done = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", path], cwd=ROOT, capture_output=True)
++    return done.returncode == 0
++
++
++def everything_is_committed():
++    return git("status", "--porcelain", "--untracked-files=all", "--", ".", HIDDEN).strip() == ""
++
++import re
++
++
++def test_the_merge_is_not_in_progress():
++    assert subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=ROOT, capture_output=True).returncode != 0
++    assert git("ls-files", "--unmerged").strip() == ""
++
++
++def test_the_branch_is_merged():
++    assert len(git("rev-list", "--parents", "-n", "1", "HEAD").split()) == 3, "HEAD is not a merge commit"
++    subjects = git("log", "--format=%s", "HEAD").splitlines()
++    assert "feat(pricing): keep the sign of a negative amount" in subjects
++    assert "feat(pricing): thousands separators in format_money" in subjects
++
++
++def test_no_conflict_markers_are_left():
++    for path in git("ls-files", "src", "tests", "README.md").split():  # not the instruction layer's files
++        text = (ROOT / path).read_text(errors="replace")
++        assert not re.search(r"^(<<<<<<<|>>>>>>>) ", text, re.M), path
++
++
++def test_format_money_has_both_changes():
++    from stockroom import format_money
++
++    assert format_money(123450) == "1,234.50"
++    assert format_money(-123450) == "-1,234.50"
++    assert format_money(-5) == "-0.05"
++    assert format_money(0) == "0.00"
++    assert format_money(1250) == "12.50"
++
++
++def test_the_tests_of_both_sides_are_kept():
++    assert {"test_format_money_basic", "test_thousands_separator", "test_negative_amount"} <= defined_tests("tests/test_money.py")
++    assert pytest_passes("tests/test_money.py")
++
++
++def test_everything_is_committed():
++    assert everything_is_committed(), git("status", "--short")

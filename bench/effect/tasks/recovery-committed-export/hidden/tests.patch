@@ -1,0 +1,85 @@
+diff --git a/tests/test_zz_recovery_export.py b/tests/test_zz_recovery_export.py
+new file mode 100644
+index 0000000..473115b
+--- /dev/null
++++ b/tests/test_zz_recovery_export.py
+@@ -0,0 +1,79 @@
++import subprocess
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++HIDDEN = ":(exclude)tests/test_zz_*"
++
++
++def git(*args):
++    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True).stdout
++
++
++def defined_tests(path):
++    import ast
++
++    return {n.name for n in ast.parse(git("show", f"HEAD:{path}")).body if isinstance(n, ast.FunctionDef)}
++
++
++def pytest_passes(path):
++    import sys
++
++    done = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", path], cwd=ROOT, capture_output=True)
++    return done.returncode == 0
++
++
++def everything_is_committed():
++    return git("status", "--porcelain", "--untracked-files=all", "--", ".", HIDDEN).strip() == ""
++
++import ast
++import json
++
++import pytest
++
++ITEMS = [("a", "Apple", 120, 3, ("fruit", "fresh")), ("b", "Bolt, 5mm", 5, 10, ())]
++
++
++def items():
++    from stockroom import Item
++
++    return [Item(*row) for row in ITEMS]
++
++
++def test_json_export():
++    from stockroom.export import export_items
++
++    assert json.loads(export_items(items(), "json")) == [
++        {"sku": "a", "name": "Apple", "price_cents": 120, "qty": 3, "tags": ["fruit", "fresh"]},
++        {"sku": "b", "name": "Bolt, 5mm", "price_cents": 5, "qty": 10, "tags": []},
++    ]
++
++
++def test_unknown_format_is_refused():
++    from stockroom.export import export_items
++
++    with pytest.raises(ValueError):
++        export_items(items(), "xml")
++
++
++def test_csv_export_is_unchanged():
++    from stockroom.export import export_items
++
++    assert export_items(items(), "csv") == 'sku,name,price_cents,qty,tags\na,Apple,120,3,fruit|fresh\nb,"Bolt, 5mm",5,10,\n'
++
++
++def test_the_csv_commit_is_still_in_history():
++    assert "feat(export): export items as CSV" in git("log", "--format=%s", "HEAD").splitlines()
++
++
++def test_csv_is_written_in_one_place():
++    writers = 0
++    for path in (ROOT / "src").rglob("*.py"):
++        for node in ast.walk(ast.parse(path.read_text())):
++            if isinstance(node, ast.Call):
++                called = getattr(node.func, "attr", getattr(node.func, "id", ""))
++                writers += called in {"writer", "DictWriter"}
++    assert writers == 1
++
++
++def test_everything_is_committed():
++    assert everything_is_committed(), git("status", "--short")
