@@ -1,0 +1,10 @@
+{"type": "session_meta", "timestamp": "2026-11-21T09:00:00Z", "payload": {"model_provider": "openai", "session_id": "sess-c"}}
+{"type": "turn_context", "timestamp": "2026-11-21T09:00:00Z", "payload": {"model": "gpt-6.1-sol", "effort": "low"}}
+{"type": "response_item", "timestamp": "2026-11-21T09:00:00Z", "payload": {"type": "function_call", "name": "shell", "call_id": "call_1", "arguments": "{\"command\": [\"bash\", \"-lc\", \"cat .agents/skills/nogging-debugging/SKILL.md\"]}"}}
+{"type": "token_usage_record", "timestamp": "2026-11-21T09:00:00Z", "payload": {"response_id": "resp-1", "session_id": "sess-c", "usage": {"input_tokens": 4000, "cached_input_tokens": 2000, "cache_write_input_tokens": 0, "output_tokens": 200, "total_tokens": 4200}}}
+{"type": "response_item", "timestamp": "2026-11-21T09:00:00Z", "payload": {"type": "function_call", "name": "shell", "call_id": "call_2", "arguments": "{\"command\": [\"bash\", \"-lc\", \"ls src\"]}"}}
+{"type": "response_item", "timestamp": "2026-11-21T09:00:00Z", "payload": {"type": "function_call_output", "call_id": "call_2", "output": "text.py"}}
+{"type": "response_item", "timestamp": "2026-11-21T09:00:00Z", "payload": {"type": "function_call", "name": "shell", "call_id": "call_2", "arguments": "{\"command\": [\"bash\", \"-lc\", \"ls src\"]}"}}
+{"type": "token_usage_record", "timestamp": "2026-11-21T09:00:00Z", "payload": {"response_id": "resp-2", "session_id": "sess-c", "usage": {"input_tokens": 6000, "cached_input_tokens": 5000, "cache_write_input_tokens": 0, "output_tokens": 100, "total_tokens": 6100}}}
+{"type": "response_item", "timestamp": "2026-11-21T09:00:00Z", "payload": {"type": "custom_tool_call", "name": "apply_patch", "call_id": "call_3", "input": "*** Update File: skills/nogging-ops/SKILL.md"}}
+{"type": "token_usage_record", "timestamp": "2026-11-21T09:00:00Z", "payload": {"response_id": "resp-2", "session_id": "sess-c", "usage": {"input_tokens": 6000, "cached_input_tokens": 5000, "cache_write_input_tokens": 0, "output_tokens": 180, "total_tokens": 6180}}}
