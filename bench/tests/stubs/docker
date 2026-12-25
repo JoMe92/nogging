@@ -4,6 +4,10 @@
 STUB_DOCKER_LOG   JSON Lines file, one {"argv": [...]} per call (exec calls also record the env file's mode)
 STUB_DOCKER_ROOT  directory holding one fake root file system per container name
 STUB_DOCKER_FAIL  "run" makes `docker run` fail as when the container does not start
+STUB_DOCKER_GONE  "stopped" makes `docker container inspect` report the container not running,
+                  "removed" makes it fail as for a container that no longer exists
+STUB_DOCKER_NOISE "1" makes the exec of the hidden checks (a script naming tests/check.sh) print
+                  bytes that are not valid UTF-8 on stdout and stderr around the checks' own lines
 
 A container path /x maps to <root>/<name>/x. `exec` runs the command on the host
 with that working directory, HOME=<root>/<name>/root (or /home/<user> with --user)
@@ -75,6 +79,13 @@ def main() -> int:
         return 0
     if cmd == "cp":
         return copy(argv[1], argv[2])
+    if cmd == "container" and argv[1] == "inspect":
+        name, gone = argv[-1], os.environ.get("STUB_DOCKER_GONE")
+        if gone == "removed" or not (ROOT / name).is_dir():
+            print(f"Error: No such container: {name}", file=sys.stderr)
+            return 1
+        print("false" if gone == "stopped" else "true")
+        return 0
     if cmd == "exec":
         rest, workdir, env_file, user = argv[1:], "/", None, None
         while rest[0].startswith("-"):
@@ -106,7 +117,18 @@ def main() -> int:
                 env[key] = value
         entry["env_names"] = sorted(env)  # names only, never a value
         log()
-        return subprocess.run(command, cwd=host(f"{name}:{workdir}"), env=env).returncode
+        noisy = os.environ.get("STUB_DOCKER_NOISE") == "1" and "tests/check.sh" in command[-1]
+        if noisy:
+            noise = b"caf\xe9 \xff\xfe progress \x80\n"
+            sys.stdout.buffer.write(noise)
+            sys.stderr.buffer.write(noise)
+            sys.stdout.flush()
+            sys.stderr.flush()
+        code = subprocess.run(command, cwd=host(f"{name}:{workdir}"), env=env).returncode
+        if noisy:
+            sys.stdout.buffer.write(b"\xc3\x28 summary \xe9\n")
+            sys.stdout.flush()
+        return code
     if cmd in ("rm", "kill", "restart"):
         return 0
     print(f"stub docker: unsupported command {cmd}", file=sys.stderr)
