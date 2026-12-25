@@ -29,7 +29,8 @@ mounted:
 4. only then copy the hidden checks in, put the hidden paths back and run the checks. Only
    docker's own failure there is a grading failure: exit 125 always, 126 or 137 only when the
    container is no longer running afterwards; a 126 or 137 inside a running container (a check
-   killed for memory, say) and a timeout fail the work, and the line's reason says so;
+   killed for memory, say) and a timeout fail the work: no check counts as passed, whatever the
+   step printed before it ended, and the line's reason says so;
 5. count usage with bench's own reader (:mod:`effect_usage`), price it, append one line.
 
 A run whose agent finished but whose grading failed leaves an ``infra_error`` line whose reason
@@ -551,7 +552,7 @@ class Runner:
                                f"no longer running ({_last_line(tested.stderr)})")
         note = None
         if code is None:  # the checks ran out of time: a failure of the work, said so
-            note = f"the hidden checks timed out after {limit} s"
+            note = f"the hidden checks timed out after {limit} s; no check counts as passed"
         elif killed:  # inside a running container: the work's failure (a check killed for memory, say)
             note = (f"the hidden checks exited {code} inside a container that is still running; "
                     "no check counts as passed")
@@ -560,7 +561,7 @@ class Runner:
         output = tested.stdout + tested.stderr
         (run_dir / "tests.log").write_text(docker.log.redactor.redact(output), encoding="utf-8")
         tests = workspace.parse_test_output(output, task)
-        if killed:  # the step did not complete, so none of the outcomes it printed is trusted
+        if killed or code is None:  # the step did not complete: none of the outcomes it printed is trusted
             tests = {group: {ident: False for ident in outcomes} for group, outcomes in tests.items()}
         transcripts = run_dir / "transcripts"
         counted = effect_usage.read_transcripts([transcripts / "claude"], [transcripts / "codex"], self.skills)

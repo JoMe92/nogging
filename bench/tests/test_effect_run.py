@@ -681,6 +681,19 @@ def test_a_timeout_of_the_hidden_checks_fails_the_work_and_says_so(tmp_path, rep
     assert all("the hidden checks timed out after" in l["reason"] for l in lines)
 
 
+def test_a_timeout_after_every_check_printed_passed_still_fails_the_run(tmp_path, repo, denv, monkeypatch):
+    write_record(repo["root"], record_data(repo["v1"], repo["v2"], repetitions=1), "hung")
+    # The checks print PASSED for every id, then hang until the limit: the step did not complete.
+    _checks_end(monkeypatch, None, "", ALL_PASSED)
+    assert effect_run(repo, record="hung", stub=stub_agent(tmp_path)) == 0
+    lines = result_lines(repo["root"], "hung")
+    assert len(lines) == 2 and all(check_effect_result(l) == [] for l in lines)
+    for line in lines:
+        assert (line["status"], line["passed"]) == ("completed", False)
+        assert "the hidden checks timed out after 60 s" in line["reason"]
+        assert not any(v for group in line["tests"].values() for v in group.values())
+
+
 def test_a_patch_names_a_file_that_is_not_utf8():
     patch = ('diff --git "a/caf\\351.txt" "b/caf\\351.txt"\nnew file mode 100644\n--- /dev/null\n'
              '+++ "b/caf\\351.txt"\n@@ -0,0 +1 @@\n+x\n')
