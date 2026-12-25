@@ -246,7 +246,7 @@ name. For each open Bead whose owned fields differ from the plan, one `bd update
 in and one line names them:
 
 ```text
-TASK-ABC-001: SPEC-xyz updated: description, acceptance
+TASK-ID: SPEC-abc updated: description, acceptance
 ```
 
 The same run adds a `Depends on:` edge an open Bead still lacks, gives an open Bead without a
@@ -254,8 +254,8 @@ parent the epic (creating the epic first for a change materialized before epics 
 closed Beads are not touched), and only reports what it leaves alone:
 
 ```text
-TASK-ABC-002: SPEC-xyz is blocked by SPEC-hand, which the plan does not name; kept
-orphan: SPEC-gone maps TASK-ABC-009, which is no longer in the plan; left as it is
+TASK-ID: SPEC-abc is blocked by SPEC-xxx, which the plan does not name; kept
+orphan: SPEC-yyy maps TASK-ID, which is no longer in the plan; left as it is
 ```
 
 A hand edit of a field the plan owns is overwritten by the next run, so edit `tasks.md` and run

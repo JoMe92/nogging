@@ -529,7 +529,11 @@ cat >"$BD_FIXTURE" <<'JSON'
 [
   {"id": "SPEC-d01", "status": "closed", "closed_at": "2026-09-01T10:00:00Z",
    "labels": ["openspec:change:demo", "openspec:task:TASK-DEMO-001"]},
-  {"id": "SPEC-d02", "status": "open",
+  {"id": "SPEC-d00", "status": "open", "issue_type": "epic", "labels": ["openspec:change:demo", "openspec:epic"]},
+  {"id": "SPEC-d02", "status": "open", "parent": "SPEC-d00",
+   "title": "TASK-DEMO-002: Do the second demo thing", "spec_id": "openspec/changes/demo#TASK-DEMO-002",
+   "description": "openspec/changes/demo/tasks.md\n\n- [ ] TASK-DEMO-002 Do the second demo thing",
+   "acceptance_criteria": "Do the second demo thing",
    "labels": ["openspec:change:demo", "openspec:task:TASK-DEMO-002"]}
 ]
 JSON
