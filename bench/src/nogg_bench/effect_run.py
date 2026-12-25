@@ -1,7 +1,8 @@
 """``nogg-bench effect run --change <record>``: the before/after runs of one change record.
 
-Design Decisions 3, 5, 6, 7, 8 and 15 (guard 2) of change-effect-measurement. Before anything
-starts, ``run``:
+Design Decisions 3, 5, 6, 7, 8 and 15 (guard 2) of change-effect-measurement. ``run`` holds an
+exclusive lock on the record's ``runs/.lock`` for the whole command, so a second ``effect run`` of
+the same record is refused at once instead of paying for the same runs. Before anything starts:
 
 1. refuses a record that is invalid (a credential directory included), not committed, or whose
    prompt, patches or task files are not committed as they are;
@@ -19,23 +20,27 @@ mounted:
 
 1. copy in the layer repository, the brief (the record's prompt with the issue) and the scripts;
    run the task's setup; install the agent CLI (or ``--agent-stub``);
-2. one ``claude -p`` or ``codex exec --json`` call as the unprivileged agent user, under the
-   timebox, web tools off, the credential only in a ``0600`` env file (``docker exec --env-file``);
+2. write the run's ``agent.json`` (the agent is started: from here it may cost money), then one
+   ``claude -p`` or ``codex exec --json`` call as the unprivileged agent user, under the timebox,
+   web tools off, the credential only in a ``0600`` env file (``docker exec --env-file``);
 3. kill what the agent left running; save the diff against the layer commit, the agent's output
    and its transcripts, redacted; then delete the transcript directories and the output inside
    the container, and check that they are gone;
-4. only then copy the hidden checks in, put the hidden paths back and run the checks;
+4. only then copy the hidden checks in, put the hidden paths back and run the checks (a docker
+   failure there is a grading failure; a timeout fails the work and the line's reason says so);
 5. count usage with bench's own reader (:mod:`effect_usage`), price it, append one line.
 
 A run whose agent finished but whose grading failed leaves an ``infra_error`` line whose reason
 starts with :data:`GRADING_FAILED`; its saved diff and transcripts are graded again in a fresh
 container without the agent (automatically on the next ``run``, or alone with ``--regrade``).
-That regrade is faithful only when the agent did not move HEAD and the task's setup left a clean
-tree with no merge or stash, so the runner records both around the agent and regrades only then
+That regrade is faithful only when the agent changed no ref, did not move or switch HEAD and
+changed no ignored file (caches of Python and pytest aside), and the task's setup left a clean
+tree with no merge or stash, so the runner records all of it around the agent and regrades only then
 (:func:`regrade_blocked`); otherwise the line stays ``infra_error``, the reason is printed, and the
 run is made again with ``--retry-infra``. No line ever records a failure from an unfaithful
 regrade. Other ``infra_error`` runs are run again only with ``--retry-infra``. Before each run the recorded
-cost plus the next run's estimate is compared with the ceiling; the run stops with "ceiling
+cost (every started agent once, at its price or else its task's estimate, a run cut off before
+its line included) plus the next run's estimate is compared with the ceiling; the run stops with "ceiling
 reached after n of N pairs" when it would exceed it. No Nogging session, tmux, routing or T3 is
 started, and nothing under Nogging's ``scripts/`` is imported.
 
@@ -75,14 +80,27 @@ RUNS = "runs"
 AGENT_FILE = "agent.json"  # what the agent's part of a run left, for a later regrade
 GRADING_FAILED = "grading failed after the agent finished: "
 # The agent's part of a run, as AGENT_FILE keeps it; a regraded line is built from these.
-SAVED = ("started_at", "agent_ended_at", "status", "reason", "wall_clock_seconds", "agent_cli_version",
+SAVED = ("task", "started_at", "agent_ended_at", "status", "reason", "wall_clock_seconds", "agent_cli_version",
          "image_digest", "diff_stats", "diff_path", "regrade_blocked")
-# The repository's state as root sees it in /work/repo: HEAD, then whether the tree is dirty, a
-# merge is in progress or a stash exists. Run after the setup (before the agent) and after the agent.
-REPO_STATE = ("git rev-parse HEAD && "
-              "if [ -n \"$(git status --porcelain --untracked-files=all)\" ]; then echo dirty; fi && "
-              "if [ -e \"$(git rev-parse --git-path MERGE_HEAD)\" ]; then echo merge; fi && "
-              "if git rev-parse --quiet --verify refs/stash >/dev/null; then echo stash; fi")
+# The repository's state as root sees it in /work/repo, one fact per line: HEAD, the branch HEAD
+# names, every ref, whether the tree is dirty, a merge is in progress or a stash exists, and the
+# ignored files with their content hashes. Read after the setup (before the agent) and after it.
+REPO_STATE = (
+    'echo "head $(git rev-parse HEAD)"; '
+    'echo "symref $(git symbolic-ref -q HEAD || echo detached)"; '
+    "git for-each-ref --format='ref %(refname) %(objectname)'; "
+    'if [ -n "$(git status --porcelain --untracked-files=all)" ]; then echo dirty; fi; '
+    'if [ -e "$(git rev-parse --git-path MERGE_HEAD)" ]; then echo merge; fi; '
+    "if git rev-parse --quiet --verify refs/stash >/dev/null; then echo stash; fi; "
+    "git -c core.quotePath=true ls-files --others --ignored --exclude-standard | while IFS= read -r f; do "
+    'echo "ignored $(sha256sum < "$f" | cut -c1-64) $f"; done'
+)
+# Ignored files every test run makes; comparing them would block nearly every regrade.
+NOISE_PARTS = ("__pycache__", ".pytest_cache")
+LOCK_FILE = ".lock"  # in the record's runs/ directory, which git ignores
+# docker exec's own failures (the container is gone, the daemon refused) and a kill from outside:
+# the checks did not judge the work, so the run is graded again rather than failed.
+DOCKER_FAILURES = (125, 126, 137)
 AGENT_KINDS = {"claude": "claude-code", "codex": "codex"}  # agents.INSTALL's first argument
 # Removed inside the container, as root, before the hidden checks arrive (Decision 15, guard 2).
 # The agent's whole home: its transcripts and any other copy (``.claude.json.backup``, ``.config``).
@@ -231,13 +249,40 @@ def regrade_blocked(before: str, after: str) -> str | None:
     (else the setup's own changes would be in the diff and made again). ``before`` and ``after``
     are :data:`REPO_STATE` outputs.
     """
-    head_before, *setup = before.split()
-    head_after = (after.split() or [""])[0]
+    a, b = parse_state(before), parse_state(after)
+    setup = [flag for flag in ("dirty", "merge", "stash") if flag in a["flags"]]
     if setup:
         return f"the task's setup left the repository not clean ({', '.join(setup)})"
-    if head_after != head_before:
+    if a["head"] != b["head"]:
         return "the agent moved HEAD (it committed, merged or reset), and a diff of its working tree does not carry that"
+    if a["symref"] != b["symref"]:
+        return "the agent switched the branch HEAD names, and a diff of its working tree does not carry that"
+    if a["refs"] != b["refs"]:
+        changed = sorted(set(a["refs"].items()) ^ set(b["refs"].items()))
+        return f"the agent changed refs ({', '.join(sorted({ref for ref, _ in changed}))}), which a diff does not carry"
+    if a["ignored"] != b["ignored"]:
+        changed = sorted(set(a["ignored"].items()) ^ set(b["ignored"].items()))
+        return f"the agent changed ignored files ({', '.join(sorted({p for p, _ in changed})[:5])}), which a diff does not carry"
     return None
+
+
+def parse_state(text: str) -> dict:
+    """A :data:`REPO_STATE` output as ``head``, ``symref``, ``refs``, ``flags`` and ``ignored``."""
+    out: dict[str, Any] = {"head": None, "symref": None, "refs": {}, "flags": set(), "ignored": {}}
+    for line in text.splitlines():
+        kind, _, rest = line.partition(" ")
+        if kind in ("head", "symref"):
+            out[kind] = rest.strip()
+        elif kind == "ref":
+            name, _, sha = rest.rpartition(" ")
+            out["refs"][name] = sha
+        elif kind == "ignored":
+            digest, _, path = rest.partition(" ")
+            if not (set(path.split("/")) & set(NOISE_PARTS) or path.endswith(".pyc")):
+                out["ignored"][path] = digest
+        elif kind in ("dirty", "merge", "stash"):
+            out["flags"].add(kind)
+    return out
 
 
 def remove_transcripts_script() -> str:
@@ -374,15 +419,19 @@ class Runner:
             raise StepError(f"agent CLI {agent['cli']} does not run in the container")
         values["agent_cli_version"] = (version.stdout.strip().splitlines() or ["unknown"])[0]
         self._step(docker, name, agents.HAND_OVER, "handing /work to the agent user")
-        state_before = self._repo_state(docker, name, "before the agent")
+        state_before = self._repo_state(docker, name, scratch, "before the agent")
 
+        # Started: from here the agent may cost money, whatever happens next (Ctrl-C, a crash).
+        values["task"] = slot.task
+        values["regrade_blocked"] = "the run was cut off before the agent finished"
+        self._save_agent(run_dir, values, redactor)
         # The agent: one call, as the unprivileged user. No hidden check is in the container.
         before = self.clock()
         done = docker.exec(name, launch_command(agent), env_file=creds.env_file, user=agents.AGENT_USER,
                            timeout=timebox(agent) + agents.KILL_AFTER_SECONDS + 60)
         elapsed = (self.clock() - before).total_seconds()
         docker.restart(name)  # nothing the agent started survives this
-        blocked = regrade_blocked(state_before, self._repo_state(docker, name, "after the agent"))
+        blocked = regrade_blocked(state_before, self._repo_state(docker, name, scratch, "after the agent"))
         if agents.timed_out(done.returncode, elapsed, timebox(agent)):
             values["status"] = "timeout"
         elif done.returncode != 0:
@@ -397,11 +446,10 @@ class Runner:
 
         # The diff, the agent's output and its transcripts, redacted; then they leave the container.
         self._copy_out(docker, name, "/work/bench/agent.log", scratch, run_dir / "agent.log")
-        diff = docker.exec(name, workspace.diff_script(layer.commit), timeout=600)
-        if diff.returncode != 0:
-            raise StepError(f"saving the diff failed: {_last_line(diff.stderr)}")
-        (run_dir / "diff.patch").write_text(redactor.redact(diff.stdout), encoding="utf-8")
-        values["diff_stats"] = workspace.parse_patch(diff.stdout).diff_stats()
+        # Through a file and as bytes: a file name or content that is not UTF-8 must not end a paid run.
+        diff = self._capture(docker, name, workspace.diff_script(layer.commit), scratch, "saving the diff", 600)
+        (run_dir / "diff.patch").write_bytes(redactor.redact_bytes(diff))
+        values["diff_stats"] = workspace.parse_patch(diff.decode("utf-8", errors="replace")).diff_stats()
         values["diff_path"] = f"{RUNS}/{run_id}/diff.patch"
         transcripts = run_dir / "transcripts"
         transcripts.mkdir(exist_ok=True)
@@ -440,7 +488,14 @@ class Runner:
         applied = docker.exec(name, workspace.restore_script(layer.commit, hidden), timeout=300)
         if applied.returncode != 0:
             raise GradingError(f"applying the hidden checks failed: {_last_line(applied.stderr)}")
-        tested = docker.exec(name, workspace.test_script(task), timeout=task["environment"]["test_timeout_seconds"])
+        limit = task["environment"]["test_timeout_seconds"]
+        tested = docker.exec(name, workspace.test_script(task), timeout=limit)
+        if tested.returncode in DOCKER_FAILURES:
+            raise GradingError(f"the hidden checks did not run: docker exec exited {tested.returncode} "
+                               f"({_last_line(tested.stderr)})")
+        if tested.returncode is None:  # the checks ran out of time: a failure of the work, said so
+            note = f"the hidden checks timed out after {limit} s"
+            values["reason"] = f"{values['reason']}; {note}" if values.get("reason") else note
         output = tested.stdout + tested.stderr
         (run_dir / "tests.log").write_text(docker.log.redactor.redact(output), encoding="utf-8")
         tests = workspace.parse_test_output(output, task)
@@ -475,6 +530,7 @@ class Runner:
         name = f"nogg-bench-effect-{run_id}-{uuid.uuid4().hex[:8]}"
         scratch = Path(tempfile.mkdtemp(prefix="nogg-bench-effect-"))
         values: dict[str, Any] = {k: saved.get(k) for k in SAVED}
+        values["task"] = slot.task
         task = self.tasks[slot.task]
         try:
             values["image_digest"] = values.get("image_digest") or docker.image_digest(task["environment"]["image"])
@@ -522,12 +578,30 @@ class Runner:
 
     # ----------------------------------------------------------------- helpers
 
+    @classmethod
+    def _repo_state(cls, docker: Docker, name: str, scratch: Path, when: str) -> str:
+        state = cls._capture(docker, name, REPO_STATE, scratch, f"reading the repository's state {when}", 300)
+        text = state.decode("utf-8", errors="replace")
+        if not text.startswith("head "):
+            raise StepError(f"reading the repository's state {when} gave no HEAD")
+        return text
+
     @staticmethod
-    def _repo_state(docker: Docker, name: str, when: str) -> str:
-        done = docker.exec(name, REPO_STATE, timeout=120)
-        if done.returncode != 0 or not done.stdout.split():
-            raise StepError(f"reading the repository's state {when} failed (exit {done.returncode})")
-        return done.stdout
+    def _capture(docker: Docker, name: str, script: str, scratch: Path, what: str, timeout: float) -> bytes:
+        """``script``'s standard output, run as root, as bytes: written to a file in the container and
+        copied out, so output that is not UTF-8 survives. The file is made afresh after any agent
+        process is gone, and a link in its place is refused."""
+        target = "../capture.out"  # /work/capture.out, relative to /work/repo
+        done = docker.exec(name, f"rm -f -- {target} && {{ {script} ; }} > {target}", timeout=timeout)
+        if done.returncode != 0:
+            raise StepError(f"{what} failed: {_last_line(done.stderr)}")
+        landing = scratch / "out" / uuid.uuid4().hex
+        landing.parent.mkdir(exist_ok=True)
+        if not docker.copy_out(name, "/work/capture.out", landing) or landing.is_symlink() or not landing.is_file():
+            raise StepError(f"{what} failed: its output could not be copied out")
+        data = landing.read_bytes()
+        landing.unlink()
+        return data
 
     @staticmethod
     def _step(docker: Docker, name: str, script: str, what: str) -> None:
@@ -631,24 +705,40 @@ def saved_agent(line: dict, runs_dir: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def spent(lines: list[dict], runs_dir: Path, per_run: Mapping[str, float]) -> float:
-    """The record's recorded cost. Every agent that ran counts once: at its price when a line of it
-    was priced (its own or a regrade's), else at the task's estimate (an agent that finished but
-    whose diff, transcripts or grading failed was paid all the same)."""
-    total = 0.0
-    regraded: set[str] = set()
-    for line in lines:
-        if isinstance(line.get("cost_usd"), (int, float)):
-            total += line["cost_usd"]
-            source = (saved_agent(line, runs_dir) or {}).get("regrade_of")
-            if source:
-                regraded.add(source)
-    for line in lines:
-        if line.get("cost_usd") is not None or line["run_id"] in regraded:
+def started_runs(runs_dir: Path) -> dict[str, dict]:
+    """Every run directory whose agent was started (its ``agent.json`` is written just before the
+    agent call), with or without a result line; regrade directories are not agent runs."""
+    out: dict[str, dict] = {}
+    if not runs_dir.is_dir():
+        return out
+    for path in sorted(runs_dir.glob(f"*/{AGENT_FILE}")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
             continue
-        saved = saved_agent(line, runs_dir)
-        if saved is not None and not saved.get("regrade_of"):
-            total += per_run[line["task"]]
+        if isinstance(data, dict) and not data.get("regrade_of") and isinstance(data.get("task"), str):
+            out[path.parent.name] = data
+    return out
+
+
+def spent(lines: list[dict], runs_dir: Path, per_run: Mapping[str, float]) -> float:
+    """The record's recorded cost. Every started agent counts once, line or not: at the price of its
+    own line or of a regrade of it, else at its task's estimate (an agent cut off, or one whose diff,
+    transcripts or grading failed, was paid all the same). A priced line with no run directory (made
+    on another machine) counts at its price."""
+    started = started_runs(runs_dir)
+    priced: dict[str, float] = {}
+    total = 0.0
+    for line in lines:
+        if not isinstance(line.get("cost_usd"), (int, float)):
+            continue
+        source = (saved_agent(line, runs_dir) or {}).get("regrade_of") or line["run_id"]
+        if source in started:
+            priced[source] = line["cost_usd"]
+        else:
+            total += line["cost_usd"]
+    for run_id, data in started.items():
+        total += priced.get(run_id, per_run.get(data["task"], 0.0))
     return total
 
 
@@ -674,6 +764,26 @@ def command(args: argparse.Namespace, *, environ: Mapping[str, str] | None = Non
         return _refuse(f"--agent-stub {args.agent_stub} is not an executable file")
     try:
         files = er.locate(bench, args.change)
+    except er.RefusedError as exc:
+        return _refuse(str(exc))
+    # One effect run per record at a time: two would read the same lines and pay twice.
+    runs_dir = files.directory / RUNS
+    runs_dir.mkdir(exist_ok=True)
+    lock = os.open(runs_dir / LOCK_FILE, os.O_WRONLY | os.O_CREAT, 0o644)
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return _refuse(f"another effect run of record {files.name} is running (it holds "
+                           f"{runs_dir / LOCK_FILE}); wait for it to end")
+        return _locked(args, bench, environ, clock, stub, files)
+    finally:
+        os.close(lock)  # closing the descriptor releases the lock
+
+
+def _locked(args: argparse.Namespace, bench: Path, environ: Mapping[str, str], clock: Callable[[], datetime],
+            stub: Path | None, files: er.RecordFiles) -> int:
+    try:
         record = er.load_record(files, bench)
         if "env" not in record["agent"]["credentials"]:
             return _refuse("an effect run takes its credential from an environment variable only")

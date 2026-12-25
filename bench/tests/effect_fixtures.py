@@ -146,6 +146,12 @@ if mode != "nothing":
 if mode == "commit":  # the agent commits its fix: a history check would grade this commit
     import subprocess
     subprocess.run(["git", "commit", "-qam", "fix: app.txt says fixed"], check=True)
+if mode == "branch":  # the agent makes a branch: a diff of its working tree does not carry it
+    import subprocess
+    subprocess.run(["git", "branch", "side"], check=True)
+if mode == "latin1":  # a file whose name and content are not UTF-8
+    with open(os.fsencode("caf") + b"\xe9.txt", "wb") as handle:
+        handle.write(b"caf\xe9\n")
 '''
 
 

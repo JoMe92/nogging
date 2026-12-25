@@ -4,7 +4,6 @@ temporary Nogging-like repository with a small installer (``effect_fixtures``)."
 from __future__ import annotations
 
 import json
-import shutil
 from pathlib import Path
 
 import pytest
@@ -14,7 +13,6 @@ from effect_fixtures import TASK, git, make_repo, record_data, write_record
 from nogg_bench import effect_layer as el
 from nogg_bench.effect_schema import with_defaults
 
-pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="the layer tests run the installer with node")
 
 
 # ------------------------------------------------------------------- small

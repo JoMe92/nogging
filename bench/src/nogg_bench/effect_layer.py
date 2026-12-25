@@ -26,8 +26,11 @@ The layer's digest is sha256 over the sorted paths and content hashes of its ins
 Each install runs with a fresh scratch ``HOME`` and only ``PATH`` and the locale of the host's
 environment, so no credential variable reaches it and it does not find the host's agent login
 files under ``HOME``. It still runs as the host user with that user's file system access (the
-real installer also runs ``scripts/nogg doctor``, which looks at the host's tmux): it is the
-record's own committed Nogging, trusted as such, never a task's code. Git, for the layer commit,
+real installer also runs ``scripts/nogg doctor``, which looks at the host's tmux), so it can
+read what any process of that user can, the parent's environment in ``/proc/<pid>/environ``
+included, and a credential variable set in the shell that started the run with it. That is why
+only Nogging's own installer runs here: the commits of this repository that a committed record
+names, trusted as such, never a task's code. Git, for the layer commit,
 gets a scratch ``HOME`` too, so a task repository cannot hand it a configuration.
 """
 
