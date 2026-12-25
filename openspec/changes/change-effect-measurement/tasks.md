@@ -74,7 +74,7 @@ Each suite task follows design Decision 15 and the requirements "The suite targe
 
 ## 4. Proof and procedure
 
-- [ ] TASK-CEM-005 [standard] [~300 loc: below the range on purpose; a simulation module and its operating-characteristic tests, reviewed on its own] `nogg-bench effect simulate` checks the verdict against simulated pairs of known effects and prints its false-alarm and detection rates, also for a planned record.
+- [x] TASK-CEM-005 [standard] [~300 loc: below the range on purpose; a simulation module and its operating-characteristic tests, reviewed on its own] `nogg-bench effect simulate` checks the verdict against simulated pairs of known effects and prints its false-alarm and detection rates, also for a planned record.
   Follow design Decision 11 (item 1) and the requirement "The instrument is checked before it is trusted" (offline part). Draw seeded synthetic pairs from known pass probabilities and log-normal token counts and run them through the report's statistics and verdict code of TASK-CEM-004, unchanged. With `--change <record>` use the record's task count, repetitions, margins and the calibrated spread. State the Monte Carlo tolerance in the output. If a rate misses its bound, record a blocking discovery naming the rule instead of loosening the bound.
   Tests: small "No effect raises few false alarms", small "A known effect is detected" (cost at twice the smallest detectable effect; passing 40 points on 50 pairs), small "The skill never loaded" gives "not exercised" in every repetition; keep the repetitions bounded and the bootstrap count injectable so each test stays under a second.
   Check: uv run --project bench --extra dev pytest bench/tests/test_effect_simulate.py bench/tests/test_effect_stats.py.
