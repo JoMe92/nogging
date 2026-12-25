@@ -398,8 +398,8 @@ def check_effect_result(data: Any) -> list[Problem]:
             c.string(data, "", key)
     if "unreadable_lines" in data:
         c.integer(data, "", "unreadable_lines")
-    if "inputs_digest" in data:  # optional: what both arms share (TASK-CEM-003); report refuses a mix
-        c.string(data, "", "inputs_digest")
+    if "inputs_digest" in data:  # optional: sha256 over the record's committed prompt, patches and task files
+        c.string(data, "", "inputs_digest", pattern=_SHA256, what="the sha256 hex digest of the record's inputs")
     return c.problems
 
 

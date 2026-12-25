@@ -100,7 +100,8 @@ class PatchStats:
 def _unquote(path: str) -> str:
     path = path.strip()
     if path.startswith('"') and path.endswith('"'):
-        path = path[1:-1].encode("utf-8").decode("unicode_escape").encode("latin-1").decode("utf-8")
+        # git quotes a name byte for byte; one that is not UTF-8 is kept, its bad bytes replaced.
+        path = path[1:-1].encode("utf-8").decode("unicode_escape").encode("latin-1").decode("utf-8", "replace")
     return path
 
 
