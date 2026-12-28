@@ -227,7 +227,7 @@
   "author": "Jonas (JoMe92)",
   "license": "ISC",
   "devDependencies": {
-    "@fission-ai/openspec": "^2.4.1"
+    "@fission-ai/openspec": "^2.4.2"
   },
   "overrides": {
     "cross-spawn": "^7.1.2",
