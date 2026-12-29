@@ -111,6 +111,56 @@ and removes it with the thread (T3 0.1.17 does that only through its worktree
 cleanup settings, never on archive alone). When T3 already removed the
 directory, cleanup retires the record once the branch is integrated or gone.
 
+## After a merge
+
+When the orchestrator has confirmed the merged head of its own task, it runs these commands
+from the main checkout. Record the result on the Bead, including any `keep` reason. If the
+session is still active, retry once it has finished. No timer or background watcher is needed.
+
+```sh
+git fetch origin
+./scripts/nogg worktree sweep --branch feat/task-abc-001 --remote --apply
+```
+
+Use the actual head name. Without `--apply` the command previews the same checks. Without
+`--remote` it leaves origin unchanged. `--apply` requires an unfenced operator or orchestrator
+and one named branch or an explicit `--all`. The sweep asks origin for its default branch and
+current `develop` tip. A missing commit means fetch and try again. A stale local `develop`
+or a closed PR alone cannot prove integration.
+
+For **old branches**, first review the full preview. Use `--all` only on an explicit request
+covering the whole selected set. In a shared repository, prefer `--branch <name>` for each
+approved branch. `--include-unrecorded` includes other contributors' branches too. Nogging
+cannot tell whether they are still needed by another machine or an open PR.
+
+```sh
+./scripts/nogg worktree sweep --remote --include-unrecorded
+./scripts/nogg worktree sweep --branch fix/old-task --remote --include-unrecorded --apply
+```
+
+The totals count local and origin branches separately. If `git branch -r` still lists names
+already deleted on the server, inspect `git remote prune --dry-run origin`. After reviewing
+that separate list, `git remote prune origin` removes stale tracking refs in this clone.
+
+- A normal sweep considers only recorded work. An implementation needs a closed Bead and
+  an allocated record. A planner needs a planning commit, local reflog evidence that the
+  branch advanced and a released lock. For an older branch without a record, only
+  conventional names without a checkout qualify, and only
+  with `--include-unrecorded`. To handle an unrecorded checkout, inspect it with `nogg recover`
+  and follow the adoption rules above. Never infer ownership from a directory name.
+- Main, master, develop, the remote default and `sync_protected_branches` stay. So do mismatched
+  local and remote tips, different published names and work without provable ancestry.
+  Inspect squash and rebase merges individually. No patch comparison authorizes deletion.
+- Locked, in-use, dirty and ambiguous checkouts stay, including ignored files such as `.env`.
+  Review retained files in place. The sweep never forces removal. T3 alone removes its
+  directories. Unlike the single-record cleanup above, sweep keeps a T3 record while its
+  checkout exists, so a later sweep can finish local cleanup.
+- Deletion on origin uses a lease for the observed tip. If origin refuses, the local work
+  stays. After a successful deletion the sweep rechecks local work before removing the
+  checkout and the exact local ref. If anything changes, the batch stops. Earlier actions
+  can already have succeeded. Preview again, inspect the reported item and retry after
+  the cause is resolved. A repeat skips work already gone.
+
 ## Review changes
 
 The agent classifies requested changes. Small, in-scope changes receive a Bead

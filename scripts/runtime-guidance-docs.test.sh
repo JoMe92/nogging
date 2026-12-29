@@ -79,6 +79,8 @@ require("docs/using-with-t3.md", "`t3_thread_read`", "--host t3 --short --accept
         "`t3_thread_organize`", "Leave the thread visible")
 require(".nogging/launch-prompts/orchestrator.md", "one-shot", "`nogg orchestrator child`", "named cleanup")
 require("docs/operating-model.md", "--host session --short --accepted", "session cleanup <name>", "Never stop")
+for prompt in ("templates/t3/roles/orchestrator.md", ".nogging/launch-prompts/orchestrator.md"):
+    require(prompt, "worktree sweep --branch <head> --remote --apply", "Never sweep the backlog unasked")
 guide = text("docs/using-with-t3.md")
 for stale in ("integrates nothing itself", "`Read`, `Edit` and `Write` denies", "retried one tier up"):
     if stale in guide or stale in text("templates/t3/roles/orchestrator.md"):

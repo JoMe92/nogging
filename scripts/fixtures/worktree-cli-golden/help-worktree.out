@@ -1,11 +1,12 @@
-usage: nogg worktree [-h] {plan,implement,adopt,cleanup,rebase,repair} ...
+usage: nogg worktree [-h] {plan,implement,adopt,cleanup,sweep,rebase,repair} ...
 
 positional arguments:
-  {plan,implement,adopt,cleanup,rebase,repair}
+  {plan,implement,adopt,cleanup,sweep,rebase,repair}
     plan                allocate a planning worktree from updated origin/develop
     implement           allocate an implementation worktree for an already claimed Bead
     adopt               record a linked worktree that T3 or 'git worktree add' created
     cleanup             retire one clean, develop-integrated recorded worktree
+    sweep               preview or retire merged branches and recorded worktrees
     rebase              safely rebase an implementation worktree onto origin/develop
     repair              dry-run or safely repair reproducible worktree paths
 

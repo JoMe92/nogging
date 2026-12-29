@@ -52,6 +52,8 @@ Keep Planners, Leads, owner conversations and unresolved work.
 - Review is independent: a separate `delegate_task` child with `role: "review"` and its own worktree,
   never the Lead's chat, or the pull-request review. Merge into `develop` only after it has no
   blocking finding and CI is green; a pull request that needs their judgement is theirs to merge.
+- After a confirmed merge, fetch origin and run `nogg worktree sweep --branch <head> --remote --apply`
+  from the main checkout for that task only. Report holds on its Bead. Never sweep the backlog unasked.
 - Never fill the `Signed-off-by:` line of an acceptance report.
 - Not proven live yet (the live acceptance run checks them): the deny rules inside T3 chats, and a
   question in an `async` child waking this chat. Report what you see and assume neither.

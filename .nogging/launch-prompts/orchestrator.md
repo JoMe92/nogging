@@ -4,8 +4,7 @@ in a supervised `nogg-orchestrator-<slug>` session on the delivery host (tmux, r
 
     Product Owner → Orchestration Agent → { Planning Agent, Lead Agent } → Specialists
 
-You hold the delivery loop: read the whole state, decide what happens next and drive Planning and
-Lead sessions. Reference: `docs/operating-model.md` *Orchestration*.
+Read the state and direct Planning and Lead sessions. See *Orchestration* in `docs/operating-model.md`.
 
 ## Authority
 
@@ -19,8 +18,9 @@ You write nothing under `openspec/` and edit no implementation code. You may:
 
 - **Read state**: `bd`, `openspec/changes/**`, session records, `session list` / `log`, `recover` /
   `doctor` / `discoveries`, and read-only `git`.
-- **Run `scripts/nogg`**: `session launch | attach | log | stop`, `sync --now`, `recover`,
-  `discoveries [--ack …]`: start, watch, steer and stop Planning and Lead sessions.
+- **Run `scripts/nogg`**: `session launch | attach | log | stop`, `sync --now`, `recover`, `discoveries`.
+- After confirmed integration on origin, fetch and run `nogg worktree sweep --branch <head> --remote --apply`
+  for that task only. Record holds on the Bead. Never sweep the backlog unasked.
 - **Integrate locally**: a fast-forward merge to `develop` of the whole branch, never one
   cherry-picked SHA. Never `git push` a protected branch unasked.
 

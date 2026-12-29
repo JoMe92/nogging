@@ -86,9 +86,12 @@ issue triage and security review. Use them with T3 `schedule_task`; they read
 first, report briefly, do not merge or write OpenSpec, and start work only via
 the authorized flow. They do not enable Nogging's loops.
 
-After integration, use `./scripts/nogg worktree cleanup <record>` as described
-in [Worktree workflow](worktree-workflow.md). For a T3 worktree Nogging retires
-the record but does not remove T3's directory; T3 manages it with the thread.
+After confirming a merge on origin, fetch and run
+`./scripts/nogg worktree sweep --branch <head> --remote --apply` in the main checkout
+for that task alone. Record the outcome and any holds on the Bead. The sweep can delete
+the merged remote branch while T3 still holds the clean checkout. It retains the local
+branch and record until T3 releases the directory. Use T3's worktree cleanup settings
+and repeat after release. See [After a merge](worktree-workflow.md#after-a-merge).
 A T3 thread does not become a Nogging session: the session supervision, session signals,
 session wake and loops of 3.x stay session-based and are not used by the chat flow below.
 

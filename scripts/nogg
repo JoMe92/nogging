@@ -548,7 +548,7 @@ def path_is_within(path, parent):
         return True
     except ValueError:
         return False
-def refuse_in_use_worktree(target):
+def refuse_in_use_worktree(target, sessions=None):
     """Fail closed before removal if this process or a live session uses target."""
     try:
         points = mount_points()
@@ -568,6 +568,19 @@ def refuse_in_use_worktree(target):
     cwd = Path(os.getcwd()).resolve()
     if path_is_within(cwd, target):
         raise RuntimeError(f"refusing to remove the current directory {target}; run worktree cleanup from <main checkout>")
+    for record_path, record in active_worktree_sessions() if sessions is None else sessions:
+        working_dir = record.get("working_dir")
+        if (isinstance(working_dir, str) and path_is_within(working_dir, target)
+                and record.get("name") != os.environ.get("NOGG_SESSION_NAME")):
+            name = record.get("name") or record_path.stem
+            raise RuntimeError(
+                f"refusing to remove {target}: it is the working directory of active session "
+                f"{name} ({record.get('state')}); stop it first with 'nogg session stop {name}'"
+            )
+
+def active_worktree_sessions():
+    """Share one scan for a preview. Mutations always read the active set afresh."""
+    active = []
     main = Path(canonical_repository_state(ROOT)["main_checkout"])
     directory = main / scfg("session_state_dir", ".nogging/state/sessions")
     try:
@@ -576,17 +589,12 @@ def refuse_in_use_worktree(target):
             record = json.loads(record_path.read_text())
             if not isinstance(record, dict):
                 raise ValueError("session record is not an object")
-            working_dir = record.get("working_dir")
-            if (record.get("state") in SESSION_ACTIVE_STATES and isinstance(working_dir, str)
-                    and path_is_within(working_dir, target)
-                    and record.get("name") != os.environ.get("NOGG_SESSION_NAME")):
-                name = record.get("name") or record_path.stem
-                raise RuntimeError(
-                    f"refusing to remove {target}: it is the working directory of active session "
-                    f"{name} ({record.get('state')}); stop it first with 'nogg session stop {name}'"
-                )
+            if record.get("state") in SESSION_ACTIVE_STATES:
+                active.append((record_path, record))
     except (OSError, ValueError, TypeError) as exc:
-        raise RuntimeError(f"refusing to remove {target}: cannot inspect active session records: {exc}") from exc
+        raise RuntimeError(f"cannot inspect active session records: {exc}") from exc
+    return active
+
 def branch_exists(branch):
     return run("git", "show-ref", "--verify", "--quiet", f"refs/heads/{branch}",
                check=False).returncode == 0

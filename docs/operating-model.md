@@ -431,6 +431,12 @@ planning session to run `/plan`'s archive step for that change — starting one
 if none is running, or naming the change to one already running — and never
 runs `openspec archive` itself.
 
+After confirming integration on origin, the orchestrator fetches and runs
+`./scripts/nogg worktree sweep --branch <head> --remote --apply` from the main checkout for
+that task alone. Record the outcome and any holds on its Bead. Follow
+[After a merge](worktree-workflow.md#after-a-merge). A backlog sweep requires an explicit request.
+This grants no permission to merge or push a protected branch.
+
 **Questions go to the chat, never to a dialog.** A runtime question dialog can only be answered
 at the terminal, never from the chat the Product Owner reads, so the Orchestration Agent asks the Product Owner
 in plain chat text, with numbered choices when there are choices, and the answer is an ordinary

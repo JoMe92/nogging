@@ -122,6 +122,8 @@ if (dashboardUnits.length) {
 for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony commands'],
                                ['scripts/lib/testing_cli.py', 'the test and run-quiet commands'],
                                ['scripts/lib/worktree_cli.py', 'the worktree and pr commands'],
+                               ['scripts/lib/worktree_sweep.py', 'post-merge cleanup'],
+                               ['scripts/lib/child_closeout.py', 'the short helper decision'],
                                ['scripts/lib/doctor_cli.py', 'the doctor command'],
                                ['scripts/lib/recover_cli.py', 'the recover command'],
                                ['scripts/lib/spec_ids.py', 'the shared OpenSpec identifier rules'],

@@ -81,6 +81,8 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(decision("t3", "c", thread()), "archive")
             self.assertEqual(decision("session", "review"), "cleanup")
             self.assertEqual(json.loads(record.read_text())["state"], "stopped")
+            events.write_text('{"event":"done"}\n')
+            self.assertEqual(decision("session", "review"), "keep")
             events.write_text(events.read_text() + '{"event":"turn_start"}\n')
             self.assertEqual(decision("session", "review"), "keep")
 

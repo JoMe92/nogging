@@ -76,6 +76,7 @@ def run(h, args):
         path, record = h.load_session(args.child)
         events = signals.read_events(path.with_suffix(".events.jsonl"))
         signal = signals.current_signal(events) or {}
-        child = session_child(record, args.child, signal.get("event"))
+        event = signal.get("event") if signal.get("source") == signals.SIGNAL_SOURCE else None
+        child = session_child(record, args.child, event)
     action, reason = decide(child, short=args.short, accepted=args.accepted)
     print(f"{action}: {reason}")
