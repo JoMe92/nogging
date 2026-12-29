@@ -803,6 +803,21 @@ the thread.
 **Used by.** The Planning Agent or operator, from the surviving shared checkout.
 See [Stop and clean up](running-work-in-sessions.md#stop-and-clean-up).
 
+### worktree sweep
+
+Preview or retire integrated branches and recorded checkouts from the main checkout.
+The default scope is recorded work. Add `--include-unrecorded` for conventional branches
+with no checkout, and `--remote` to include deletion on origin. Neither switch applies the plan.
+
+```bash
+./scripts/nogg worktree sweep
+./scripts/nogg worktree sweep --branch <head> --remote --apply
+./scripts/nogg worktree sweep --include-unrecorded --remote
+```
+
+**Used by.** The operator or orchestrator. Applying requires either `--branch <head>` or
+`--all`. See [After a merge](worktree-workflow.md#after-a-merge) for checks and recovery.
+
 ### worktree rebase
 
 Rebase an implementation worktree onto `origin/develop` with the safety checks
@@ -861,6 +876,19 @@ user service keeps alive.
 
 **Read more.** [The always-on Orchestration Agent](running-work-in-sessions.md#the-always-on-orchestration-agent)
 and [Operating model](operating-model.md#orchestration).
+
+### orchestrator child
+
+Check one helper after recording its result. Prints `keep`, `archive` or `cleanup` and a reason.
+The parent performs and verifies the host action as described in [Short helpers](operating-model.md#short-helpers).
+
+```bash
+./scripts/nogg orchestrator child <thread-id> --host t3 --short --accepted <thread.json
+./scripts/nogg orchestrator child <name> --host session --short --accepted
+```
+
+The first form reads just the `thread` metadata object from `t3_thread_read`. The second reads
+the named specialist record and signal. Neither command changes the host or the Bead.
 
 ### orchestrator run
 

@@ -752,6 +752,14 @@ def register(sub):
                      help="keep a non-conforming branch and print the push refspec to the conventional name")
     wtc = wtsub.add_parser("cleanup", help="retire one clean, develop-integrated recorded worktree")
     wtc.add_argument("record", help="record filename under .nogging/state/worktrees/")
+    sweep = wtsub.add_parser("sweep", help="preview or retire merged branches and recorded worktrees")
+    scope = sweep.add_mutually_exclusive_group()
+    scope.add_argument("--branch", help="inspect only this branch")
+    scope.add_argument("--all", action="store_true", help="select the backlog for --apply")
+    sweep.add_argument("--include-unrecorded", action="store_true",
+                       help="also consider conventional branches without a record or checkout")
+    sweep.add_argument("--remote", action="store_true", help="also retire the matching branch on origin")
+    sweep.add_argument("--apply", action="store_true", help="apply the plan for --branch or --all")
     wtr = wtsub.add_parser("rebase", help="safely rebase an implementation worktree onto origin/develop")
     wtr.add_argument("record", nargs="?", help="record filename (defaults to the caller's worktree)")
     rebase_mode = wtr.add_mutually_exclusive_group()
@@ -782,6 +790,9 @@ def dispatch(args, h):
         elif args.worktree_command == "adopt":
             adopt_worktree(h, args.path, tuple(args.plan) if args.plan else None, args.bead, args.keep_branch)
         elif args.worktree_command == "cleanup": cleanup_worktree(h, args.record)
+        elif args.worktree_command == "sweep":
+            import worktree_sweep
+            worktree_sweep.run(h, args)
         elif args.worktree_command == "rebase": worktree_rebase(h, args.record, "continue" if args.rebase_continue else "abort" if args.rebase_abort else "start", args.allow_live_session)
         elif args.worktree_command == "repair": worktree_repair(h, args.record, args.apply)
         return True

@@ -86,9 +86,12 @@ issue triage and security review. Use them with T3 `schedule_task`; they read
 first, report briefly, do not merge or write OpenSpec, and start work only via
 the authorized flow. They do not enable Nogging's loops.
 
-After integration, use `./scripts/nogg worktree cleanup <record>` as described
-in [Worktree workflow](worktree-workflow.md). For a T3 worktree Nogging retires
-the record but does not remove T3's directory; T3 manages it with the thread.
+After confirming a merge on origin, fetch and run
+`./scripts/nogg worktree sweep --branch <head> --remote --apply` in the main checkout
+for that task alone. Record the outcome and any holds on the Bead. The sweep can delete
+the merged remote branch while T3 still holds the clean checkout. It retains the local
+branch and record until T3 releases the directory. Use T3's worktree cleanup settings
+and repeat after release. See [After a merge](worktree-workflow.md#after-a-merge).
 A T3 thread does not become a Nogging session: the session supervision, session signals,
 session wake and loops of 3.x stay session-based and are not used by the chat flow below.
 
@@ -173,6 +176,29 @@ same thread and worktree. The orchestrator integrates a Lead's branch only after
 review without a blocking finding and green CI. The review is a separate `delegate_task` child with
 `role: "review"` and its own worktree, never the Lead's own chat, or the pull-request review; a pull
 request that needs the Product Owner's judgement is theirs to merge. Acceptance stays with the Product Owner: the orchestrator never fills `Signed-off-by:`.
+
+### Short helpers
+
+When delegating a single read-only lookup, check or independent review, mark it as one-shot
+in your launch note with its purpose and exact child ID. Keep Planner and Lead threads, longer
+investigations, PR owners and conversations the Product Owner has entered. Never infer scope
+from age, title, size or inactivity. On the completion wake:
+
+1. Check that the helper succeeded. Save the result and any findings on the parent task with
+   `nogg bead progress <id> "<summary>"`. Leave the thread visible on a failed write, a finding
+   needing follow-up, another turn, an owner message or any uncertainty.
+2. Read `t3_thread_read` for that direct child. Pass just its fresh `thread` object on standard
+   input to `./scripts/nogg orchestrator child <child-id> --host t3 --short --accepted`.
+   Use the ID from delegation. The command checks `T3CODE_THREAD_ID`, ownership, completion,
+   holds, pending tasks and PR links. An idle provider subagent also needs a settled result.
+   A missing parent identity, missing completion proof or an error means keep.
+3. On `archive` immediately call `t3_thread_organize` with `action: "archive"` and that
+   `threadId`. Read it back once and record the outcome on the Bead, including a refusal or
+   a failed confirmation. Stop if anything changed. Never delete a thread, scan old chats
+   for candidates or write to T3's data files. Archiving leaves history available.
+
+This is the T3 action for the [shared rule](operating-model.md#short-helpers).
+Archive and worktree removal are separate. T3 owns its directories even after archive.
 
 ### A child that asks, fails or does not return
 

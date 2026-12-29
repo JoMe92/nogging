@@ -431,6 +431,12 @@ planning session to run `/plan`'s archive step for that change — starting one
 if none is running, or naming the change to one already running — and never
 runs `openspec archive` itself.
 
+After confirming integration on origin, the orchestrator fetches and runs
+`./scripts/nogg worktree sweep --branch <head> --remote --apply` from the main checkout for
+that task alone. Record the outcome and any holds on its Bead. Follow
+[After a merge](worktree-workflow.md#after-a-merge). A backlog sweep requires an explicit request.
+This grants no permission to merge or push a protected branch.
+
 **Questions go to the chat, never to a dialog.** A runtime question dialog can only be answered
 at the terminal, never from the chat the Product Owner reads, so the Orchestration Agent asks the Product Owner
 in plain chat text, with numbered choices when there are choices, and the answer is an ordinary
@@ -629,6 +635,23 @@ The prohibitions stay in the prompt itself.
   safeguard for the lifted authority is visibility (the session list, the append-only log, the
   durable record) and the single-instance lock, not a sandbox. Sub-sessions keep their normal
   `restricted` / `trusted` profiles.
+
+### Short helpers
+
+Keep the overview on the task Bead. For a one-shot review, check or lookup, record the
+purpose and child identity at launch, the accepted result before retirement, and the actual
+outcome afterwards. Use prose and omit secrets and raw tool output. Keep long-lived work,
+questions, failures, retries, owner conversations and anything needing follow-up. The parent
+sets `--short` only for a helper it launched for one step and `--accepted` only after successful
+handoff without any of those holds. Missing flags mean keep. The decision never acts by itself.
+
+- [T3](using-with-t3.md#short-helpers) can archive a completed direct child.
+- On herdr or tmux run `./scripts/nogg orchestrator child <name> --host session --short --accepted`
+  for your named specialist. Only `cleanup` permits `./scripts/nogg session cleanup <name>`.
+  Require the `retired <name>` confirmation. A stopped specialist needs a current done signal.
+  Never stop a running or idle session to tidy up. Unknown liveness, errors and refusals go
+  into the note. Never use unnamed cleanup or reap here.
+- If a host has no safe retirement action, keep the child and record why.
 
 ## Resuming an interrupted run
 
