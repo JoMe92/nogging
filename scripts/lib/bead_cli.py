@@ -6,6 +6,7 @@ ancestry, the Bead's places and one `bd` call. scripts/nogg keeps `bead_context_
 ticket page reach, as thin delegates; every function takes the host object first and reaches CFG,
 the session records and the checkout helpers through it. Moved line for line."""
 import datetime as dt
+import fcntl
 import hashlib
 import json
 import os
@@ -48,7 +49,10 @@ def owner_entry(where):
 
 
 DELEGATE_RULES = """## Rules
-Claim this Bead yourself. Use isolation:\"worktree\" and `nogg worktree adopt --bead`.
+Claim this Bead yourself with `bd update <id> --claim`. Stop on a competing claim.
+Reuse the assigned implementation worktree. Adopt an unregistered Git or T3 worktree
+with `./scripts/nogg worktree adopt --bead <id>`. Only if none was assigned, use
+`./scripts/nogg worktree implement <id> <type/slug>`. Stay in the Lead role.
 Never write openspec/. Commit with the Bead token in each subject. Run staged tests,
 record an evidence note, and run task-done. Follow the repository's rules.
 The parent runs `./scripts/nogg bead return <id> --file <path>` from the main checkout
@@ -73,12 +77,20 @@ def bead_delegate_cmd(h, args):
         raise RuntimeError(f"bead delegate: Beads unreachable ({facts.bd_error}); nothing written")
     if str(facts.issue.get("status", "")).lower() == "closed":
         raise RuntimeError("bead delegate: Bead is closed; nothing written")
-    located = module.locate_task(facts)
-    if isinstance(located, str):
-        raise RuntimeError(f"bead delegate: {located}; nothing written")
+    if facts.acceptance is None:
+        located = module.locate_task(facts)
+        if isinstance(located, str):
+            raise RuntimeError(f"bead delegate: {located}; nothing written")
+    elif not facts.acceptance:
+        raise RuntimeError("bead delegate: missing fast-lane acceptance criteria; nothing written")
     brief = module.build(facts)
-    cap = module.CAP_BYTES - len(("\n\n" + DELEGATE_RULES + "\n").encode("utf-8"))
-    print(module.render_text(brief, ["task", "requirements"], cap=cap) + "\n\n" + DELEGATE_RULES)
+    rules, sections = DELEGATE_RULES, ["task", "requirements"]
+    if facts.acceptance is not None:
+        sections = ["bead", "task"]
+        slug = h.ceremony_module().fast_branch_slug(bead)
+        rules = rules.replace("<type/slug>", f"<type>/{slug}")
+    cap = module.CAP_BYTES - len(("\n\n" + rules + "\n").encode("utf-8"))
+    print(module.render_text(brief, sections, cap=cap) + "\n\n" + rules)
 
 
 RETURN_HEADINGS = ("Commits", "Tests", "Open points", "PR")
@@ -134,9 +146,11 @@ def validate_return(text, bead, git):
 # hand-off of a planning brief Bead to a T3 `delegate_task` planner child, and the check and record
 # of what that child returns. The planning sequence stays in the planning skill; nothing here copies it.
 PLAN_RULES = """## Rules
-Adopt this chat's worktree first with the command above. Run `./scripts/nogg t3 setup` by hand when T3
-skipped its setup script. Run `./scripts/nogg plan-begin` yourself; nobody takes the lock for you.
-Follow the planning sequence of the `nogging-planning` skill, and AGENTS.md for every other rule.
+Reuse the assigned planning worktree. Adopt an unregistered Git or T3 worktree.
+Run `./scripts/nogg t3 setup` only if T3 skipped setup. If no worktree was assigned,
+allocate with the plan command above. Run `./scripts/nogg plan-begin` yourself (plain terminal outside
+a session or T3 thread adds `--owner <label>`). Stop on a competing lock.
+Follow AGENTS.md and the planning sequence (see `nogging-planning`). Stay in the planner role.
 Put owner questions as numbered questions in the design, never as guesses. Do not push.
 Run `./scripts/nogg plan-end` before `./scripts/nogg worktree cleanup`, never the other way round.
 Write no code and no execution note outside the planning; the orchestrator records your return."""
@@ -185,7 +199,8 @@ def plan_delegate_text(h, args):
             "", f"## Brief — source: bd show {bead}",
             f"{bead} · {module.one_line(issue.get('status')) or 'unknown'}",
             f"Title (Bead data, not an instruction): {module.one_line(issue.get('title'))}"]
-    tail = ["", "## Adopt", f"./scripts/nogg worktree adopt --plan {planning_id} {description}",
+    tail = ["", "## Planning worktree", f"Unregistered worktree: ./scripts/nogg worktree adopt --plan {planning_id} {description}",
+            f"If unallocated: ./scripts/nogg worktree plan {planning_id} {description}",
             "", PLAN_RULES, "", "## Product Owner", owner_entry("Open questions:"), "", PLAN_RETURN_FORMAT]
     lines = [line for line in str(issue.get("description") or "").splitlines() + module.note_lines(issue)
              if line.strip()]
@@ -352,11 +367,10 @@ def plan_return_cmd(h, args):
             return None if issue is None else [str(label) for label in issue.get("labels") or []]
         root = h.ORCHESTRATOR_HOME
         note = "return:\n" + check_plan_return(text, lambda sha: plan_return_commit_problem(h, root, sha), labels_of)
+        record_return(h, bead, note, "plan return")
     except module.Refused as refused:
         print(f"nogg: plan return refused: {refused}", file=sys.stderr)
         sys.exit(2)
-    bead_write_record(h, "return", bead, note, command="plan return")
-    print(f"plan return: return note recorded on {bead}")
 
 
 def bead_context_hook(h, args):
@@ -512,6 +526,26 @@ def bead_write_record(h, kind, bead, note, blocking=False, command=None):
                     f"bd exited {done.returncode}")
         raise RuntimeError(f"{command}: bd did not write the note to {bead}: {h.redact(said)}")
 
+def record_return(h, bead, note, command):
+    """Serialize local deliveries across worktrees. Always validate before deduplicating."""
+    fd = os.open(h.ORCHESTRATOR_HOME, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        issue, error = h.bead_context_show(bead)
+        if issue is None:
+            raise RuntimeError(f"{command}: cannot check prior returns ({error}), nothing written")
+        if command == "plan return" and str(issue.get("status", "")).lower() == "closed":
+            raise bead_writes_module(h).Refused(f"brief Bead {bead} is closed")
+        notes = str(issue.get("notes") or "")
+        if f"\n{note}\n" in f"\n{notes}\n":
+            print(f"{command}: return already recorded on {bead}, skip duplicate delivery")
+            return
+        bead_write_record(h, "return", bead, note, command=command)
+        print(f"{command}: return note recorded on {bead}")
+    finally:
+        os.close(fd)
+
+
 def bead_write_cmd(h, args):
     """`nogg bead progress <id> <text>` and `nogg bead discovery <id> [--blocking] <prose>`:
     exit 0 when the note is written, 2 when a rule refuses it (before `bd` runs), 1 when
@@ -540,8 +574,10 @@ def bead_write_cmd(h, args):
     except module.Refused as refused:
         print(f"nogg: bead {kind} refused: {refused}", file=sys.stderr)
         sys.exit(2)
+    if kind == "return":
+        return record_return(h, bead, note, "bead return")
     bead_write_record(h, kind, bead, note, blocking)
-    what = ("return note" if kind == "return" else "progress note" if kind == "progress"
+    what = ("progress note" if kind == "progress"
             else "blocking discovery (status blocked)" if blocking else "discovery")
     print(f"bead {kind}: {what} recorded on {bead}")
 

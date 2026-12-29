@@ -173,6 +173,14 @@ with tempfile.TemporaryDirectory(prefix="nogg bead context ") as directory:
     assert saved.returncode == 0, saved.stderr
     updates = [json.loads(line) for line in log.read_text().splitlines() if json.loads(line)[:1] == ["update"]]
     assert len(updates) == 1 and "return:\n" + result.strip() in updates[0], updates
+    original = fixture.read_text()
+    issue["notes"] += "\nreturn:\n" + result.strip() + "\nprogress: CI started"
+    fixture.write_text(json.dumps(issue))
+    log.write_text("")
+    replay = command("return", "SPEC-ctx", "--file", "-", input=result)
+    assert replay.returncode == 0 and "already recorded" in replay.stdout, replay
+    assert not any(json.loads(line)[:1] == ["update"] for line in log.read_text().splitlines())
+    fixture.write_text(original)
     for bad in ("deadbeef1234567890", wrong):
         log.write_text("")
         refused = command("return", "SPEC-ctx", "--file", "-", input=result.replace(second, bad))

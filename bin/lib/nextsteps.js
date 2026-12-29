@@ -195,7 +195,8 @@ function nextStepItems(ctx, command, gaps = [], env = process.env) {
     required.push(PAYLOAD_COMMIT_ITEM);
     if (ctx.targetRoot && fs.existsSync(path.join(ctx.targetRoot, 't3.json'))) required.push(T3_IMPORT_ITEM);
     required.push(
-      `Start your first plan: \`/plan\` in Claude Code, or \`${PLAN_COMMAND}\`. ` +
+      `Describe a change in project chat. Choose automatic coordination, on request, or later. ` +
+        `Check your choice with \`./scripts/nogg workflow\`. To plan manually use \`/plan\` in Claude Code, or \`${PLAN_COMMAND}\`. ` +
         `Quick Guide: ${quickGuide(ctx.version)}`,
     );
     for (const unit of ctx.units) optional.push(enableHint(unit, 'disabled'));

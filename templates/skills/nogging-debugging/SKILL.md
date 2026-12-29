@@ -5,7 +5,7 @@ description: Find and fix a failure in order - reproduce first, read the whole e
 
 # Debugging: reproduce, then fix, then stop on time
 
-For a Lead on one claimed Bead. The hard rules in `AGENTS.md` still apply.
+For diagnosis only, explain findings within scope. Edits and Bead writes require the authorized Lead on a claimed Bead.
 
 ## Order
 

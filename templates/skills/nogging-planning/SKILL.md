@@ -39,8 +39,8 @@ back through triage.
 ## The fixed order
 
 1. `./scripts/nogg worktree plan <planning-id> <description>` from updated
-   `origin/develop`, and work only there (a supervised planner gets it at launch).
-2. `./scripts/nogg plan-begin` yourself; nobody takes the lock for you.
+   `origin/develop` unless already assigned or adopted. Work only there.
+2. `./scripts/nogg plan-begin` yourself (add `--owner <label>` outside sessions and T3).
 3. Review discoveries: `./scripts/nogg discoveries`, then
    `./scripts/nogg discoveries --show <id>...`, `--ack` for those needing no change.
 4. Write the change; validate with `./scripts/nogg validate <change>` and

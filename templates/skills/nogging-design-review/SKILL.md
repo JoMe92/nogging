@@ -1,11 +1,12 @@
 ---
 name: nogging-design-review
-description: Review a finished user-interface change from screenshots, by severity, and say so first when no browser or screenshot tool is available. Read it after UI work and before the evidence note.
+description: Review a UI from screenshots by severity and say so first when no browser or screenshot tool is available.
 ---
 
 # Design review: report only what you saw
 
-For a Lead on one claimed Bead, after `nogging-ui`. It installs nothing: it uses a browser or
+For advice, report findings only. Fixes and Bead writes require an authorized Lead on a claimed Bead.
+Install nothing. Use a browser or
 screenshot tool this session already has (a browser extension, a browser server the user
 configured, or the project's own screenshot script).
 

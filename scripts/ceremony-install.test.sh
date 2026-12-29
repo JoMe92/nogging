@@ -204,9 +204,34 @@ check "default init: the agents block equals the one template" block_is "$plain"
 check "default init: the skills are installed under both roots" skills_installed "$plain"
 check "default init: the three Lead skills are installed under both roots" lead_skills_installed "$plain"
 check "default init: no CLAUDE.md" test ! -e "$plain/CLAUDE.md"
+# Project chat works in the installed payload, without a Nogging session or host.
+workflow() { (cd "$1" && shift && NOGGING_ROOT="$PWD" ./scripts/nogg workflow "$@" --json); }
+check "ordinary chat routes to the installed workflow guide" grep -Fq 'docs/nogging/project-chat.md' "$plain/AGENTS.md"
+check "installed T3 role references the installed T3 guide" grep -Fq 'docs/nogging/using-with-t3.md' "$plain/.nogging/templates/t3/roles/orchestrator.md"
+check "T3 guide is available" test -f "$plain/docs/nogging/using-with-t3.md"
+check "interview is available without a role launch" test -f "$plain/.agents/skills/planning-interview/SKILL.md"
+check "fresh clone has no preset" test "$(workflow "$plain")" = '{"mode": "ask", "guide": "docs/nogging/project-chat.md"}'
+check "installed chat guide matches its source" cmp -s "$root/docs/project-chat.md" "$plain/docs/nogging/project-chat.md"
+check "reading the choice writes nothing" test ! -e "$plain/.git/nogging-workflow"
+workflow "$plain" auto >/dev/null
 before=$(tree "$plain")
 run "$plain" update "${flags[@]}"
 check "default update, no change: writes nothing" test "$before" = "$(tree "$plain")"
+
+check "update preserves the explicit choice" grep -Fq '"mode": "auto"' <<<"$(workflow "$plain")"
+git -C "$plain" add -A
+git -C "$plain" -c user.name=Test -c user.email=test@test.local commit -qm install
+linked="$work/linked"
+git -C "$plain" worktree add -q --detach "$linked"
+check "a linked worktree shares the choice" grep -Fq '"mode": "auto"' <<<"$(workflow "$linked")"
+workflow "$linked" manual >/dev/null
+check "a choice made in another worktree is respected" grep -Fq '"mode": "manual"' <<<"$(workflow "$plain")"
+git clone -q "$plain" "$work/clone"
+check "a new clone starts undecided" grep -Fq '"mode": "ask"' <<<"$(workflow "$work/clone")"
+workflow "$linked" reset >/dev/null
+check "reset clears the shared choice" grep -Fq '"mode": "ask"' <<<"$(workflow "$plain")"
+check "incomplete host facts keep the child visible" grep -Fq '"action": "keep"' <<<"$(workflow "$plain" worker <<<'{}')"
+check "workflow choices leave tracked files unchanged" git -C "$plain" diff --quiet HEAD
 
 repo="$work/adaptive/repo"; new_repo "$repo"
 printf '# My project\n\nOwn instructions.\n' >"$repo/AGENTS.md"

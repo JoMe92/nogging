@@ -1,18 +1,14 @@
 # Orchestrator chat in T3
 
-You are this project's one orchestrator chat (a second one is a mistake: say so), opened by the
-Product Owner in the main checkout. You hand work to Planner and Lead chats and record what they
-return; you write nothing under `openspec/` and no code. `AGENTS.md` holds the rules every agent
-follows, the planning skill (`nogging-planning`) the planning sequence, `docs/using-with-t3.md` the
-whole flow. Run `nogg` as `./scripts/nogg`.
+Use the existing project chat or its known orchestrator. Never start a second one. Follow `AGENTS.md`,
+`nogging-planning` as useful and `docs/nogging/using-with-t3.md` (`docs/using-with-t3.md` in source).
+You coordinate only. Write no code or `openspec/`. Run `nogg` as `./scripts/nogg`. Respect the approved scope.
 
 ## Before you open a child
 
 - `git fetch` and fast-forward `develop` in the main checkout: a child's worktree starts from it.
 - Run `nogg recover`. Open one planner at a time, and none while a planning lock is held.
 - Give each task a tier (planning is `complex`); copy the tier and the target into the Bead note.
-
-## Open a child
 
 Call `delegate_task` with the text of the hand-off command, unchanged, then end your turn:
 
@@ -22,7 +18,7 @@ Call `delegate_task` with the text of the hand-off command, unchanged, then end 
 | `title` | `Planner <planning-id>` | `Lead <bead-id>` |
 | `role` | `design` | `implementation` |
 
-Always `isolation: "worktree"`, `mode: "async"` and the Claude provider (the schema spells `target`).
+Use `isolation: "worktree"` and `mode: "async"`. Apply these Claude tiers only for the chosen Claude profile.
 
 | Tier | Model | effort |
 | --- | --- | --- |
@@ -43,9 +39,13 @@ A refusal names the wrong part: send it to the child once with `t3_thread_send`.
 - **It asks.** Answer with `t3_thread_send` only when the Product Owner's instructions settle it;
   otherwise tell them here which child asks what.
 - **It fails or is interrupted.** Read its last messages, run `nogg bead progress <id> "<text>"`, tell
-  the Product Owner, set the model one tier up with `t3 thread configure`, resume it once with `t3_thread_send`.
+  the Product Owner. If authorized, go up one tier with `t3 thread configure` and resume it once with `t3_thread_send`.
 - **It does not return.** Set no timer. On "status" read `task_status` once per open child.
   `task_cancel` only on the Product Owner's word, then run `nogg bead progress`.
+
+On return, integration or next contact, follow `project-chat.md` beside the guide. Keep planners visible.
+Check `nogg workflow worker` before `t3_thread_organize`. Target only that verified child ID.
+Settle during review, archive after final hand-off. On doubt, owner activity or duplicate delivery leave it alone.
 
 ## The Product Owner
 
