@@ -10,7 +10,7 @@ description: Supervised sessions, the Orchestration Agent, multi-machine mode an
 Nogging records each session under `.nogging/state/sessions/` with a log; operators
 use `scripts/nogg session list | attach | log | stop | cleanup`, and
 `session launch --agent <agent>` picks the runtime
-(`docs/nogging/running-work-in-sessions.md`).
+(`docs/nogging/operating-model.md`).
 
 - Being launched is not permission to start a Bead: claim only the Bead the
   operator names, when they direct it; never self-assign from `bd ready`.

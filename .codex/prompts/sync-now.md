@@ -2,9 +2,11 @@
 description: Force an immediate Nogging reconciliation instead of waiting for the timer.
 ---
 
-# /sync-now — reconcile now
+# /sync-now — audit mappings now
 
-Reconcile now instead of waiting for the 30-second `nogg-sync.timer` tick:
+Sync records local health. It never writes the plan or commits.
+
+Reconcile now instead of waiting for the 30-second `nogg-sync-<slug>.timer` tick:
 
 ```bash
 scripts/nogg sync --now

@@ -1,26 +1,33 @@
 # Nogging with T3
 
-T3 can host planning and implementation threads without starting a Nogging session.
-The same OpenSpec, Beads and Git boundaries apply. This integration is based on T3
-0.1.17; the live acceptance run remains separate from the source-based checks.
+On `develop`, T3 Code can host an orchestrator chat and separate planner and Lead
+chats. The owner can enter any of them. T3 manages their worktrees and conversations.
+Nogging checks project ownership, task mappings and the evidence each child returns.
+See the [chat diagram and text version](https://github.com/JoMe92/nogging/blob/develop/docs/guide-diagrams.md#t3-code-workflow).
+
+**Check your version first.** The v3.69.0 installer predates this integration.
+Use a checkout that supplies `./scripts/nogg t3 setup` and the T3 templates.
+The [foundation rerun](https://github.com/JoMe92/nogging/blob/develop/docs/acceptance/2026-12-22-t3-foundation-rerun.md)
+records an unsigned scratch run with emulated import and a waiting child.
+The procedure below targets T3 0.1.17. See [the remaining live checks](#orchestrating-in-t3)
+before relying on asynchronous questions or permission enforcement.
 
 ## Install and set up
 
-Install Nogging in the repository as described in the Installation guide of the Nogging package (`docs/installation.md`),
-then run `./scripts/nogg doctor`. `init` and `update` create or refresh the
+After installing a build that includes T3 support, run `./scripts/nogg doctor`. `init` and `update` create or refresh the
 Nogging worktree setup entry in `t3.json`, preserving other entries. An invalid
 file is reported and left untouched. The entry is `./scripts/nogg t3 setup`, run
 synchronously: it checks the linked worktree, Beads access and Git hooks, then
-prints the next commands. It never starts or restarts Dolt.
+prints the next commands. A mismatched checkout or failed Beads read exits 1.
+Missing hooks produce a note. Setup never starts or restarts Dolt.
 
 **Two first commits.** `init` leaves the payload uncommitted and prints how to commit it
 through the hooks, without `--no-verify`. First the scaffold, with the `install` writer
 (`git add openspec && NOGGING_WRITER=install git commit -m "chore(install): scaffold openspec" -m
 "Nogging-Writer: install"`). Then one Bead for the install, `bd create "Install Nogging" -t task
 --silent`, and the rest of the payload with its token in the subject:
-`git add -A && git commit -m "chore(install): add the Nogging payload [<bead-id>]"`. Read
-`git status` first: `git add -A` also stages your own untracked files, such as a `.env`, so leave out
-any file that is not from the install and stage the rest by path. The Installation guide of the
+inspect `git status`, stage only the intended payload by path, review `git diff --cached` and run
+`git commit -m "chore(install): add the Nogging payload [<bead-id>]"`. The Installation guide of the
 Nogging package (`docs/installation.md`) describes the same two commits under "The first install commit".
 
 **One-time import.** T3 0.1.17 reads the scripts of `t3.json` only after a person
@@ -52,8 +59,7 @@ not `T3CODE_THREAD_ID`, so running it in a thread never keeps a `git` worktree.
 
 A Nogging session owns the lock if present; otherwise the T3 thread identified
 by `T3CODE_THREAD_ID` owns it. If the provider's shell does not supply that
-variable, use a terminal owner instead: `./scripts/nogg plan-begin --owner
-<label>` with a kebab-case label. Do not pass `--owner` in a session or T3
+variable, use a terminal owner instead: `./scripts/nogg plan-begin --owner <label>` with a kebab-case label. Do not pass `--owner` in a session or T3
 thread. Planning outside a session requires a linked worktree, not the main
 checkout. Only the owner in that checkout may write and commit the plan or end
 its lock. Validate and commit the plan as planning writer before materializing
@@ -66,16 +72,14 @@ Execution agents never write `openspec/`, including by shell. See the
 
 ## Delegate a Lead
 
-For an authorized, ready Bead, have the parent run `./scripts/nogg bead delegate
-<id>` and pass its complete text to `delegate_task` with `isolation:"worktree"`.
+For an authorized, ready Bead, have the parent run `./scripts/nogg bead delegate <id>` and pass its complete text to `delegate_task` with `isolation:"worktree"`.
 The child claims the Bead itself and adopts its worktree with `./scripts/nogg
 worktree adopt --bead <id>`. It follows the handed-off task and staged test,
 commit, evidence, close and task-done rules; it does not edit OpenSpec. It returns
 four headings: `Commits:`, `Tests:`, `Open points:` and `PR:`. The final message
 names the PR or the committed branch if not pushed, instead of a session signal.
 The `Commits:` line holds the commit SHAs only, nothing else on that line. The
-parent validates and records the response with `./scripts/nogg bead return
-<id> --file <path>` (or `--file -` for standard input), run from the main checkout
+parent validates and records the response with `./scripts/nogg bead return <id> --file <path>` (or `--file -` for standard input), run from the main checkout
 or the Bead's worktree, not from a planning worktree. Keep progress breadcrumbs
 and evidence notes on the Bead throughout.
 
@@ -165,6 +169,12 @@ main checkout, with `nogg bead return` for a Lead and `nogg plan return` for a p
 ./scripts/nogg plan return <brief-bead> --file <path>
 ```
 
+The planner validates and commits with the `Nogging-Writer: planning` trailer,
+materializes the tasks, fast-forwards local `develop` from a clean checkout and
+runs `plan-end` from the planning worktree. The parent runs `plan return` only
+after that integration. It checks each planning commit for the trailer and
+requires it to be reachable from local `develop`.
+
 A Lead returns `Commits:`, `Tests:`, `Open points:` and `PR:`. A planner returns exactly `Change:`,
 `Commits:`, `Beads:` and `Open questions:`, with no text before the first heading; its `Commits:` and
 `Beads:` lines hold SHAs and Bead IDs only. A refusal names the wrong part and writes nothing; the
@@ -222,10 +232,10 @@ rules apply inside a chat T3 starts is not proven live yet.
 Compared with the `nogg-orchestrator-<slug>` session of 3.x, the orchestrator chat has:
 
 - no singleton lock: T3 does not stop a second orchestrator chat, so the role says one;
-- no systemd keep-alive and no `claude --continue` resume by Nogging: T3 keeps the chat and its
+- no systemd keep-alive and no session resume by Nogging: T3 keeps the chat and its
   history, and `t3 up` and `t3 pair` replace Remote Control;
 - no `FULL-ACCESS` profile: the chat has T3's Full access plus the tracked denies, so the command
-  floor now holds for it too;
+  floor is intended to hold there too. Enforcement in every chat still needs live verification;
 - no session records, `session list`, usage attribution, dispatch digest, wake or keep-warm;
 - no `/orchestrate takeover`: a planning task is always a planner child, and a code task a Lead child
   or the Product Owner in a chat of their own;

@@ -4,7 +4,7 @@ This page walks you from a repository where Nogging is installed to your first
 closed Bead. It is for someone who has finished the
 [installation guide](installation.md) and now wants to see the loop run once:
 plan a change, let a Lead Agent implement one task, review the result and
-mirror the evidence back. Each step says what you should see. It does not
+verify the task mapping. Each step says what you should see. It does not
 repeat the installation; if `./scripts/nogg doctor` is not clean yet, start
 there.
 
@@ -16,6 +16,11 @@ that message. The example is illustrative: the commands are real, but the Bead
 IDs, session names and output below stand in for what your repository prints.
 The steps below show what Nogging does at each handoff and which decision stays
 with you.
+
+**Version check.** These steps describe supervised work on `develop`.
+For an installation from the pinned tag follow the
+[v3.69.0 walkthrough](https://github.com/JoMe92/nogging/blob/v3.69.0/docs/first-change.md).
+For T3, use the [chat workflow](guide-diagrams.md#t3-code-workflow) in place of session launch and monitoring.
 
 ## Choose your route
 
@@ -80,8 +85,9 @@ executes before you approve. The Planning Agent asks what you want built, then w
 sequence: it allocates its own planning worktree, takes the planning lock,
 writes an OpenSpec change with stable task IDs in `tasks.md`, each task a
 vertical slice tagged with its size estimate `[~N loc]` and a `Tests:` field
-that names its test scenarios and sizes, validates it,
-commits it, materializes the tasks into Beads and wires their dependencies.
+that names its test scenarios and sizes. It adds `Check:` and any `Depends on:`
+fields, validates the change and commits it. Materializing creates a change epic,
+its task Beads and the declared blocking edges.
 You should see it finish by releasing the lock and retiring the planning
 worktree. Nothing it wrote touches your working branch. For the sample, the
 change has one task, for example "Show a message for an empty search", whose
@@ -92,6 +98,7 @@ its first instruction:
 
 ```bash
 ./scripts/nogg session launch --role planning --planning-id <planning-id> --description <description>
+./scripts/nogg session kickoff <name>
 ```
 
 The roles and the planning lock are explained in the
@@ -106,8 +113,7 @@ bd ready
 
 You should see one line per unblocked Bead, each with an ID such as
 `PROJ-ab12` and the task title. Beads whose dependencies are still open do not
-appear yet. Pick one and read it with `bd show <id>`: the labels tie it back to
-its change and task, and the notes say which tier the planner chose for it.
+appear yet. Read the task with `bd show <id>`. Pick the Bead with a task label, not its parent epic. The labels identify the change, task and tier.
 For the sample you should find the task about the empty-search message; its
 description repeats the criterion you approved. If `bd ready` prints nothing,
 the plan created no Beads yet or all of them wait on a dependency; run
@@ -175,18 +181,22 @@ You should see the status `closed` and an evidence note: the checks the Lead
 ran and anything left open. `git log --oneline --grep '\[<id>\]'` lists the
 Bead's commits.
 
-## 7. Mirror the evidence back
+## 7. Check the task mapping
+
+The Lead runs `bd close <id>` followed by `./scripts/nogg task-done <id>`.
+For a mapped task the check reports `status lives in Beads; nothing to tick`.
+The box in `tasks.md` stays empty. Verify the evidence on the Bead and review
+the branch separately. A closed Bead can still have an open pull request.
 
 ```bash
 ./scripts/nogg sync --now
+./scripts/nogg doctor
 ```
 
-Sync reads closed Beads and Git history and writes the evidence into the
-matching OpenSpec change. You should see it report the changes it mirrored, or
-a skip reason if there was nothing to do. If you enabled the sync timer at
-install time, it does this on a schedule and you can skip the manual run. When
-every Bead of a change is closed, `./scripts/nogg doctor` adds a note that the
-change is ready to archive.
+Sync audits task mappings and records health locally. A clean pass reports
+`sync: no changes`. A partial pass identifies the affected changes. Resolve
+those findings before relying on archive readiness. When each task and its
+blocking dependencies are closed, the owner can review the change for archive.
 
 ## 8. Triage discoveries
 
@@ -214,7 +224,7 @@ access, and none of it loses committed work.
 | The session shows `failed`, or never moves | The agent crashed or is stuck | `session log <name>`, then `session stop <name> --reason "<why>"`; see [Troubleshooting](troubleshooting.md#a-session-stalled-or-failed) |
 | The session reports `limit` | The agent's usage limit is used up | Wait for the reset, then `session resume-when-ready <name>`; see [Usage limits](usage-limits.md) |
 | Pull request checks still pending | CI has not finished | Wait; a pending check is not a pass, so do not accept yet |
-| The sync is skipped | A planning lock is held, or sync is failing | See [Troubleshooting](troubleshooting.md#sync-is-skipped-or-failing) |
+| The sync is skipped | Read the skip reason. The timer skips protected branches. Detached HEAD, a merge, a rebase or an active planning lock can also pause the audit. | See [Troubleshooting](troubleshooting.md#sync-is-skipped-or-failing) |
 
 If none of these fit, run `./scripts/nogg doctor`, then read
 [Failure recovery](failure-recovery.md), which starts from `doctor`.

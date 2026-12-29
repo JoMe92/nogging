@@ -5,17 +5,23 @@ carries the same questions in brief; this page is the longer form.
 
 ## How do I run several coding agents on one repository?
 
-Give every agent its own Git worktree and its own Bead. `./scripts/nogg
-worktree implement <bead> <branch>` allocates an isolated worktree from
-`develop`, and `./scripts/nogg session launch --role lead --bead <id>` starts a
-supervised session on it. Claims are recorded in Beads, so two agents cannot
-take the same task. See [Worktree workflow](worktree-workflow.md) and
-[Running work in sessions](running-work-in-sessions.md).
+Give each Lead one ready task and a separate branch. With [supervised sessions](running-work-in-sessions.md),
+launch the Lead with `./scripts/nogg session launch --role lead --bead <id>`
+and send `./scripts/nogg session kickoff <name>`. A Lead can allocate its
+[implementation worktree](worktree-workflow.md) after claiming the task.
+With [T3 Code](using-with-t3.md), delegate a worktree child and have it adopt
+the checkout T3 supplied.
+
+## Why is the task box still empty?
+
+On `develop`, `bd show <id>` is the source of status. After `bd close`,
+`task-done` checks completion and `sync` audits the mapping. Neither edits
+the live plan. The [v3.69.0 guide](https://github.com/JoMe92/nogging/tree/v3.69.0/docs)
+describes the older checkbox workflow.
 
 ## How do I stop an AI agent from editing the plan?
 
-In Nogging the approved plan lives in `openspec/`, and only a supervised
-planning session holding the planning lock may write it. Execution roles (the
+In Nogging the approved plan lives in `openspec/`, and only the planning lock owner may edit it. A supervised planner, T3 thread or named terminal can hold that lock in its planning worktree. Execution roles (the
 Lead Agent and its specialists) are fenced from `openspec/` by the installed
 guard hooks and instructions, even while a planner holds the lock. Protection
 strength differs per agent runtime; read the

@@ -10,6 +10,14 @@ The guides stay the place to learn a workflow. The command tables in
 [Running work in sessions](running-work-in-sessions.md#quick-reference) and the
 [Operating model](operating-model.md#commands) are shorter and link here.
 
+## t3
+
+Run `./scripts/nogg t3 setup` in a linked worktree before adopting it.
+It verifies the Git identity against any supplied T3 paths, reads one Bead at most
+with auto-start disabled and reports missing hooks. A wrong checkout or failed
+tracker read exits 1. It prints the planner and Lead adoption commands.
+See [Nogging with T3](using-with-t3.md).
+
 ## credential-helper
 
 **Purpose.** Git credential helper that mints a short-lived GitHub App token in
@@ -203,8 +211,7 @@ about the change fails, 1 otherwise, and 2 for a name that is not a live change
 ./scripts/nogg validate            # the whole repository
 ```
 
-**Used by.** The Planning Agent before it commits a change (`validate
-<change>`; the archive step of `/plan` keeps the bare form, which checks the
+**Used by.** The Planning Agent before it commits a change (`validate <change>`; the archive step of `/plan` keeps the bare form, which checks the
 merged specs of the whole repository), and a Lead Agent before it finishes.
 
 **Read more.** [Operating model](operating-model.md).
@@ -274,8 +281,11 @@ and [Failure recovery](failure-recovery.md).
 
 ## sync
 
-**Purpose.** Reconcile Beads and OpenSpec state. The sync daemon runs it on a
-timer; `--now` forces a pass on demand.
+**Purpose.** Audit OpenSpec task mappings against Beads, including closed tasks.
+Record local health and quarantine affected changes. Sync makes no Git commit,
+changes no task row and writes no execution log on `develop`. The optional timer
+runs a pass every 30 seconds. `--now` allows an operator check on a protected
+branch. Planning locks, detached HEAD and interrupted Git operations still block it.
 
 **Common forms.**
 
@@ -356,8 +366,10 @@ release command.
 
 ## materialize
 
-**Purpose.** Turn the committed tasks of an OpenSpec change into Beads. It is
-idempotent, so a crash between commit and materialize is safe to repeat.
+**Purpose.** Create the change epic, missing task Beads and `Depends on:` links
+from the committed plan. Repeating the command reconciles plan-owned fields on
+open tasks and preserves closed Beads. It reports extra blockers and orphans.
+See [Task format and Bead fields](operating-model.md#task-format-and-bead-fields).
 
 **Common forms.**
 
@@ -371,8 +383,11 @@ idempotent, so a crash between commit and materialize is safe to repeat.
 
 ## task-done
 
-**Purpose.** Tick the `tasks.md` line that maps to a closed Bead. It is the last
-step of the Lead close protocol.
+**Purpose.** Check a closed Bead and its task mapping after `bd close`.
+Status lives in Beads. On `develop` this command changes no files and stages
+nothing. It refuses an open Bead, unreadable tracker data and conflicting or
+ambiguous mappings. A standalone Bead, epic or follow-up needs no task line.
+A missing or archived task is reported without writing a replacement.
 
 **Common forms.**
 
@@ -390,6 +405,18 @@ fast-lane Bead whose branch is over a limit (see
 
 **Read more.** [Operating model](operating-model.md) and
 [Failure recovery](failure-recovery.md).
+
+## writer-check
+
+The pre-commit hook uses `./scripts/nogg writer-check planning` to verify a live
+lock and its owner in this checkout, or `./scripts/nogg writer-check install` for
+the first scaffold. A `sync` claim is refused. Setting an environment variable
+alone cannot authorize an edit. See [Architecture](architecture.md#the-openspec-write-boundary).
+
+## task-tick-check
+
+`./scripts/nogg task-tick-check` remains for older hooks. It rejects staged plan
+changes. Leads use [task-done](#task-done) and keep `openspec/` out of their commits.
 
 ## task-sizing
 
@@ -473,8 +500,7 @@ gives the same output.
 ./scripts/nogg triage "Tidy the help text" --bead <bead-id>
 ```
 
-`--bead <id>` appends one line, `triage: <effective lane> (mode <mode>; rules:
-<lane>): <reasons>`, to that Bead's note.
+`--bead <id>` appends one line, `triage: <effective lane> (mode <mode>; rules: <lane>): <reasons>`, to that Bead's note.
 
 **Used by.** An operator or the Planning Agent, before deciding how much
 specification a piece of work gets.
@@ -890,9 +916,8 @@ Codex needs your own prior trust of exactly this repository and of every hook ha
 it loads, and Claude refuses a repository whose trust dialog it records as not
 accepted. It never logs in, trusts a folder, enables lingering or writes a user-global
 file. If a `systemctl` step fails after the checks, the selection stays recorded and
-the message names the step; fix it and run the command again. This version launches
-Claude/native only; Codex selections are checked and refused until the Codex
-supervisor is installed.
+the message names the step; fix it and run the command again. The supported pairs are Claude/native, Codex/native and Codex/Happier.
+Only the native pairs support verified exact resume.
 
 ```bash
 ./scripts/nogg orchestrator start [--agent claude|codex] [--control native|happier]

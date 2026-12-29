@@ -8,9 +8,9 @@ runtime's own memory is not banned.
 
 ## Hard rules
 
-1. Execution agents (Main Worker and specialists) must not edit `openspec/`; only rule 3's
-   `task-done` ticks a box. `openspec/` is writable only in a planning session holding the canonical
-   `.nogging/locks/planning.lock`.
+1. Execution agents (Main Worker and specialists) must not edit `openspec/` because task status lives in Beads.
+   Only the planning lock owner may change the plan in its checkout. A held lock never grants
+   execution roles write access to `openspec/`. The canonical lock is `.nogging/locks/planning.lock`.
 2. Work only on a Bead that has been claimed by the Main Worker.
 3. Each commit is a Conventional Commit containing the Bead ID (e.g. `[SPEC-abc]`) and holds the
    tests for the code it changes. Locally run `./scripts/nogg test changed` while working and
@@ -19,9 +19,8 @@ runtime's own memory is not banned.
    nightly run or a recorded reason ([test policy](docs/testing-policy.md)). Weakening a test takes
    a `Test-Integrity: <reason>` trailer and a discovery note. Run a long command as one blocking
    call (`./scripts/nogg run-quiet -- <command>`), never poll it. Close with `bd close <id>`, then
-   `./scripts/nogg task-done <id>`: it ticks and stages the checkbox, the one `openspec/` change
-   your last commit carries; on a refusal follow its reason. Leave an evidence note: the checks that
-   ran and anything open.
+   `./scripts/nogg task-done <id>`. This completion check changes no file and stages nothing.
+   On a refusal follow its reason. Leave an evidence note with the commits, checks and anything open.
 4. Record every material discovery on the active Bead with the native Beads `discovery` label plus a
    required human-readable note, never as serialized data:
    `./scripts/nogg bead discovery <id> [--blocking] "<prose>"` (Pi: `bead_discovery`; raw

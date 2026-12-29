@@ -48,8 +48,7 @@ subprocesses `init` starts (`bd init`, `scripts/install-hooks`): those have thei
 the write are two steps: another process of the same user that swaps a path for a link between them
 is a **residual race** this check does not close, as for the installer's other checks.
 
-The optional sync timer periodically reads OpenSpec and Beads state and can
-create local Git commits that mirror execution evidence. The optional
+On `develop`, the optional sync timer reads OpenSpec and Beads and records mapping health locally. It cannot change a task or create a commit. The optional
 orchestrator service keeps a Claude Code or Codex process alive (the operator selects which),
 can resume the exact conversation of a verified selection, and a Claude one may be reachable
 through Claude Remote Control. A Codex orchestrator wrapped by Happier is also reachable from
@@ -60,8 +59,8 @@ service is required for manual use.
 
 | Mode | Intended authority | Important residual risk |
 | --- | --- | --- |
-| `restricted` | Default supervised Lead/specialist mode. Claude and Codex use approval, filesystem, and network restrictions supplied by those vendors. | Vendor controls and configured allowlists can have gaps. Repository instructions, hooks, and locally available tools still influence the agent. |
-| `trusted` / `--full-access` | Explicit opt-in for one named change. It permits autonomous edits, commits, integration, and network operations such as pushing where the agent adapter supports them. | A mistaken or compromised agent can change code, contact remote services, expose readable data, or push unwanted commits. The command floor is not a general OS sandbox. |
+| `restricted` | Default supervised Lead/specialist mode. Controls vary by runtime. Only a suitably sandboxed Codex session has OS isolation here. | Vendor controls and configured allowlists can have gaps. Repository instructions, hooks, and locally available tools still influence the agent. |
+| `trusted` / `--full-access` | Explicit opt-in for one named change. It can permit edits, commits and pushing where supported. A Lead may open a pull request but never merges its own work. | A mistaken or compromised agent can change code, contact remote services, expose readable data, or push unwanted commits. The command floor is not a general OS sandbox. |
 | `orchestrator` | Always-on supervisor on Claude or Codex. The Claude one has unrestricted repository/host tooling: its command floor and OpenSpec write boundary are mechanically lifted (`FULL-ACCESS`); discipline comes from its prompt and explicit takeover rules. The Codex one has host execution, no approvals and network but **keeps every loaded execpolicy rule** (`HOST-ACCESS (command floor retained)`); a rule it denies is a refusal, not an obstacle to route around. | This is effectively host-level automation under the user's account. Prompt injection or operator error can affect repositories, credentials, processes, and remotes. |
 
 Full access is not inherited permission to work outside the named change. An
@@ -208,7 +207,7 @@ fence and the hooks are the boundaries.
 | --- | --- | --- | --- |
 | Claude `restricted` | Tracked `.claude/settings.json`, merged with the `restricted` profile and the command floor into the session's effective settings. The deny list holds `git push`, `git remote`, `bd sync`, Dolt remote commands, `git config`, `systemctl`, `chown`, `chmod -R`, `curl`, `wget`, `gh`, `WebFetch` and the floor. | Claude Code permission rules, the OpenSpec write hook and the OpenSpec mount fence (`scripts/openspec-sandbox`). | A tracked `Bash(*)` allow merges into this session too (see below) and makes the deny list the only command restriction in that repository. Prefix rules do not see every spelling. |
 | Claude `trusted` | The `trusted` profile (`bypassPermissions`) with an allow list for `git push`, `merge`, `rebase`, `bd`, `openspec`, `npx` and `scripts/*`, plus the command floor. | Claude Code permission rules and the OpenSpec write hook; there is no classifier in `bypassPermissions`. | A trusted session can push and merge by design. The floor is a guard rail, not a sandbox. |
-| Claude `orchestrator` | The `orchestrator` profile: `bypassPermissions`, an empty deny list, the floor and the OpenSpec boundary lifted. | The orchestrator prompt and the takeover rules only. | The one documented exception. It is host-level automation under the user's account. |
+| Claude `orchestrator` | The `orchestrator` profile: `bypassPermissions`, `AskUserQuestion` denied, session floor and read-only overlay lifted. Tracked deny rules still apply. | The orchestrator prompt and the takeover rules only. | The one documented exception. It is host-level automation under the user's account. |
 | Codex `restricted` | `restricted.codex.toml` (workspace-write sandbox, network off, approval `on-request`) and `.codex/rules/nogging.rules`. | The Codex OS sandbox for files and network; the execution-policy rules for the floor. | No rule denies `git push` or `gh`; the network-off sandbox is what makes them fail. The rules load only after Codex trusts the `.codex/` layer, and a user rule under `$CODEX_HOME/rules/` can leave the sandbox without a prompt. |
 | Codex `trusted` | `trusted.codex.toml` (workspace-write, approval `never`, network on) and the same rules file. | The Codex sandbox for files; the rules for the floor. | Network is on, so the floor does not stop an equivalent action through another executable. |
 | Pi `restricted` | `.pi/extensions/nogging-guard.ts`, loaded from a read-only launch snapshot, with the authority the launch exports (`NOGG_SESSION_AUTHORITY`). It denies the floor, the Bash denies of `restricted.json` (`git push`, `git remote`, `git config`, `bd sync`, `bd dolt push`/`pull`/`clone`, `dolt push`/`pull`/`remote`, `gh`, `chmod -R`, `curl`, `wget`), other spellings of the same acts (`git send-pack`, `git subtree push`, `git-push` by path, `nogg pr open`), inline interpreter code (`python3 -c`, `node -e`, stdin programs, awk `system()`), a program name it cannot read, Git subcommands outside its local ones and command-naming `git -c` settings or `GIT_CONFIG_*`, and every tool but Pi's built-ins (MCP tools included), reading redirections, substitutions, wrappers including `nogg run-quiet --` and the text a shell runs; `scripts/floor-parity.test.sh` keeps the list in step with `restricted.json`, and `nogg run-quiet` applies the same denies for a restricted Pi record. A supervised session without an authority value is treated as restricted. | The guard's matchers on Pi's tools, the launch flags (`--no-extensions`, `--no-mcp`; for read-only and loop sessions `--tools read,grep,find,ls`) and the OpenSpec mount fence. | No OS isolation, by decision: no network or filesystem sandbox, so it is weaker than Codex `restricted`. The denies are guard rules, not an operating-system boundary; a command hidden in a script or module the agent writes and runs by name, a Makefile target, an npm script, a Git hook or a program's own code is not seen (those files show in the diff). For OS isolation use Codex `restricted` or a VM or container around the whole host. |
@@ -698,8 +697,7 @@ load, the Claude guard blocks with its boundary message and the Antigravity
 guard denies.
 
 The three commit checks do not compile `scripts/nogg` either. For their plain
-form (`writer-check planning|sync|install`, `task-tick-check`, `fast-lane-check
-<bead>`), the launcher runs the check from its own module beside it:
+form (`writer-check planning|sync|install`, `task-tick-check`, `fast-lane-check <bead>`), the launcher runs the check from its own module beside it:
 `scripts/lib/writer_check.py`, `task_tick.py` or `fast_lane.py`, with
 `plan_records.py`, `openspec_guard.py`, `ceremony.py` and `writer_authority.py`
 as siblings. Each is compiled from source with no cache entry read or written,
@@ -709,10 +707,7 @@ so a module planted in `PYTHONPATH`, the user site or the working directory
 cannot shadow the standard library or `scripts/lib`, and no compiled file is
 written.
 Help, a usage error, a copy without the module and a configuration that cannot
-be read still go to `scripts/nogg`. The installed hooks keep calling `"$nogg"
-<command>`, so hooks installed before this change gain too. `task-done`, `sync`
-and the tick writer import the same functions, so writer and check share one
-record format.
+be read still go to `scripts/nogg`. The installed hooks keep calling `"$nogg" <command>`, so hooks installed before this change gain too. Older hooks can still call `task-tick-check`. It refuses staged plan changes.
 
 **Residual.** A restricted session can still plant an entry, but only another
 restricted caller runs it, and that caller is already at the lowest trust
@@ -725,7 +720,7 @@ those writes.
 
 ## A leftover Console state
 
-Nogging 4.0 has no Console, no dashboard and no `nogg api`. A host that ran a 3.x Console and has
+The development branch for Nogging 4.0 has no Console, no dashboard and no `nogg api`. A host that ran a 3.x Console and has
 not been updated yet may still hold the Console's secret, one-time login codes and action grants
 under `.nogging/state/console/` and the dashboard's secret and consent file under
 `.nogging/state/dashboard/`. A session that reads the secret could sign in to a Console that is
@@ -746,7 +741,7 @@ session that can run shell commands can `cat` the secret. The Pi and Antigravity
 shell text, which is an early guard, not a sandbox: a command that builds the path at run time gets
 past them. A process running as the operator's user outside every fence can read the state.
 
-**Removing the state.** `./scripts/nogg update` retires an installed Console or dashboard service
+**Removing the state.** The development installer’s `npx github:JoMe92/nogging#<tag> update` retires an installed Console or dashboard service
 of the checkout and then deletes the secrets and service records; it keeps and lists every other
 file, which may be yours. `./scripts/nogg doctor` warns of a leftover unit or secret and names
 `update`. The steps, and the commands for retiring a Console by hand, are in
@@ -838,11 +833,14 @@ use a private remote that only your machines can read.
 
 ### Bead notes in tracked evidence
 
-`sync` mirrors each closed, mapped Bead into the change's tracked
-`openspec/changes/<change>/execution-log.md`, which a public repository
-publishes. The Bead's note reaches that file only through the note privacy
-filter in `scripts/nogg` (`filter_note`). It needs no scanner or other tool
-beyond the CLI itself, and it replaces:
+On `develop`, closing a Bead and running `sync` leave notes in Beads. Neither
+operation publishes them to Git. Older releases, including v3.69.0, can still
+append filtered notes to `openspec/changes/<change>/execution-log.md`. Review
+existing logs before sharing the repository. Treat notes as sensitive even on
+a private tracker.
+
+For maintainers auditing historical logs, the note filter (`filter_note`)
+recognizes the following patterns:
 
 - the value of this host's secret-named environment variables, wherever it
   appears;
@@ -892,9 +890,8 @@ characters (a pasted blob), or its output still matches one of these rules,
 `sync` withholds the whole note. The entry then reads
 `Bead note: withheld (<reason>); it stays in Bead <id>`, and stderr names only
 the Bead and the same fixed reason. Nothing unfiltered is written to the log,
-the sync commit, the terminal or `sync-failure.json`, and there is no raw
-fallback. The task is still ticked and the entry keeps its event key, so a
-second sync adds nothing.
+the historical sync commit, the terminal or `sync-failure.json`. This filtering
+is relevant when reviewing older records.
 
 The filter does not change the Bead. The full note stays in Beads, in the
 private Dolt remote described above, and `bd show <id>` reads it there.
@@ -906,10 +903,8 @@ other free-text detail it has no rule for is published as written. It also
 over-replaces: the rest of a line after `token: …` or `password=…`, and the
 words after a home path up to the next separator, go even when they were
 prose. So the rule above still holds: keep personal and secret data out of
-Bead notes. It only protects entries that
-`sync` writes from now on. Existing execution logs and Git history are not
-rewritten. Before a repository goes public, its owner audits the committed
-`openspec/` history and decides how to handle what it finds.
+Bead notes. Existing execution logs and Git history are not rewritten.
+Before publishing, review the committed `openspec/` history and address any exposure.
 
 ## Safe enablement
 
@@ -944,8 +939,7 @@ systemctl --user disable --now nogg-orchestrator-<slug>.service
 systemctl --user disable --now nogg-sync-<slug>.timer
 ```
 
-Stop any remaining sessions explicitly with `./scripts/nogg session stop
-<name>`. Then use `npx github:JoMe92/nogging#<tag> remove --dry-run` to review
+Stop any remaining sessions explicitly with `./scripts/nogg session stop <name>`. Then use `npx github:JoMe92/nogging#<tag> remove --dry-run` to review
 what the matching release would remove before running `remove`. Review and
 remove generated unit files only after disabling them. If hooks were copied or
 composed into a custom `core.hooksPath`, remove only the Nogging-owned portions

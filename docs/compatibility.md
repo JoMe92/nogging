@@ -1,6 +1,6 @@
 # Compatibility policy and matrix
 
-This page defines the supported environment for Nogging 3.x. “Supported”
+This page separates the released 3.x installer from the current development workflow. “Supported”
 means the project claims the combination and supplies CI or recorded manual
 evidence. “Optional” means the core local workflow works without the component.
 Versions newer than the validated baseline are expected to work within the same
@@ -14,12 +14,17 @@ major release but remain unverified until CI or acceptance records them.
 | Python | 3.9 through 3.13; minimum 3.9 | CI on the runner default (pull requests) and 3.9 (`main`) |
 | Git | 2.30 or newer | CI on Ubuntu; acceptance host |
 | GNU Bash | 4.4 or newer | CI on Ubuntu; acceptance host |
-| OpenSpec CLI | 1.11.x; validated with 1.11.0 | `npm ci` lock plus OpenSpec validation CI |
+| OpenSpec CLI | Bootstrap pins 1.11.0. Lite requires at least 1.17.0. | The development lockfile selects 2.4.1 for `npm ci` and CI validation. |
 | Beads (`bd`) | 1.2.x; validated with 1.2.2 | real-backend acceptance; mechanically stubbed unit tests |
 | Dolt | 2.3.x; validated with 2.3.1 | real-backend acceptance; mechanically stubbed unit tests |
 | tmux | 3.2 or newer, optional | supervised-session tests plus acceptance host |
 | herdr | 0.9.x (validated with 0.9.5), optional | experimental session backend; spike facts and fake-stub tests, see [using-with-herdr](using-with-herdr.md) |
 | systemd user manager | systemd 252 or newer, optional | generated-unit tests plus Linux acceptance host |
+
+The pinned v3.69.0 bootstrap installs Claude Code 2.1.260 and, with `--with-pi`,
+Pi 0.85.0. For the `develop` workflow use Claude Code 2.1.277 or later to read
+`AGENTS.md` directly, or Pi 1.4.0 or later for supervised Pi work. Check installed
+versions before using the [development guides](https://github.com/JoMe92/nogging/tree/develop/docs).
 
 Node 22 is the installer's minimum; 18 and 20 are refused with an upgrade
 hint. The optional Pi CLI has its own higher
@@ -57,7 +62,7 @@ acceptance evidence is linked here.
 
 | Agent path | Status and validated version | Important boundary |
 | --- | --- | --- |
-| Claude Code | Supported; validated with 2.1.260 and 2.1.357; 2.1.277 is the minimum that reads `AGENTS.md`, and `doctor` warns about an older one | restricted/trusted profiles and hooks are tested; the orchestrator runs on Claude (`FULL-ACCESS`) or on Codex (`HOST-ACCESS`, command floor retained), natively or through Happier |
+| Claude Code | Supported; validated with 2.1.260 and 2.1.357; 2.1.277 is the minimum that reads `AGENTS.md`, and `doctor` warns about an older one | restricted/trusted profiles and hooks are tested; the orchestrator runs on Claude (`FULL-ACCESS`) or on Codex (`HOST-ACCESS`, command floor retained), with native control on either runtime or Happier on Codex |
 | OpenAI Codex CLI | Supported; validated with 0.148.0 | repo rules require workspace trust; prompt discovery needs the documented link helper |
 | Pi coding agent | Supported on Linux; validated with 1.4.0, the minimum `doctor` notes | requires Node 22.19+ and has no filesystem/network sandbox, by decision |
 | Antigravity CLI | Experimental Linux integration; agy 1.3.2 (core) and 1.3.3 (quota) have unsigned live evidence in `docs/acceptance/2026-10-10-antigravity-core.md` | hook guards at both levels; no validated OS sandbox; quota gate reads `/usage` model-group buckets, unknown model mapping is unknown usage |
@@ -70,6 +75,14 @@ The word “supported” covers Nogging's integration, not a guarantee about an
 agent vendor's model behavior or service availability. Review the
 [security and threat model](security-model.md) before selecting an authority
 level.
+
+## T3 Code and sessions
+
+[T3 Code](using-with-t3.md) is a host for chats and linked worktrees on `develop`.
+It is separate from the agent runtime and the tmux or herdr session backend.
+The integration targets T3 0.1.17. The foundation rerun covered a scratch
+workflow. Automatic wake on a child’s question and enforcement in every chat
+still need live evidence. The pinned v3.69.0 installation predates T3 support.
 
 ## Evidence policy
 

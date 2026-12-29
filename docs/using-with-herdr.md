@@ -64,7 +64,7 @@ You can select the session backend per session or globally for the repository:
    `session_backend` configuration key is specified, Nogging uses `tmux`.
 
 Precedence is:
-`--backend` flag > `.nogging/config.json` `session_backend` key > default `tmux`.
+`--backend` flag > selected route’s backend > `session_backend` in `.nogging/config.json` > `tmux`.
 
 ### Refusal before side effects
 If an invalid backend is passed, or if `herdr` is selected but the `herdr`

@@ -63,9 +63,9 @@ The PR record stores the earliest initial CI inspection time. After that time,
 inspect required checks with `scripts/nogg pr ci`. Failed checks remain on
 the same branch for diagnosis and repair; `ready_for_user_review` means stop
 and ask the user to review. In the default pull-request flow it never means
-self-merge. The one exception is an explicit `--full-access` launch for a named
-change, which authorises the session to integrate that change into `develop`
-itself; without that grant the agent leaves the merge to the user.
+self-merge. A trusted Lead can push and open a pull request. Even with
+`--full-access`, the Lead never merges its own work. Independent review and
+green CI precede integration.
 
 After user-directed integration, `worktree cleanup <record.json>` removes only
 the exact clean worktree whose branch is contained in `develop`.
@@ -98,8 +98,7 @@ a worktree of another repository, a bare repository, a path Git does not list
 as a worktree, a detached or protected branch, an existing conventional branch
 and a path that already has a record.
 
-After adoption `plan-begin`, `plan-end`, `task-done` and the pre-commit tick
-check work there as in a worktree Nogging allocated. `recover` lists each
+After adoption `plan-begin`, `plan-end`, the read-only `task-done` check and the Git hooks work there as in a worktree Nogging allocated. `recover` lists each
 adopted worktree, and lists a linked worktree without a record as a NOTE with
 its branch and the adopt command.
 

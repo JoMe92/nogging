@@ -185,8 +185,7 @@ prove is refused, and nothing is written. The brief's section 8 shows the newest
 section 10 its next step, so the next Lead starts there.
 
 **One writer at a time.** While the old Lead's backend session is live, `session launch --role
-lead --bead <id>` refuses the new one, naming the holder and `session stop <name>` (see [Failure
-recovery](failure-recovery.md#a-lead-launch-refused-the-bead-already-has-a-writer)). Stop it first.
+lead --bead <id>` refuses the new one, naming the holder and `session stop <name>` (see [Failure recovery](failure-recovery.md#a-lead-launch-refused-the-bead-already-has-a-writer)). Stop it first.
 
 **A late commit.** If the earlier holder commits again after the hand-off, `nogg bead checks`
 flags it under the hand-off block: each commit carrying the Bead's token, made after the newest
@@ -203,8 +202,7 @@ The brief says what it cannot know, at its top as a `Gap:` line and in the secti
   or the label maps to no line in the change's `tasks.md`. The gap names the label.
 - **The plan changed after this Bead was created.** A commit newer than the Bead's creation
   changed the change's `tasks.md`, `design.md` or `specs/`. The gap names the newest such commit,
-  and says when it is on `develop` but not yet in this checkout. A commit that only ticks task
-  lines (`task-done`, `sync`) is not a plan change. Re-read the task block and its citations
+  and says when it is on `develop` but not yet in this checkout. A historical commit that only ticks task lines is ignored. Current closure checks leave the plan unchanged. Re-read the task block and its citations
   before going on.
 - **Beads unreachable.** `bd` failed or gave no answer. The gap carries the first line of its
   error, the Bead's own sections say they come from Beads, and the command exits 3. The OpenSpec

@@ -33,7 +33,7 @@ widens that scope to the change.
 - **Stale `planning.lock`**: confirm no planner runs, then
   `./scripts/nogg plan-end --force`; a lock naming a live session is refused.
   Stop, cleanup and recovery never release another session's planning lock.
-- **Orphan Bead** (no task mapping): an execution agent stops and reports it; a
+- **Orphan Bead** (mapped task missing): an execution agent stops and reports it; a
   planning session restores the task line or cancels it with a reason, never
   deletes it.
 - **Crashed session record**: `./scripts/nogg session reap`, then

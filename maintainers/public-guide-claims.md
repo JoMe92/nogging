@@ -1,5 +1,31 @@
 # Public guide claims review
 
+## Current guide and release channels
+
+Reviewed 2026-12-29 against `develop` at `56b524ef` and the installer tag
+`v3.69.0`. [Installation](../docs/installation.md) uses the tagged commands.
+The [workflow diagrams](../docs/guide-diagrams.md) describe the development
+branch. Recheck both before promoting a new release. These checks cover source
+and documentation. A live acceptance run needs its own report.
+
+| Claim | What the reader can verify | Evidence and limits |
+| --- | --- | --- |
+| C1 | Install a tag on Linux with background services off | [Install commands](../docs/_data/install.yml), `scripts/bootstrap` and `bin/` at the tag. Bootstrap calls init. Direct init assumes the tools are installed. |
+| C2 | Follow a task from an approved plan to a commit | [Architecture](../docs/architecture.md) and [operating model](../docs/operating-model.md). On `develop`, Beads owns status. Completion and sync leave the plan unchanged. The tag still uses task ticks. |
+| C3 | Choose what a supervised Lead can do | [Sessions](../docs/running-work-in-sessions.md) and [security model](../docs/security-model.md). Restricted Leads hand back commits. A trusted Lead may push and open a PR. |
+| C4 | Check agent and role availability | [Agent capabilities](../docs/agent-capabilities.md) and [compatibility](../docs/compatibility.md). Antigravity and herdr are experimental. Pi has no filesystem or network sandbox. |
+| C5 | Inspect the task and its commits | `bd show <id>` and `git log --all --fixed-strings --grep="<id>"` work across the two channels. The Console belongs to the old release. [T3 delegation](../docs/using-with-t3.md) is a development workflow with explicit limits on wake-up behaviour. |
+| C6 | Compare the responsibilities of the tools | [Comparison](../docs/comparison.md) links to the upstream sources. Check those sources again before quoting a comparison. |
+
+The five current illustrations have [editable sources and a refresh procedure](diagrams/README.md).
+The daily workflow and the empty-search example are illustrative. Keep the original
+four PNGs available for old links. Only use the `guide-*.png` files for current instructions.
+
+## Historical review of v3.10.1
+
+The following records the original review and its approval status at that time.
+For current guidance use the table above.
+
 Reviewed 2026-12-12 for TASK-NPG-001. `gh release view` reported v3.10.1 as the latest release, neither draft nor prerelease; the local tag and `v3.10.1:docs/_data/install.yml` agree. Recheck before promotion: a checkout, merged PR, release candidate and published release are different evidence. This is a maintainer review, not owner approval or proof of a new live run.
 
 | User outcome | Audience | Channel | Verified source and check |
@@ -11,7 +37,7 @@ Reviewed 2026-12-12 for TASK-NPG-001. `gh release view` reported v3.10.1 as the 
 | Observe work in Console | Operator | Retired in 4.0 | The Console was released in v3.10.1 and removed in 4.0; no current page describes it. |
 | Compare related tools | Evaluator | Released | v3.10.1 `docs/comparison.md`; third-party descriptions were reviewed 2026-10-26 and must be rechecked at their linked sources before relying on them. Avoid blanket claims of exclusivity. |
 
-## Diagram review
+### Diagram review at the time
 
 **Original assets (2026-12-12, TASK-NPG-001).** Visual inspection of `docs/brand/nogging-quick-start.png`, `nogging-daily-workflow.png`, `nogging-communication-model.png` and `nogging-tool-map.png` found stale release, commands, specialist permissions and tool/state claims. They stay in `docs/brand/` byte for byte (SHA-256 values pinned in `scripts/docs-site.test.sh`) and are no longer referenced from the README, the guides or the home page.
 

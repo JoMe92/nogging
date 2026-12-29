@@ -253,7 +253,7 @@
   }
 
   .home-actions .btn {
-    flex: 1 1 0;
+    flex: 1 1 auto;
 
     @include mq(sm) {
       flex: 0 0 auto;
@@ -483,16 +483,7 @@
     }
   }
 
-  .home-eyebrow {
-    display: block;
-    margin-bottom: 0.125rem;
-    font-family: $body-font-family;
-    font-size: 0.75rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: $nogging-text-secondary;
-  }
+
 
   // 4 How it works
 
@@ -528,25 +519,7 @@
     }
   }
 
-  .home-crop {
-    position: relative;
-    max-height: 20rem;
 
-    @include mq(md) {
-      max-height: 30rem;
-    }
-
-    &::after {
-      position: absolute;
-      right: 0;
-      bottom: 0;
-      left: 0;
-      height: 4rem;
-      pointer-events: none;
-      content: "";
-      background: linear-gradient(rgba(246, 246, 244, 0), #F6F6F4);
-    }
-  }
 
   .home-more {
     display: flex;

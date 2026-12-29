@@ -43,10 +43,9 @@ The hard rules in `AGENTS.md` always apply; this is the order of work around the
 ## Close
 
 1. `./scripts/nogg test commit` passed for the last commit.
-2. `bd close <id>`, then at once `./scripts/nogg task-done <id>`: it ticks the
-   mapped `tasks.md` line and stages exactly that checkbox. Commit it unchanged
-   with the last work. Never edit or re-stage the row by hand; on a refusal
-   follow its reason, and a real mismatch in the plan is a discovery.
+2. `bd close <id>`, then `./scripts/nogg task-done <id>`. Task status lives in Beads.
+   This completion check changes no file and stages nothing. Never edit `openspec/`.
+   Follow a refusal’s reason. A real mismatch in the plan is a discovery.
 3. The evidence note: `bd update <id> --append-notes "<checks that ran, anything open>"`.
 
 ## Done

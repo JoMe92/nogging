@@ -1,72 +1,49 @@
 # How Nogging compares
 
-Nogging is not a replacement for the tools below. It is built on two of them
-(OpenSpec and Beads) and adds the part none of them claims to provide: a
-named role and a write boundary for each agent, plus Git evidence that is
-mirrored back into the plan. This page states what each tool describes about
-itself, with a source for every claim, and where Nogging sits next to it.
+Nogging combines OpenSpec and Beads. Each agent has a role and a write boundary.
+Task IDs connect the approved plan to Beads. Bead IDs connect each task to its Git commits.
 
-Statements about other projects come from their own documentation as read on
-2026-10-26. They move fast; follow the source link before relying on a detail.
+The examples below were checked against the linked upstream documentation
+on 2026-12-29. They describe the parts of each tool that overlap with Nogging.
 
 ## At a glance
 
-| | What it is | Roles and write boundaries between agents | Task tracking | Where Nogging differs |
-| --- | --- | --- | --- | --- |
-| [spec-kit](https://github.com/github/spec-kit) | Open source toolkit giving AI coding agents "structured processes, reusable templates, and documented outcomes" | Not described as a feature | `/speckit-tasks` and `/speckit-implement` commands in chat | Nogging keeps the plan in OpenSpec, execution in Beads, and fences who may write each |
-| [OpenSpec](https://github.com/Fission-AI/OpenSpec) alone | "Spec-driven development (SDD) for AI coding assistants"; one folder per change with proposal, specs, design, `tasks.md` | Not described as a feature; the human reviews the plan before code | `tasks.md` is an "implementation checklist" | Nogging materializes `tasks.md` into claimable Beads and mirrors evidence back |
-| [Beads](https://github.com/gastownhall/beads) alone | "Distributed graph issue tracker for AI agents, powered by Dolt" | Not described as a feature | Dependency graph, `bd ready` | Nogging adds the approved-spec side and the role fences around it |
-| [Claude Code subagents](https://code.claude.com/docs/en/sub-agents) | Specialized assistants, each with its own context window, system prompt and tool access | Per-subagent tool allowlist (`tools`) and denylist (`disallowedTools`) | None built in | Nogging adds a planning phase, durable task ownership, worktrees and cross-agent coverage |
+| Tool | Where to start | What Nogging adds or connects |
+| --- | --- | --- |
+| [Spec Kit](https://github.com/github/spec-kit) | Choose a workflow to turn requirements into implementation tasks. | Nogging uses OpenSpec for its plan and maps task IDs to Beads. |
+| [OpenSpec](https://github.com/Fission-AI/OpenSpec) | Review a change’s proposal, design, spec changes and tasks. | The planning lock controls edits. Materialization creates executable work. |
+| [Beads](https://github.com/gastownhall/beads) | Inspect tasks, owners, dependencies and ready work. | OpenSpec task IDs connect the plan to Beads. Bead IDs connect tasks to commits. |
+| [Claude Code subagents](https://code.claude.com/docs/en/sub-agents) | Delegate a focused job with its own context and tools. | Nogging defines what the reviewer can do and how the Lead returns evidence. |
 
 ## spec-kit
 
-spec-kit describes Spec-Driven Development as a set of chat commands:
-`/speckit-constitution`, `/speckit-specify`, `/speckit-plan`, `/speckit-tasks`
-and `/speckit-implement`. It is MIT licensed. Both projects are spec-driven.
-The difference is what surrounds the spec. Nogging does not define its own
-spec format: it uses OpenSpec for intent and Beads for executable work, and
-makes the boundary between them explicit (see
-[Non-negotiable boundaries](https://github.com/JoMe92/nogging#non-negotiable-boundaries)).
-
-Source: <https://github.com/github/spec-kit>.
+[Spec Kit’s spec-driven workflow](https://github.com/github/spec-kit) includes
+`/speckit-specify`, `/speckit-plan`, `/speckit-tasks` and `/speckit-implement`.
+Nogging follows a similar progression using its own [operating model](operating-model.md).
+Its planner commits OpenSpec tasks before handing them to Leads through Beads.
 
 ## OpenSpec alone
 
-OpenSpec gives each change its own folder with a proposal, specs, a design and
-a `tasks.md`, and archives completed changes. It is MIT licensed. If you want
-specs and a human-reviewed plan and nothing more, OpenSpec alone is enough.
-Nogging uses OpenSpec as its source of intent and adds what happens after the
-plan is approved: stable `TASK-...` IDs become Beads, a Lead Agent claims and
-closes them, and `nogg sync` writes the execution evidence back into the
-OpenSpec change. Nogging does not change OpenSpec itself.
-
-Source: <https://github.com/Fission-AI/OpenSpec>.
+[OpenSpec](https://github.com/Fission-AI/OpenSpec) groups a change’s requirements,
+design and `tasks.md` for review and supports archiving changes. In Nogging, the
+planner assigns stable task IDs and names blockers. On `develop`, `nogg materialize`
+creates or reconciles Beads. Closing a Bead leaves the plan intact. The
+[sync audit](commands.md#sync) reports mapping problems.
 
 ## Beads alone
 
-Beads is a Dolt-backed issue tracker with a dependency graph and hierarchical
-IDs for epics, tasks and sub-tasks; `bd ready` lists unblocked work. Its own
-documentation does not describe a dedicated spec or planning-document feature.
-Nogging adopts Beads as its only tracker and adds the approved specification
-that tasks are derived from, the planning/execution split and the write
-boundary between them. Nogging is independent of the Beads maintainers; see
+[Beads](https://github.com/gastownhall/beads) stores issues and dependencies in
+Dolt. Use `bd ready` to find unblocked work and `bd show <id>` to inspect it.
+Nogging adds a [planning and execution boundary](architecture.md#the-openspec-write-boundary)
+and conventions for recording checks and linking commits. See
 [Inspiration and related projects](https://github.com/JoMe92/nogging#inspiration-and-related-projects).
-
-Source: <https://github.com/gastownhall/beads>.
 
 ## Plain Claude Code subagents
 
-Claude Code subagents are Markdown files with YAML frontmatter, stored for
-example in `.claude/agents/`, each running "in its own context window with a
-custom system prompt, specific tool access, and independent permissions". The
-`tools` field is an allowlist and `disallowedTools` a denylist. Nogging ships
-one specialist subagent of exactly this kind, the code reviewer (see `.claude/agents/`), so
-subagents are part of Nogging, not an alternative to it. What plain subagents
-do not give you is the surrounding structure: an approved plan, durable
-claims that survive a session ending, one worktree per piece of work, a
-guard on who may edit `openspec/`, and the same loop for Codex and Pi.
-
-Source: <https://code.claude.com/docs/en/sub-agents>.
+[Claude Code subagents](https://code.claude.com/docs/en/sub-agents) have separate
+context, instructions and tool permissions. Nogging uses one as an advisory
+code reviewer. The Lead owns the Bead, tests and commit. Other runtimes provide
+different ways to involve a reviewer, as listed in [Agent capabilities](agent-capabilities.md).
 
 ## Choosing
 

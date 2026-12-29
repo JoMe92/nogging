@@ -33,7 +33,7 @@ the lanes, task format and sizing. Run these steps in order:
 8. **Commit** as the `planning` writer:
    `NOGGING_WRITER=planning git commit -m "docs(openspec): <summary>" -m "Nogging-Writer: planning"`.
 9. **Materialize** after the commit: `scripts/nogg materialize <change>` (safe to
-   re-run), then `bd dep add <blocked> <blocker>` for each named dependency.
+   re-run). It applies the `Depends on:` fields you wrote in the plan.
 10. **Integrate.** Fast-forward the planning branch into `develop` from a clean
     checkout; a dirty planning worktree is never retired.
 11. **Release.** `./scripts/nogg plan-end` from the planning worktree; it always
@@ -52,8 +52,8 @@ touch the lock file; that is the operator's call.
 
 ## Limits
 
-- An active Bead without a task mapping: stop and ask the Product Owner; never
-  delete or reassign it.
+- If an active Bead points to a missing task, stop and ask the Product Owner.
+  Never delete or reassign it. Standalone Beads need no task line.
 - No execution work: no implementation, no `scripts/test` as acceptance, no
   closing of execution Beads.
 - Architecture: read `docs/architecture.md` and ask the design questions

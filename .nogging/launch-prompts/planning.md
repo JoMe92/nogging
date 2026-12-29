@@ -18,12 +18,12 @@ After kickoff:
    multi-process flow), or `Tests: none (<reason>)` for documentation, and a `Check:` naming the
    suites it affects, never the full suite (`docs/testing-policy.md`). Write task
    text as behaviour and how it is checked, never function names or internal identifiers; paths,
-   commands, flags and configuration keys are fine.
+   commands, flags and configuration keys are fine. Write blockers in `Depends on:`.
 4. Validate with `./scripts/nogg validate <change>` and `openspec validate <change> --strict
    --no-interactive`, naming the change, never bare. Commit as the planning writer
    (`Nogging-Writer: planning` trailer) **before** materialization.
-5. Materialize the committed change and wire explicit Beads dependencies, inferring none from task
-   order. Fast-forward integrate the validated branch locally into `develop`; preserve any dirty or
+5. Materialize the committed change. This applies `Depends on:` edges, never task order.
+   Fast-forward integrate the validated branch locally into `develop`; preserve any dirty or
    unintegrated worktree.
 6. Run `./scripts/nogg plan-end` from the planning worktree, in this session: it always precedes
    worktree retirement and releases only your own lock.
