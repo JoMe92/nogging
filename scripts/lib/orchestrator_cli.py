@@ -1161,7 +1161,10 @@ def orchestrator_restart(host, supervisor_only=False, before_stop=None):
 
 
 def orchestrator_cmd(host, args):
-    if args.orchestrator_command == "run": orchestrator_run(host, args.force)
+    if args.orchestrator_command == "child":
+        import child_closeout
+        child_closeout.run(host, args)
+    elif args.orchestrator_command == "run": orchestrator_run(host, args.force)
     elif args.orchestrator_command == "model": orchestrator_model(host, args.json, args.set)
     elif args.orchestrator_command == "start": orchestrator_start(host, args.agent, args.control)
     elif args.orchestrator_command == "status": orchestrator_status(host, args.json)

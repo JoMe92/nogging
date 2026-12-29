@@ -862,6 +862,19 @@ user service keeps alive.
 **Read more.** [The always-on Orchestration Agent](running-work-in-sessions.md#the-always-on-orchestration-agent)
 and [Operating model](operating-model.md#orchestration).
 
+### orchestrator child
+
+Check one helper after recording its result. Prints `keep`, `archive` or `cleanup` and a reason.
+The parent performs and verifies the host action as described in [Short helpers](operating-model.md#short-helpers).
+
+```bash
+./scripts/nogg orchestrator child <thread-id> --host t3 --short --accepted <thread.json
+./scripts/nogg orchestrator child <name> --host session --short --accepted
+```
+
+The first form reads just the `thread` metadata object from `t3_thread_read`. The second reads
+the named specialist record and signal. Neither command changes the host or the Bead.
+
 ### orchestrator run
 
 The idempotent supervisor the systemd unit runs. `--force` reclaims a lock only

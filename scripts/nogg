@@ -14032,6 +14032,13 @@ def main():
     if worktree_cli: worktree_cli.register(sub)
     orc = sub.add_parser("orchestrator")
     orcsub = orc.add_subparsers(dest="orchestrator_command", required=True)
+    child = orcsub.add_parser("child", help="decide whether to retire one short helper")
+    child.add_argument("child", help="thread ID or managed specialist name")
+    child.add_argument("--host", choices=("t3", "session"), required=True,
+                       help="t3 reads the thread object from stdin, session reads managed state")
+    child.add_argument("--short", action="store_true", help="designated one-shot at launch")
+    child.add_argument("--accepted", action="store_true",
+                       help="result recorded, no owner intervention, open work or follow-up")
     orun = orcsub.add_parser("run")
     orun.add_argument("--force", action="store_true",
                       help="reclaim a stale orchestrator lock (verify it is stale first)")

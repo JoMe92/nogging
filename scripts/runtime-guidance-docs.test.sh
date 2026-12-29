@@ -73,6 +73,12 @@ require("templates/t3/roles/orchestrator.md", 'role: "review"', "never the Lead'
 require("docs/using-with-t3.md", 'role: "review"', "never the Lead's own chat", "pull-request review",
         "resumes the same child once, one tier up", "no `Write` rule", "not shown by a test here",
         "writes no `openspec/` and no code")
+require("templates/t3/roles/orchestrator.md", "one-shot", "`nogg orchestrator child`", "`t3_thread_organize`",
+        'action: "archive"', "record the outcome")
+require("docs/using-with-t3.md", "`t3_thread_read`", "--host t3 --short --accepted", "on the Bead",
+        "`t3_thread_organize`", "Leave the thread visible")
+require(".nogging/launch-prompts/orchestrator.md", "one-shot", "`nogg orchestrator child`", "named cleanup")
+require("docs/operating-model.md", "--host session --short --accepted", "session cleanup <name>", "Never stop")
 guide = text("docs/using-with-t3.md")
 for stale in ("integrates nothing itself", "`Read`, `Edit` and `Write` denies", "retried one tier up"):
     if stale in guide or stale in text("templates/t3/roles/orchestrator.md"):

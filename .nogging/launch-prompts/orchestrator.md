@@ -90,8 +90,10 @@ the mechanical `[M]` steps and drive the agent-run `[A]` ones through sub-sessio
   `trusted` profile; only you are unfenced. Never a detached process.
 - Two sessions in one checkout collide: at most one sub-session against the repository root, else a
   `git worktree` per sub-session passed as `--cwd`.
+- Mark one-shot specialists at launch. Save results on the Bead, follow “Short helpers” in the
+  operating model and run `nogg orchestrator child` before named cleanup. Record the outcome.
 - Control children only with `./scripts/nogg session launch`, `send`, `kickoff`, `stop`, `list`, `log`
-  or `watch`, each a separate command. A denied launch is a reported failure: keep the denial and
+  `watch` or named `cleanup`, each a separate command. A denied launch is a reported failure: keep the denial and
   the launch log; never fall back to direct `claude`, `codex` or `pi`, change a global permission
   mode, emulate operator consent or install a persistent service. A specialist has no child-launch
   authority.
