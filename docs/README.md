@@ -3,6 +3,10 @@
 Use this index to browse Nogging's documentation on GitHub. The published
 documentation site is available at <https://jome92.github.io/nogging/>.
 
+The [tagged guides](https://github.com/JoMe92/nogging/tree/v3.69.0/docs) match the pinned installer.
+On `develop`, the [T3 workflow](using-with-t3.md) and [Beads completion check](commands.md#task-done)
+are available ahead of that release.
+
 ## Start here
 
 Every route below uses the same example, a sample app that shows nothing for an
@@ -26,13 +30,14 @@ empty search, followed from request to reviewed result in
 | --- | --- |
 | [Installation](installation.md) | Install Nogging into another repository and understand what it changes |
 | [Compatibility](compatibility.md) | Supported operating systems, tools, versions, and agent integrations |
-| [Your first change](https://jome92.github.io/nogging/first-change/) | Follow one example change from plan to review, with expected output, a failure and its recovery, and permissions |
+| [Your first change](first-change.md) | Follow one example change from plan to review, with expected output, a failure and its recovery, and permissions |
 | [FAQ](faq.md) | Short answers to common questions about Nogging |
 
 ## Concepts
 
 | Guide | Covers |
 | --- | --- |
+| [Guide diagrams](guide-diagrams.md) | Setup, workflow, roles, architecture and T3 handoffs, with text versions |
 | [Vision and architecture](vision-and-architecture.md) | The problem Nogging solves and its architecture |
 | [Operating model](operating-model.md) | Roles, lifecycle, and handoffs |
 | [Worktree workflow](worktree-workflow.md) | How isolated Git worktrees keep agent changes independent |
@@ -44,12 +49,12 @@ empty search, followed from request to reviewed result in
 | Guide | Covers |
 | --- | --- |
 | [Product tour](product-tour.md) | One sample change from request to review decision, as plain text |
-| [Using Nogging with Claude Code](https://jome92.github.io/nogging/using-with-claude-code/) | Run Nogging workflows from Claude Code |
+| [Using Nogging with Claude Code](using-with-claude-code.md) | Run Nogging workflows from Claude Code |
 | [Using Nogging with Codex](using-with-codex.md) | Run Nogging workflows from OpenAI Codex |
 | [Using Nogging with Pi](using-with-pi.md) | Run Nogging workflows from Pi |
 | [Pi as the primary runtime](pi-primary.md) | Preview, enable and remove the reversible Pi-first routing preset |
 | [Pi extensions](pi-extensions.md) | Optional Pi extensions, including the `glm-usage` Z.ai quota footer |
-| [Pi as the primary runtime](pi-primary.md) | Prefer Pi for Lead and specialist work, and what that means for isolation |
+| [Nogging with T3 Code](using-with-t3.md) | Adopt worktrees, delegate to Planner and Lead chats and verify their returns |
 | [Agent capabilities by runtime](agent-capabilities.md) | What Claude Code, Codex, Pi and Antigravity each enforce, and with which mechanism, OS isolation and model providers included |
 | [Using Nogging with Antigravity](using-with-antigravity.md) | Experimental Antigravity integration |
 | [Running work in sessions](running-work-in-sessions.md) | Start, monitor, and steer supervised agent sessions |
@@ -66,7 +71,7 @@ empty search, followed from request to reviewed result in
 
 | Guide | Covers |
 | --- | --- |
-| [Troubleshooting](https://jome92.github.io/nogging/troubleshooting/) | Diagnose common installation and workflow problems |
+| [Troubleshooting](troubleshooting.md) | Diagnose common installation and workflow problems |
 | [Failure recovery](failure-recovery.md) | Recover from interrupted work and inspect project health |
 | [Usage limits](usage-limits.md) | How Nogging detects agent usage limits and reset times |
 | [Token usage](token-usage.md) | Understand token accounting across agent sessions |
@@ -75,9 +80,9 @@ empty search, followed from request to reviewed result in
 
 | Guide | Covers |
 | --- | --- |
-| [Commands](https://jome92.github.io/nogging/commands/) | Nogging command reference, including the session and worktree commands |
-| [Configuration](https://jome92.github.io/nogging/configuration/) | Configuration keys and defaults |
-| [Glossary](https://jome92.github.io/nogging/glossary/) | Terms used in Nogging documentation |
+| [Commands](commands.md) | Nogging command reference, including the session and worktree commands |
+| [Configuration](configuration.md) | Configuration keys and defaults |
+| [Glossary](glossary.md) | Terms used in Nogging documentation |
 | [Architecture](architecture.md) | Detailed contracts, boundaries, and safety gates |
 
 ## Project & maintainers

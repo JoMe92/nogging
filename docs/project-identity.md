@@ -79,9 +79,9 @@ Nogging uses these identifiers as its compatibility surface:
 | Repository-local command | `scripts/nogg` |
 | Configuration and state root | `.nogging/` |
 | Installed reference documentation | `docs/nogging/` |
-| Generated systemd units | `nogg-sync-<slug>` and `nogg-orchestrator-<slug>` |
+| Generated systemd units | `nogg-{sync,loops,nightly}-<slug>` service/timer pairs and `nogg-orchestrator-<slug>.service` |
 | Dedicated tmux socket and sessions | `nogging` and `sf-<role>-<bead>-<nonce>` |
-| Codex prompt links | `nogg-<prompt>.md` |
+| Codex prompt links | `nogging-<prompt>.md` |
 
 Consequently, a clean installation, an update from an earlier Nogging tag,
 a rollback to that tag, and removal of the installed tool payload require no

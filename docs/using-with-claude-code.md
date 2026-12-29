@@ -3,17 +3,15 @@
 This page is for anyone running the Nogging loop from **Claude Code**, the
 default agent: it covers what the installer places under `.claude/`, the slash
 commands, the code reviewer and how a Lead Agent asks it for a review, the
-authority levels and effort selection, and the Claude-only Orchestration Agent
-with Remote Control. `AGENTS.md` is the canonical instruction file for every
+authority levels and effort selection, and the Claude orchestrator with Remote Control. `AGENTS.md` is the canonical instruction file for every
 agent runtime, and the mechanical bridge (`scripts/nogg`) is the same whichever
 agent runs it, so this page covers only what is specific to Claude Code. For the
 other runtimes, see the [Codex](using-with-codex.md) and [Pi](using-with-pi.md)
 guides.
 
-Claude Code is the agent Nogging uses when you pass no `--agent` flag:
-`session launch` reads the `session_agent` key in `.nogging/config.json`, which
-defaults to `claude`. The version validated against this release is listed in
-the [compatibility matrix](compatibility.md).
+A launch first honors `--agent` and the configured role routes. Without
+either, `session_agent` defaults to `claude`. See the [compatibility matrix](compatibility.md)
+for release pins and development prerequisites.
 
 ## Prerequisites
 
@@ -32,16 +30,18 @@ In addition to the usual target-repo prerequisites (`bd`/Beads, `python3`,
 
 ## What the installer places under `.claude/`
 
-`npx github:JoMe92/nogging#v3.69.0 init` (or `update`) installs:
+The development installer places these files. The v3.69.0 release has an older roster and instruction layout.
 
 | Path | Behaviour |
 | --- | --- |
 | `.claude/commands/{plan,discovery-review,sync-now,orchestrate}.md` | The four **slash commands**, copied verbatim and tracked in the manifest. A locally modified file is preserved as `<file>.nogging-new` on `update`. |
 | `.claude/agents/code-reviewer.md` | The one **specialist**, the code reviewer, copied the same way. `update` removes an unmodified copy of the five definitions Nogging no longer ships. |
-| `.claude/settings.json` | **Merged, never replaced.** Nogging adds one `PreToolUse` hook, exactly once, and leaves every other setting and hook of yours untouched. |
+| `.claude/settings.json` | **Merged, never replaced.** Nogging merges its OpenSpec guard, SessionStart context hook and tracked deny rules while preserving unrelated settings. |
 | `templates/claude/orchestrator-permissions.example.json` | A permissions fragment for *interactive* Orchestration Agent sessions. It is never applied automatically; see [Authority levels](#authority-levels-and-effort). |
 
-The merged `.claude/settings.json` wires:
+The merged `.claude/settings.json` applies [tracked deny rules](security-model.md#the-denies-in-every-claude-chat-t3s-included) and runs two hooks.
+
+- `SessionStart` loads [the task brief](work-context.md#the-brief-arrives-by-itself).
 
 - **`pre-tool-use-openspec-guard`**, matched on `Edit|Write`. It rejects a
   write under `openspec/` unless your own planning session lock is held, and
@@ -50,7 +50,7 @@ The merged `.claude/settings.json` wires:
 A blocked Lead or specialist launch is refused by `scripts/nogg session launch`
 itself, for every agent (see [Operating model](operating-model.md)). Earlier
 releases also shipped a Claude-only `pre-tool-use-lead-launch-guard` hook that
-repeated the check; `npx nogging update` removes the unmodified hook and its
+repeated the check; `npx github:JoMe92/nogging#<tag> update` removes the unmodified hook and its
 `PreToolUse` entry and keeps a hook you changed.
 
 Nogging writes no `CLAUDE.md`. Claude Code 2.1.277 and later reads `AGENTS.md` itself, the
@@ -254,8 +254,7 @@ dropped session. The durable state (`git`, `bd`/Dolt, `openspec/` and
 `.nogging/state/`) is not Claude-specific. On the next start, before `bd
 ready`, run `./scripts/nogg recover` and resolve what it reports with the
 [failure recovery guide](failure-recovery.md). To resume one exact Claude
-conversation, pass its conversation ID: `scripts/nogg session launch --resume
-<session-id>`. Nogging never resumes "the latest" conversation.
+conversation, pass its conversation ID: `scripts/nogg session launch --resume <session-id>`. Nogging never resumes "the latest" conversation.
 
 ## Known limitations
 
@@ -273,8 +272,7 @@ conversation, pass its conversation ID: `scripts/nogg session launch --resume
   that a broad allow rule would otherwise permit, and a resumed session can
   keep auto mode instead of adopting a new default. See the
   sessions guide of the Nogging package (`docs/running-work-in-sessions.md`).
-- **The orchestrator is Claude only.** Remote Control is a Claude feature; a
-  Codex or Pi orchestrator is a recorded follow-up.
+- **Remote Control is Claude-specific.** The [Codex orchestrator](using-with-codex.md#the-codex-orchestrator) supports native control or Happier.
 - **No dedicated Claude CI job.** None is needed: the mechanical CI subset is
   agent-neutral.
 

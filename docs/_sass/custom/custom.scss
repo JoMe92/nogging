@@ -106,8 +106,8 @@ code {
   font-size: 0.875em;
 }
 
-// Header: the theme's text title becomes the wordmark, with the mark drawn
-// before it. site.logo stays unset.
+// Keep the square social card in structured data. The theme renders it in
+// the sidebar too, where the scheme-specific SVG already supplies the mark.
 
 .site-title {
   font-family: $nogging-brand-font-family;
@@ -120,6 +120,16 @@ code {
 
   @include mq(sm) {
     font-size: 1.5rem !important;
+  }
+
+  .site-logo {
+    width: auto;
+    height: auto;
+    background-image: none;
+
+    &::after {
+      content: attr(aria-label);
+    }
   }
 
   // The theme's root font size is 14px below sm and 16px above, so the

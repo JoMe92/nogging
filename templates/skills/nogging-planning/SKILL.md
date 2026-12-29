@@ -34,27 +34,27 @@ back through triage.
   (`docs/nogging/testing-policy.md`); a documentation task says `Tests: none (<reason>)`.
 - `Check:` names the affected suites or test files, never the full suite;
   `validate` and `materialize` refuse that.
-- Wire dependencies with `bd dep add <blocked> <blocker>`, never from task order.
+- Write `Depends on:` with blocking task or Bead IDs. Never infer edges from order.
 
 ## The fixed order
 
 1. `./scripts/nogg worktree plan <planning-id> <description>` from updated
    `origin/develop`, and work only there (a supervised planner gets it at launch).
-2. `./scripts/nogg plan-begin` yourself; nobody takes the lock for you.
+2. Run `./scripts/nogg plan-begin`. Add `--owner <label>` only outside T3 and Nogging sessions.
 3. Review discoveries: `./scripts/nogg discoveries`, then
    `./scripts/nogg discoveries --show <id>...`, `--ack` for those needing no change.
 4. Write the change; validate with `./scripts/nogg validate <change>` and
    `openspec validate <change> --strict --no-interactive`, never bare.
-5. Commit with `NOGGING_WRITER=planning` before `./scripts/nogg materialize <change>`,
-   so a crash never leaves Beads without a committed spec; then wire dependencies.
+5. Commit with `NOGGING_WRITER=planning` and the `Nogging-Writer: planning` trailer.
+   Then run `./scripts/nogg materialize <change>` to apply the named edges.
 6. Fast-forward the planning branch into `develop`.
 7. `./scripts/nogg plan-end` from the planning worktree: it always precedes worktree
    retirement. Last, `./scripts/nogg worktree cleanup <record>` from the canonical
    checkout; if it refuses, report the hand-off and stop, never force it.
 
 Stop, cleanup and recovery never release another session's planning lock, and a
-held lock never makes `openspec/` writable for an execution role. An active Bead
-without a task mapping is an orphan: stop and resolve it, never delete it.
+held lock never makes `openspec/` writable for an execution role. Stop if a task Bead
+points to a missing task. Never delete it. Standalone Beads need no task line.
 
 **Done**: the change is committed and valid, its Beads materialized and wired, the
 plan on `develop`, the lock released and the worktree retired or handed off.

@@ -1,7 +1,9 @@
 # Running work in supervised sessions
 
-A practical guide to `scripts/nogg session` — starting a Claude Code
-session on the delivery host, watching it, steering it, and shutting it down.
+Use `scripts/nogg session` to start, watch and steer an agent on a delivery
+host. [T3 Code threads](using-with-t3.md) have a separate lifecycle.
+The [workflow diagram](guide-diagrams.md#daily-workflow) shows the decisions
+shared by both paths.
 
 For every `nogg` subcommand see the
 [command reference](https://jome92.github.io/nogging/commands/). For the design and internals see the *Session supervision* sections of
@@ -11,8 +13,8 @@ see `failure-recovery.md`.
 ## What a supervised session is
 
 `scripts/nogg session launch` starts a **separate agent process inside a
-supervised session** on the host — Claude Code by default, or Codex with `--agent
-codex` (see *Choosing the agent*) — using a switchable session backend (`tmux` by
+supervised session** on the host. It supports Claude Code, Codex, Pi and
+experimental Antigravity. These processes use a session backend (tmux by
 default, or `herdr` with `--backend herdr` or `session_backend`; see
 `using-with-herdr.md`). On tmux, a dedicated tmux server socket (`tmux -L
 nogging`) isolates sessions from the operator's personal tmux. Compared with running
@@ -174,15 +176,14 @@ A session runs **Claude Code** by default. To run **OpenAI Codex** instead:
 ./scripts/nogg session launch --role lead --bead SPEC-xxx --agent codex
 ```
 
-With no `--agent` flag the agent is the `session_agent` key in
-`.nogging/config.json` (default `claude`), so an install only runs Codex when
-it opts in — per launch, or by setting that key. `session list` shows which
-agent each session runs in an `AGENT` column.
+With no `--agent` flag or route for this role, `session_agent` in
+`.nogging/config.json` selects the fallback (default `claude`).
+`session list` shows the chosen runtime in the `AGENT` column.
 
 **Routing.** If a role has a list in the
 [agent routing file](configuration.md#agent_routing_file), a launch without `--agent` starts the first
 entry that passes the binary, authority, backend, model and usage checks, and records
-which entry ran. When every entry is skipped the launch lists each one and exits 75.
+which entry ran. If all entries are skipped, it lists the reasons and exits 75 if usage denied any entry, otherwise 1.
 `--skip-agent <name>` (repeatable, routed launches only) skips an agent's entries for one
 launch. An explicit `--agent` is pinned to its entry, so that entry's `allow` list still holds. `session list`
 shows `route=#<n>` and `skipped=#<i>:<reason>` in the model column. A role with no list
@@ -682,18 +683,20 @@ subcommand group:
 
 ```bash
 ./scripts/nogg orchestrator status    # unit + linger state, the lock, the live session, last log lines
-./scripts/nogg orchestrator restart   # bounce service & relaunch Claude with updated prompt/settings (--supervisor-only skips session kill)
+./scripts/nogg orchestrator restart   # bounce service & relaunch the selected runtime with updated prompt/settings (--supervisor-only skips session kill)
 ./scripts/nogg orchestrator stop      # stop + disable it, end the session, release the lock
 ./scripts/nogg orchestrator run       # the supervisor itself (what the unit calls); --force reclaims a stale lock
 ```
 
 `orchestrator run` acquires `.nogging/locks/orchestrator.lock`, adopts a live
-`nogg-orchestrator-<slug>` tmux session or starts one (resuming its conversation
-with `claude --continue` when one exists), blocks until it exits, releases the
-lock and exits non-zero so `Restart=always` brings it back. `orchestrator restart`
-terminates the live orchestrator tmux session and restarts the service, causing
-the new supervisor run to start a fresh Claude session with the current launch
-prompt and configuration while resuming transcript continuity; `--supervisor-only`
+`nogg-orchestrator-<slug>` tmux session or starts the selected runtime.
+Native Claude and Codex can resume the exact verified conversation. An established
+Happier session without verified resume requires operator intervention. When
+the session ends, the supervisor releases its lock and exits non-zero so
+`Restart=always` can bring it back. A normal restart replaces the live session
+to apply the current prompt and settings.
+
+`--supervisor-only`
 restarts the supervisor unit alone without terminating the tmux session. Restart
 (including `--supervisor-only`) is refused from within the orchestrator session itself
 (e.g. when directed via Remote Control) to avoid terminating before completion, and
@@ -712,7 +715,7 @@ This table covers the session and orchestrator commands. The [full command refer
 
 | Command | Effect |
 | --- | --- |
-| `session launch --role <r> [--backend <b::tmux|herdr>] [--bead <id>] [--planning-id <id> --description <d>] [--cwd <p>] [--read-only] [--owner <o>] [--agent <claude\|codex>] [--profile <n>] [--prompt <n>] [--full-access]` | start a supervised session; no Beads change |
+| `session launch --role <r> [--backend <tmux\|herdr>] [--bead <id>] [--planning-id <id> --description <d>] [--cwd <p>] [--read-only] [--owner <o>] [--agent <claude\|codex\|pi\|agy>] [--profile <n>] [--prompt <n>] [--full-access]` | start a supervised session; no Beads change |
 | `session list` | list every session with live-reconciled state and its launch profile |
 | `session log <name> [--follow]` | print / tail the log; never attaches |
 | `session attach <name> [--read-only]` | attach the terminal; `Ctrl-b d` (tmux) or client detach (herdr) |
@@ -724,7 +727,7 @@ This table covers the session and orchestrator commands. The [full command refer
 | `session herdr-server start` | idempotently verify or start dedicated host-namespace herdr server; host-only |
 | `orchestrator run [--force]` | the always-on supervisor the systemd unit runs; `--force` reclaims a stale lock |
 | `orchestrator status [--json]` | unit enabled/active state, linger on/off, the lock holder, the selection and its exact-trust preflight, the live session with its authority label (`FULL-ACCESS` or `HOST-ACCESS (command floor retained)`) and retained-floor status, its conversation and Happier IDs, readiness, whether exact resume is verified, usage attribution, and model; `--json` prints the versioned document of `schemas/orchestrator-status/v1` |
-| `orchestrator stop` \| `orchestrator restart [--supervisor-only]` | stop-and-disable the unit (idempotent), or restart it (terminating the live session to relaunch Claude with updated prompt/settings while resuming transcript; `--supervisor-only` retains the live session) |
+| `orchestrator stop` \| `orchestrator restart [--supervisor-only]` | stop-and-disable the unit (idempotent), or restart it (terminating the live session to relaunch the selected runtime with updated prompt/settings while resuming transcript; `--supervisor-only` retains the live session) |
 
 Config keys (`.nogging/config.json`): `session_agent` (`claude` |  `codex`,
 default `claude`), `session_backend` (`tmux` | `herdr`, default `tmux`),
@@ -899,7 +902,7 @@ before touching the backend. `session sweep` reports `has-unsent-input` as `yes`
 
 ## Read-only quota inspection
 
-Run `./scripts/nogg usage --agent codex` or `--agent claude`; add `--json`
+Run `./scripts/nogg usage --agent codex`, `--agent claude`, `--agent pi` for Z.ai or `--agent agy --model <model>` for Antigravity. Add `--json`
 for normalized machine-readable observations. Short and weekly windows are
 reported separately. Missing, unsupported, malformed, future-dated, and
 already-reset observations are unknown rather than zero, as are Claude and
@@ -907,9 +910,9 @@ Antigravity observations older than 600 seconds. A Codex observation (the
 host's newest rollout quota sample) stays valid for each window until that
 window's own reset, even when older than 600 seconds; `nogg usage` marks it
 `stale (observed <age> ago)`.
-This observation command does not install capture, launch sessions, reserve
-headroom, or access authentication files. Account and model-group identities are reported as
-unknown; a source directory does not prove account or model-group identity.
+The observation command does not install capture, launch sessions or reserve
+headroom. Pi resolves its Z.ai credential through Pi. Antigravity reports
+model-group buckets. See [Usage limits](usage-limits.md).
 
 Codex observations come from `event_msg` / `token_count` metadata under
 `$CODEX_HOME/sessions` (default `~/.codex/sessions`), selected by event timestamp.
@@ -945,8 +948,7 @@ so process death releases ownership across PID namespaces. Terminal sessions
 and dead pending launchers are reconciled on the next admission or usage inspection; live backend
 sessions retain their reservation after the launcher exits.
 
-Current adapters do not identify accounts or model groups, so identity remains
-unknown in usage output. Reservations conservatively share an opaque scope
+Where the adapter cannot identify an account or model group, usage reports it as unknown. Reservations conservatively share an opaque scope
 per provider for the OS user, including across different source directories,
 rather than claiming separate account headroom. When an adapter
 provides account/group identity, those scopes are independent. The ledger
@@ -983,8 +985,7 @@ takes `lead`, `specialist`, `planning`, `orchestrator` and `loop` (the
 internal role of scheduled loop runs, gated unless listed). Unknown keys and
 out-of-range or mistyped values refuse every launch until fixed.
 
-Missing, stale, malformed or unsupported usage (Pi has no
-source yet; Antigravity, which is experimental, is read from its `agy` probe) is unknown, never zero: the launch warns and continues, or exits 75
+Missing, expired, malformed or unsupported usage is unknown, never zero: the launch warns and continues, or exits 75
 with `"on_unknown": "deny"`. A known window over the cap denies even when the
 other window is unknown. `--ignore-usage-gate` launches without admission; it
 warns and is recorded as `usage_gate.decision: "ignored"` on the session
@@ -1085,7 +1086,7 @@ This removes inherited `NOGG_*` session environment variables (such as
 `NOGG_SESSION_ROLE`, `NOGG_SESSION_NAME`, `NOGG_OPENSPEC_FENCED`, and
 `NOGG_TASK_DONE_SOCKET`) and `NOGGING_ROOT` before imports, fixtures, or child
 processes run. This ensures that direct test runs:
-- Never accidentally contact a live operator's task-done broker socket or emit ticks.
+- Keep fixtures from contacting a live session broker. Current completion checks use no socket.
 - Never inherit execution roles that cause false OpenSpec write refusals during planning tests.
 - Never inherit planning roles that grant unauthorized OpenSpec writes during guard tests.
 - Always retain unrelated environment variables, custom quota fixtures, and npm cache settings.

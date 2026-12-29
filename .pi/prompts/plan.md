@@ -21,7 +21,7 @@ lite <change>` in step 5; **Full** runs it unchanged.
 
 1. **Allocate a worktree** from the shared checkout: `scripts/nogg worktree plan <planning-id>
    <description>`; change into the path it prints and write nothing in the shared checkout.
-2. **Acquire the lock** there: `scripts/nogg plan-begin` (outside a Nogging session add `--owner <label>`).
+2. **Acquire the lock** there: `scripts/nogg plan-begin` (add `--owner <label>` only in a plain terminal outside T3 and Nogging sessions).
    It opens the OpenSpec write boundary (removes `.nogging/locks/openspec.readonly`, takes the canonical
    `.nogging/locks/planning.lock`); Pi enforces it with the `.pi/extensions/nogging-guard.ts` extension, a
    `tool_call` interceptor that checks the sentinel. If another session holds the lock, stop (*Stop rules*).
@@ -34,14 +34,14 @@ lite <change>` in step 5; **Full** runs it unchanged.
    `specs/<capability>/spec.md`). Each task is a vertical slice tagged `[~N loc]` within
    `task_sizing.bead_prod_lines` (`./scripts/nogg task-sizing`; a reason in the tag outside it), with a
    `Tests:` field naming each scenario and its size (`small`, `medium`, `large`; a documentation task says
-   `Tests: none (<reason>)`) and a `Check:` field naming affected suites or files, never the full suite
-   (`validate` and `materialize` refuse that). Describe behaviour, not code (`docs/testing-policy.md`).
+   `Tests: none (<reason>)`) and a `Check:` naming affected suites or files, never the full suite.
+   Add `Depends on:` for blockers. Describe behaviour, not code (`docs/testing-policy.md`).
 6. **Validate** with `./scripts/nogg validate <change>` and `openspec validate <change> --strict
    --no-interactive` (always name the change); resolve everything they report.
 7. **Commit as the `planning` writer**: `NOGGING_WRITER=planning git commit -m "docs(openspec): <summary>"
    -m "Nogging-Writer: planning"` (a Conventional subject, no Bead ID token).
-8. **Materialize** after the commit: `scripts/nogg materialize <change>` (idempotent, safe to re-run); then
-   `bd dep add <blocked> <blocker>` as the design names, never from task order.
+8. **Materialize** after the commit: `scripts/nogg materialize <change>` (safe to re-run).
+   It applies the `Depends on:` fields written in the plan. Never infer dependencies from task order.
 9. **Integrate:** from a clean, unclaimed checkout on `develop`, fast-forward the planning branch; never
     retire a dirty or unintegrated worktree.
 10. **Release the lock:** `./scripts/nogg plan-end` from the planning worktree, before any retirement.
@@ -53,6 +53,6 @@ lite <change>` in step 5; **Full** runs it unchanged.
 - **Lock held.** Read the canonical `.nogging/locks/planning.lock` in the main checkout, report the holder
   (`host`, `pid`, `created_at`, `session_name`), stop, and write nothing under `openspec/`. Never pass
   `--force` and never delete the lock; stopping another session never releases its lock.
-- **Orphaned Bead.** An active Bead with no task mapping stops the session; ask the Product Owner to
-  resolve it, never delete or reassign it.
+- **Orphaned Bead.** If an active task Bead points to a missing task, stop and ask the Product Owner.
+  Never delete or reassign it. Standalone Beads, epics and follow-ups need no task line.
 - **No execution work:** no implementation, no `scripts/test` as acceptance, no closing execution Beads.

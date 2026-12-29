@@ -18,12 +18,17 @@ For example, ask for a sample app's empty search results to show “No results f
 > and the [security and threat model](docs/security-model.md) before you enable
 > `--full-access` or background services.
 
+**Choose the matching guide.** The pinned installer uses [v3.69.0](https://github.com/JoMe92/nogging/tree/v3.69.0/docs).
+That release still uses the task checkbox and execution log. On `develop`, progress lives
+in Beads, and you can choose [T3 Code threads](docs/using-with-t3.md) or
+[supervised sessions](docs/running-work-in-sessions.md). See the [five illustrated guides](docs/guide-diagrams.md).
+
 ## Why Nogging?
 
 - **Problem:** several agents on one repository overwrite each other and the plan. **Solution:** one [Git worktree](docs/worktree-workflow.md) and one claimed Bead per agent.
 - **Problem:** an agent "fixes" the specification to match its code. **Solution:** only a planning session writes `openspec/`; execution roles are fenced out ([boundaries](#non-negotiable-boundaries)).
 - **Problem:** a run dies and the state is lost. **Solution:** claims, notes and worktree records persist, with [documented recovery](docs/failure-recovery.md).
-- **Problem:** "done" is a claim, not a record. **Solution:** every closed Bead carries its commits and an evidence note that sync mirrors into OpenSpec.
+- **Problem:** "done" is a claim, not a record. **Solution:** check the evidence note in Beads and the corresponding commits and test results.
 - **Problem:** an agent-written test suite grows until it takes an hour and blocks development. **Solution:** a shipped [test policy](docs/testing-policy.md) and `nogg test changed|commit|bead` with budgets, a full-suite lock and a [test report](docs/test-control.md).
 - **Problem:** you use more than one agent CLI. **Solution:** the same loop for Claude Code, Codex and Pi, with Antigravity experimental.
 
@@ -35,18 +40,19 @@ Nogging builds on OpenSpec and Beads rather than replacing them. For sourced com
 
 Try the empty-search example in a sample repository, without enabling background services. These are illustrated steps, not a pre-existing demo or test result.
 
-1. Install on a fresh machine: `curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.69.0/scripts/bootstrap | bash` ([details](#install)); choose no background services. Alternatively use the pinned `init --no-systemd` below.
+1. [Install the pinned release](#install). Use bootstrap on a fresh machine or run `init` directly with the toolchain installed. Both examples skip systemd.
+
 2. Run `./scripts/nogg doctor`; resolve missing prerequisites before proceeding ([details](#install)). Ensure the repository has a reachable `origin` with a `develop` branch before planning.
 3. In Claude Code run `/plan`, request the empty-search message and criterion above, and review and approve the plan ([details](#plan-a-change)).
 4. Run `bd ready` and `bd show <id>`; choose the task implementing and testing that criterion ([details](#launch-a-lead)).
 5. Launch `./scripts/nogg session launch --role lead --bead <id>`, then start it with `./scripts/nogg session kickoff <name>` ([details](#launch-a-lead)).
 6. Watch with `./scripts/nogg session list` and `./scripts/nogg session log <name> --follow`. If the check fails, ask the Lead to investigate; do not accept a failing result ([details](#watch-and-steer-sessions)).
-7. Review the commits and passing check evidence. Restricted Leads hand off committed work without pushing; a trusted Lead can open a PR. Decide whether to accept the result, then run `./scripts/nogg sync --now` ([details](#close-out)).
+7. Review the commits and passing check evidence. Restricted Leads hand off committed work without pushing; a trusted Lead can open a PR. Check the closed Bead, review the branch and run `./scripts/nogg sync --now` ([details](#close-out)).
 8. Triage discoveries with `/discovery-review` ([details](#close-out)).
 
 ## Install
 
-[![Quick start diagram: check the host and tools, choose an install path, verify with doctor, optionally enable background sync, then run a first change.](docs/brand/guide-quick-start.png)](docs/brand/guide-quick-start.png)
+[![Quick start diagram: check the project, choose an installer, verify the installation, agree on a test and review the first change.](docs/brand/guide-quick-start.png)](docs/brand/guide-quick-start.png)
 
 The diagram shows the order; the commands below are the pinned, copyable ones. [Full-size image](docs/brand/guide-quick-start.png) · [the same steps as text](docs/guide-diagrams.md#quick-start).
 
@@ -54,17 +60,16 @@ The diagram shows the order; the commands below are the pinned, copyable ones. [
 
 Starting from a completely fresh machine? One pinned command provisions the
 whole toolchain (Node via `nvm`, the agent CLIs, `bd`, Dolt, `git`/`tmux`/`gh`)
-and then runs `init` for you; on a terminal it offers a short wizard:
+and runs `init`. The piped command is non-interactive. To use the wizard,
+download the script first and run it from a terminal.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.69.0/scripts/bootstrap | bash
+curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.69.0/scripts/bootstrap | bash -s -- --no-systemd
 ```
 
 Always pin a tagged release in that URL, never `main`/`develop`. Add
 `--repo <path>` to target a different (or brand-new) repository and
-`--with-pi` to also install the optional Pi coding agent CLI. It is safe to
-re-run: each step checks what's already installed first and only provisions
-what's missing or out of range. See
+`--with-pi` to also install the optional Pi coding agent CLI. Review the pinned CLI versions before rerunning bootstrap. It can replace an existing version. See
 [docs/installation.md](docs/installation.md#fresh-machine-scriptsbootstrap)
 for the full flag reference.
 
@@ -88,8 +93,9 @@ a GitHub tag only.
 
 `init` copies the tool files verbatim, writes an OpenSpec scaffold only where
 one is missing, and merges the guard, `.gitignore` and `AGENTS.md`
-idempotently. It writes no `CLAUDE.md`: Claude Code reads `AGENTS.md` itself. It never touches `openspec/changes/`, `.beads/`, or
-your `package.json`.
+idempotently. The pinned release also manages `CLAUDE.md`. On `develop`,
+Claude Code reads `AGENTS.md` directly. The installer preserves existing
+OpenSpec changes and your `package.json`. It initializes Beads unless you opt out.
 
 Refresh with `npx github:JoMe92/nogging#v3.69.0 update`; remove the managed
 payload with `npx github:JoMe92/nogging#v3.69.0 remove`.
@@ -98,9 +104,14 @@ The full reference is in [docs/installation.md](docs/installation.md).
 
 ## Use it day to day
 
-[![Daily workflow diagram: agree the plan, assign work, the Lead builds and proves one Bead, review the result, mirror the evidence. You decide at four of the five stages.](docs/brand/guide-daily-workflow.png)](docs/brand/guide-daily-workflow.png)
+[![Daily workflow diagram: agree on tasks, choose a ready Bead, build on its branch, close in Beads and review before integration.](docs/brand/guide-daily-workflow.png)](docs/brand/guide-daily-workflow.png)
 
 [Full-size image](docs/brand/guide-daily-workflow.png) · [the same stages as text](docs/guide-diagrams.md#daily-workflow).
+
+**Working in T3 Code on develop?** Start with the [chat diagram](docs/guide-diagrams.md#t3-code-workflow).
+Open one orchestrator chat, send the planner and Lead separate worktree briefs,
+and enter either chat to answer a question. The parent verifies each return.
+T3 manages these chats. The launch, kickoff and signal commands below apply to supervised sessions.
 
 ### Plan a change
 
@@ -112,19 +123,22 @@ lock itself:
 
 ```bash
 ./scripts/nogg session launch --role planning --planning-id <planning-id> --description <description>
+./scripts/nogg session kickoff <name>
 ```
 
-The manual sequence is the same flow, with both ids in kebab-case:
+For a manual planner on `develop`, replace the placeholders first. Use kebab-case for the planning ID, description and terminal owner.
 
 ```bash
 ./scripts/nogg worktree plan <planning-id> <description>
 cd <printed planning worktree path>
 ./scripts/nogg plan-begin --owner <label>   # a plain terminal names its owner; a session or T3 thread needs no --owner
-# Author the OpenSpec change: stable TASK-... IDs in tasks.md, each task a vertical slice tagged [~N loc].
+# Write stable task IDs, tiers, size estimates, Tests:, Check: and any Depends on: fields.
 ./scripts/nogg validate <change-name>
-NOGGING_WRITER=planning git commit -m "docs(openspec): <summary>"  # commit as the planning writer before materialize
+openspec validate <change-name> --strict --no-interactive
+git add -- openspec/changes/<change-name>
+NOGGING_WRITER=planning git commit -m "docs(openspec): <summary>" -m "Nogging-Writer: planning"
 ./scripts/nogg materialize <change-name>
-bd dep add <blocked-id> <blocker-id>   # wire the dependencies explicitly
+# Integrate the reviewed planning branch before retiring the worktree.
 ./scripts/nogg plan-end   # from the planning worktree, as the lock's owner
 cd <main checkout>
 ./scripts/nogg worktree cleanup <record>   # last command, surviving canonical checkout
@@ -170,14 +184,17 @@ file picks the agent for a launch ([configuration](docs/configuration.md)); Pi l
 
 ### Close out
 
-The Lead commits in coherent steps, each with the `[<ID>]` token in the
-subject, tests with `nogg test changed|commit|bead` (the full suite is CI's job;
-[test policy](docs/testing-policy.md)), then `bd close <id>` and
-`./scripts/nogg task-done <id>`, and leaves the evidence note listing every
-commit on the Bead. A restricted Lead commits and hands the branch back without pushing; the operator handles delivery. A trusted Lead may push and open a pull request. Review the empty-search change and its check evidence; if the check fails, request a fix instead of accepting it. You decide whether to accept, then run `./scripts/nogg sync --now` (or rely on the
-timer, enabled with `systemctl --user enable --now nogg-sync.timer`), triage
-discoveries with `/discovery-review`, and archive the change when
-`./scripts/nogg doctor` reports it ready. Acceptance is a signed human report.
+The Lead runs `./scripts/nogg test changed` while working and `./scripts/nogg test commit`
+before each commit. Each subject contains `[<ID>]`. Record the SHAs and checks in
+the Bead note. Run `bd close <id>` followed by `./scripts/nogg task-done <id>`.
+On `develop` this checks completion without changing the plan. `./scripts/nogg sync --now`
+audits mappings and updates local health. For the older workflow, follow the
+[tagged guide](https://github.com/JoMe92/nogging/blob/v3.69.0/docs/first-change.md).
+
+A restricted Lead hands back the committed branch. A trusted Lead may push and
+open the pull request. Require independent review and green CI before merging.
+Triage findings with `/discovery-review`. The Product Owner decides when to archive
+a ready change and signs acceptance separately.
 
 ## FAQ
 
@@ -235,8 +252,8 @@ the current machine against the required tool set.
 ## Concepts
 
 OpenSpec owns approved product intent, Beads owns executable work, and Git owns
-the implementation. A deterministic sync process mirrors execution evidence
-back into OpenSpec; it never makes product decisions.
+the implementation. On `develop` the sync check reports mapping problems without
+editing OpenSpec or committing changes.
 
 ### The two phases
 
@@ -262,9 +279,10 @@ draw who talks to whom and what runs on top of what, each with a text version.
 | Authority | System | May write |
 | --- | --- | --- |
 | Intent, requirements, decomposition | OpenSpec | Product Owner / Planning Agent during a planning session |
-| Claims, dependencies, status, discoveries | Beads | Main Worker and specialists |
-| Code and tests | Git worktree | Main Worker and specialists |
-| Execution mirror | OpenSpec execution log | Nogging sync process only |
+| Task definitions and plan dependencies | Beads | Planner through `materialize` |
+| Claims, status, discoveries and evidence | Beads | Lead |
+| Implementation and tests | Git worktree | Lead on its own branch |
+| Mapping health | Local `.nogging/state/` | Sync audit |
 
 `open → done → archived` is the entire change lifecycle. Product acceptance is
 an explicit `accepted: true` record, not another workflow state: a change is not

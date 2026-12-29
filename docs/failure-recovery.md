@@ -156,7 +156,7 @@ states it in one line), then resolves what it reports with this playbook:
 | `in_progress` Bead, `resumable` | Same as `LIMBO`: it has committed work. Check what is complete, finish what is missing, then verify, note and close. Never re-implement. |
 | `in_progress` Bead, `stale`, with a diff | Decide: finish the uncommitted diff, or `git stash` it and re-claim clean. Record the decision in the Bead note. |
 | `in_progress` Bead, `stale`, no diff | Likely never started. Re-claim and work it normally. |
-| Orphan Bead | Planning session only: restore the task line, or cancel the Bead with a recorded reason (§ "Orphaned Beads and bad mirrors"). An execution agent stops and reports it. |
+| Orphan Bead | Planning session only: restore the task line, or cancel the Bead with a recorded reason (§ "Orphaned Beads and bad mappings"). An execution agent stops and reports it. |
 | Materialized-but-uncommitted change | If the `.md` files are complete: commit them (`NOGGING_WRITER=planning`), re-run `./scripts/nogg materialize <change>` (idempotent — a leftover `materialize-<change>.json` journal names what is left), continue. If a `tasks.md` write was truncated: repair it against the Beads that exist, then commit. |
 | Crashed session record | `./scripts/nogg session reap` then `./scripts/nogg session cleanup` (or `session cleanup --reap`); a still-live session is untouched. See § "A crashed or stuck supervised session". |
 | Working tree mid-merge / mid-rebase | Finish or abort the operation before resuming; the sync timer skips while it is in progress. |
@@ -181,11 +181,10 @@ with the last partial timestamp, processed/skipped changes, and current
 per-change Bead IDs, reasons, first-seen and last-seen times. `doctor` names
 both last complete and last partial passes and the age of each active scope.
 The separate `last-success.json` changes only after a complete pass. Partial
-passes do not schedule a repository-wide retry or repeat completed mirror
-writes: rerunning is idempotent. After manual repair, rerun sync; only resolved
+passes do not schedule a repository-wide retry. Rerunning the audit is safe. After manual repair, rerun sync; only resolved
 scopes clear, while the last partial pass remains as historical evidence.
 Preserve a malformed health file and repair it before retrying: sync refuses
-to overwrite unreadable durable health or mirror new evidence through it.
+to overwrite unreadable durable health.
 
 A failed sync writes `.nogging/state/sync-failure.json` and appends the same
 data to `.nogging/state/sync-failures.jsonl` (a retained history). `doctor`
@@ -205,33 +204,32 @@ count, and `next_retry_after`.
   disagreement in Beads or `openspec/` (a planning session for the latter),
   then rerun `./scripts/nogg sync`.
 
-A successful sync deletes the active record; the JSONL history stays. Sync is
-idempotent — closed-Bead mirroring is gated by the per-closure event key and
-the checkbox rewrite only flips `- [ ]` to `- [x]` — so a retry is always safe.
-Do not edit the execution log or its event keys by hand.
+A successful audit deletes the active failure record and keeps the JSONL
+history. The audit never rewrites task rows or creates execution-log entries.
+Use `bd show <id>` for the status and evidence of a closed task.
 
 For a stale planning lock, confirm its process is gone and run
 `./scripts/nogg plan-end --force`.
 
 ## The sync keeps skipping
 
-The timer-driven `sync` refuses to mirror when the repository is not a safe
-place to commit, and a skip is a no-op — no failure record, so `sync-failure.json`
-stays empty. If closed Beads are not being mirrored, run
-`./scripts/nogg doctor`: a `NOTE  last sync skipped: <reason> (<age>)` line
+The timer can skip an audit. A skip leaves `sync-failure.json` alone.
+Check the latest reason with the following command.
+
+The `./scripts/nogg doctor` output includes `NOTE  last sync skipped: <reason> (<age>)`. This
 names why the most recent tick skipped. The reasons and their fixes:
 
 - **`on protected branch <b>`** — `HEAD` is on `main` or `develop`. Move to a
   change branch (the operating model: one branch per change) and the next tick
-  mirrors normally, or run `./scripts/nogg sync --now` for a deliberate
+  runs normally, or run `./scripts/nogg sync --now` for a deliberate
   one-off catch-up on that branch. To change the policy, edit
   `sync_protected_branches` in `.nogging/config.json` (an operator who really
   does day-to-day work on `develop` can set it to `["main"]`).
 - **`planning session active`** — a planning session holds `planning.lock`.
-  This is deliberate; the mirror resumes after `plan-end`. If the lock is stale,
+  This is deliberate; the audit resumes after `plan-end`. If the lock is stale,
   `./scripts/nogg plan-end --force`.
 - **`<op> in progress`** (merge / rebase / cherry-pick / bisect) — finish or
-  abort the operation; the next tick then mirrors. `sync --now` also refuses
+  abort the operation; the next audit can then run. `sync --now` also refuses
   this one.
 - **`detached HEAD`** — check out a branch.
 
@@ -406,8 +404,7 @@ too. A specialist launched for the Bead is not a second Lead and is not refused.
   or failed record never blocks.
 - **`multi_machine` is on and the Bead is assigned to a session this host has no record of.** That
   session may be live on another machine, so the launch is refused naming the assignee. Stop it
-  there; if it has already ended, clear or change the Bead's assignee (`bd update <id> --assignee
-  <name>`) before launching here. An assignee that is not shaped like a session name (`sf-…`,
+  there; if it has already ended, clear or change the Bead's assignee (`bd update <id> --assignee <name>`) before launching here. An assignee that is not shaped like a session name (`sf-…`,
   `nogg-…`) is a person and does not block.
 
 The refusal reads only the session records and the Bead; Beads stays the store of ownership. The
@@ -532,62 +529,36 @@ The orchestrator lock and identity are strictly canonical:
   worktree is ignored and never read as the true lock. `recover` and `doctor` report it
   as an advisory NOTE with its path.
 
-## `task-done` asking for a relaunch
+## A completion check fails
 
-When running `./scripts/nogg task-done <bead-id>` inside a sandboxed session whose
-host-side broker predates checkout-aware requests:
+After `bd close <id>`, run `./scripts/nogg task-done <id>`. On `develop` this
+reads the Bead and the task mapping. It sends no broker request, stages nothing
+and makes no commit. The box in a live `tasks.md` stays empty.
 
-- **Symptom:** `task-done` fails and prints:
-  ```text
-  task-done: this session's sandbox broker predates checkout-aware ticks; relaunch the session and run task-done again; nothing was ticked
-  ```
-- **Cause:** To ensure checkbox ticks land in the exact implementation worktree
-  where the Bead was executed, `task-done` transmits `{"bead_id", "checkout"}` to
-  `NOGG_TASK_DONE_SOCKET`. An older broker daemon rejects requests containing the
-  checkout field with `only one closed Bead identifier`.
-- **Behavior:** The client sends exactly one request. Upon receiving the pre-update
-  refusal, it exits non-zero without retrying (a retry omitting `checkout` would
-  erroneously tick the launch checkout) and never falls back to a local tick
-  (because `openspec/` is read-only inside the execution sandbox).
-- **Recovery:** Relaunch the supervised session under the updated host-side broker,
-  then re-run `task-done <bead-id>`. Alternatively, the tick will be mirrored
-  automatically by the sync timer or an unsandboxed sync run once the Bead is closed.
+1. Check `bd show <id>`. If the Bead is open, verify the result and evidence
+   before closing it. Restore tracker access if the read failed.
+2. Run `./scripts/nogg audit` for an ambiguous task, conflicting labels or
+   a missing live mapping. Give plan corrections to the planner as a discovery.
+3. For `needs-spec`, follow the [fast-lane limits](operating-model.md#when-a-fast-lane-bead-outgrows-its-limits).
+   Rerun the check after resolving the cause.
 
 ## The commit hook refuses a planning or sync writer
 
-- **Symptom:** a commit fails with `writer-check: refused: the planning writer
-  <reason>` (or `the sync writer <reason>`), then `Nogging: only planning or
-  sync commits may modify openspec/.`
-- **Cause:** `NOGGING_WRITER` is only a claim. For `planning` the hook found an
-  execution role, the read-only sentinel, no fresh readable planning lock, a
-  lock opened for another checkout or another host, or a supervised lock this
-  session does not own; for `sync` no running `nogg sync` of this checkout
-  recorded the staged evidence, or more than that evidence is staged.
-- **Recovery:** nothing was committed and the index is untouched. A planner
-  commits from the checkout where it ran `plan-begin`, as the lock's owner
-  (its session, its T3 thread, or the terminal that named itself with
-  `--owner`); for `holds a planning lock that names no checkout` (a lock from
-  before this check) run `plan-end`, then `plan-begin` in the planning
-  worktree. For a sync refusal, unstage what sync did not generate
-  (`git restore --staged <path>`) and let the next sync run commit; never make
-  a sync commit by hand. Never skip the hook. A local hook cannot prove who
-  held a lock when an old commit was made, so CI keeps checking only the
-  `Nogging-Writer:` trailer.
+Check the checkout, role and lock owner with `./scripts/nogg recover`.
+Only the planner holding a fresh lock for this worktree can commit plan edits.
+The initial install exemption covers only new scaffold files in a repository
+with no OpenSpec history. The sync writer is retired. A trailer alone cannot
+authorize an edit.
 
 ## The commit hook refuses the task-done tick
 
-- **Symptom:** the last commit fails with `task-tick-check: refused: <reason>`
-  followed by `Nogging: only planning or sync commits may modify openspec/.`
-- **Cause:** the staged `openspec/` change is not exactly the checkbox
-  `task-done` recorded for this checkout, Bead and HEAD: another plan file is
-  staged, the row or mode was edited, HEAD moved, the Bead was reopened, or
-  the session broker predates verified ticks.
-- **Recovery:** nothing was committed and the index is untouched. Unstage any
-  other `openspec/` path (`git restore --staged <path>`), then run
-  `./scripts/nogg task-done <bead-id>` again: it re-verifies an unchanged
-  pending tick against the new HEAD. If the plan text itself is wrong, record
-  a discovery and leave the plan to a planning session. Never set
-  `NOGGING_WRITER` or skip the hook.
+A previous installation may have left a staged checkbox. An old hook can
+report `task-tick-check: refused:`. The current hook reports that task status
+lives in Beads. Inspect `git diff --cached -- openspec/`, then unstage the
+named path with `git restore --staged -- <path>`. This preserves the working
+copy. Keep plan changes out of the Lead commit and ask the planner to review
+any substantive edit. Never set `NOGGING_WRITER` or skip the hook to get past
+a refusal. A later sync cannot commit the tick for you.
 
 ## A scheduled loop stopped running
 
@@ -752,11 +723,10 @@ manages shared quota headroom across repositories.
 Direct test scripts (`scripts/**/*.test.sh`) source `scripts/lib/test-env.sh` to
 strip `NOGG_*` and `NOGGING_ROOT` from the calling environment.
 
-- **Preventing task-done broker contamination:** In a supervised session,
-  `NOGG_TASK_DONE_SOCKET` points to the active session's task broker. By clearing
-  this variable before tests run, test fixtures (such as those in `nogg.test.sh`)
-  are prevented from accidentally connecting to the live broker and ticking real
-  tasks.
+- **Isolate the broker.** Clearing `NOGG_TASK_DONE_SOCKET` prevents a test
+  fixture from contacting a live session’s broker. Current completion checks
+  do not need that socket.
+
 - **Named setup failures:** Direct planning setup steps (such as `plan-begin`
   fixtures in `scripts/nogg.test.sh`) report named failures (`FAIL - <scenario>: plan-begin setup failed`)
   and print captured error output rather than silently aborting or ignoring errors
@@ -830,8 +800,7 @@ release, on the host: launch a fenced Lead (`session launch`) on a throwaway
 implementation worktree, push an upstream commit that ticks a `tasks.md`
 checkbox, and from the Lead's shell confirm that `git rebase origin/develop` is
 refused by the hook, that `./scripts/nogg worktree rebase` succeeds through the
-broker with the Lead identity kept, and that `./scripts/nogg worktree repair
-<record>` on a clean tree reports `clean`.
+broker with the Lead identity kept, and that `./scripts/nogg worktree repair <record>` on a clean tree reports `clean`.
 
 ## `openspec/` stuck read-only or stuck writable
 
@@ -892,7 +861,7 @@ bd dep add <mapped-bead-id> <followup-bead-id> --type blocks
 An open or blocked follow-up without that edge does not prevent completion of
 the mapped change. Nonblocking traceability edges do not substitute for
 `blocks`. A missing or unreadable blocking prerequisite prevents completion.
-Follow-ups are never mirrored to an invented task or execution-log entry.
+A follow-up has no task row. It affects readiness only through a blocking edge.
 
 For a malformed mapping, first inspect the named Bead, its notes/commit
 history, the approved task definition and every other Bead with the same task
@@ -908,15 +877,13 @@ Run `./scripts/nogg audit` again, then `./scripts/nogg materialize <change>`
 for any missing approved work and `./scripts/nogg sync --now` to reconcile.
 Audit remains nonzero while any defect exists. A scoped defect allows unrelated
 valid changes to proceed with degraded exit `3`; duplicate global task IDs,
-ambiguous tracker identities or unreadable tracker state refuse every mirror
-write. See the partial-pass health section above to confirm repaired scopes
+ambiguous tracker identities or unreadable tracker state stop the entire audit. See the partial-pass health section above to confirm repaired scopes
 have cleared without losing historical diagnostics.
 
-## Orphaned Beads and bad mirrors
+## Orphaned Beads and bad mappings
 
 If an active Bead is orphaned, the planner must either restore/relink its task
-or cancel the Bead with a recorded reason. Never delete a closed Bead. Roll back
-an incorrect execution-log update with a normal Git revert and then rerun sync.
+or cancel the Bead with a recorded reason. Never delete a closed Bead. After repair, run `./scripts/nogg audit` and check the mapping again. Historical execution logs do not determine live status.
 
 A closed Bead whose change has been **archived** is not orphaned. `openspec
 archive <name>` moves the change to `openspec/changes/archive/YYYY-MM-DD-<name>/`,

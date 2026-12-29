@@ -5,6 +5,13 @@ install, the one-line bootstrap for a fresh machine, what `init` writes, and how
 to update, roll back and remove the payload. When the install is done, continue
 with [Your first change](first-change.md).
 
+**Select the right instructions.** The copyable installer commands here pin
+[v3.69.0](https://github.com/JoMe92/nogging/blob/v3.69.0/docs/installation.md).
+Use that tag’s guide for its payload and first commits. The file inventory,
+T3 setup, single instruction file, initial scaffold exemption and Console retirement
+below describe `develop` ahead of the next release. Reinstalling v3.69.0 does
+not add those changes.
+
 Nogging ships as a small Node CLI. Run it from the root of the git repository
 you want to adopt the operating model. The target repository needs a `develop`
 branch and an `origin` remote: worktrees are allocated from a freshly fetched
@@ -28,7 +35,7 @@ provisions the whole stack — pinned to the versions in the
 [compatibility matrix](compatibility.md) — and then runs `init` for you:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.69.0/scripts/bootstrap | bash
+curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.69.0/scripts/bootstrap | bash -s -- --no-systemd
 ```
 
 Always pin a tagged release in that URL, never `main`/`develop`, for the same
@@ -102,9 +109,9 @@ Flags:
 - `--repo <path>` — target repository to initialize Nogging into (default:
   the current directory). Created and `git init`-ed first if it doesn't
   exist yet.
-- `--with-pi` — also install the optional Pi coding agent CLI (pinned
-  version), after first raising the Node floor to satisfy Pi's stricter
-  `>= 22.19` requirement. Not installed by default.
+- `--with-pi` — install the optional Pi CLI. Check `node --version` yourself.
+  Pi requires 22.19 or newer and bootstrap only checks the major version.
+
 - `--no-beads`, `--no-hooks`, `--no-systemd` — forwarded straight to `init`
   (see below); every flag works identically whether typed directly or chosen
   through the wizard's checklist.
@@ -112,11 +119,10 @@ Flags:
   fully-automated flow, regardless of what stdin/stdout detection would
   otherwise choose.
 
-**Idempotent.** Re-running the script checks each tool's installed version
-against the pin first and only installs or upgrades what's missing or out of
-range, leaving anything already satisfying the baseline alone. This makes it
-safe to run again after a partial failure, or periodically to confirm a
-machine still matches the baseline.
+**Check existing tools first.** Bootstrap compares npm CLIs to exact pins and
+can replace a newer installed version. Its OpenSpec 1.11.0, Claude Code 2.1.260
+and optional Pi 0.85.0 pins differ from the versions used for current development.
+Review the [compatibility matrix](compatibility.md) before choosing this path.
 
 Already have the whole toolchain? Skip straight to the `npx ... init`
 command above.
@@ -126,11 +132,12 @@ command above.
 | Class | Paths | Behaviour |
 | --- | --- | --- |
 | Tool files | `scripts/nogg`, `scripts/session-launch`, `scripts/session-log-writer`, `scripts/install-hooks`, `scripts/test`, shipped `scripts/*.test.sh`, `scripts/hooks/*`, `.agents/skills/planning-interview/` and the Antigravity skills, the Nogging skills under `.claude/skills/` and `.agents/skills/` (see [Instructions and skills](#instructions-and-skills-in-every-ceremonymode)) | copied verbatim; tracked in `.nogging/installed-manifest.json`; unmodified files update cleanly, locally modified files preserved as `<file>.nogging-new` (or overwritten to `<file>.orig` with `--force`); runtime helpers installed executable |
-| Reference docs | `docs/nogging/{operating-model,architecture,compatibility,failure-recovery,security-model,using-with-codex,using-with-pi,using-with-antigravity,using-with-herdr,worktree-workflow,model-selection,token-usage}.md` (twelve pages) | copied verbatim; tracked in manifest; locally modified files preserved as `<file>.nogging-new` |
+| Reference docs | `docs/nogging/`, including the operating model, architecture, recovery, security, runtime and T3 guides, tests and usage | 22 distinct reference pages listed in the [installer manifest](https://github.com/JoMe92/nogging/blob/develop/bin/lib/manifest.js). Updates preserve modified copies. |
+| T3 Code | `t3.json` and `.nogging/templates/t3/{roles,schedules}/` | Merge the worktree setup entry and install role and schedule templates. Follow [T3 setup](using-with-t3.md) to import it. |
 | Scaffold | `openspec/config.yaml`, `openspec/project.md`, `.nogging/config.json` | written **only when absent** — never overwritten |
 | Merged | `.claude/settings.json`, `.gitignore`, `AGENTS.md`, `.codex/hooks.json`, and a `CLAUDE.md` you keep (never created; see [No `CLAUDE.md`](#no-claudemd-claude-code-reads-agentsmd)) | edited idempotently; your other content is preserved (a `bd`-written `.codex/hooks.json` is never clobbered). `.claude/settings.json` gets the `PreToolUse` OpenSpec guard and the `SessionStart` entry that runs `nogg bead context --hook claude`; `.codex/hooks.json` gets the `SessionStart` entry that runs `nogg bead context --hook codex`, and is created when `bd init` did not write it. Each entry is added once, and one you already have is kept as it is (see [the work context](work-context.md#the-brief-arrives-by-itself)) |
 | Codex payload | `.codex/rules/nogging.rules`, `.codex/prompts/{plan,discovery-review,sync-now,orchestrate}.md`, and for the Codex orchestrator `.nogging/launch-profiles/orchestrator.codex.toml` with the shared persona `.nogging/launch-prompts/orchestrator.md` | copied verbatim; tracked in manifest; locally modified files preserved as `<file>.nogging-new` (or overwritten with `--force`); only relevant if you run the loop from Codex — see [`docs/using-with-codex.md`](using-with-codex.md) |
-| Pi payload | `.pi/prompts/{plan,discovery-review,sync-now}.md`, `.pi/extensions/nogging-guard.ts`, `.pi/extensions/nogging-lifecycle.ts`, `.pi/extensions/nogging-context.ts` | copied verbatim; tracked in manifest; locally modified files preserved as `<file>.nogging-new` (or overwritten with `--force`); only relevant if you run the loop from Pi — see [`docs/using-with-pi.md`](using-with-pi.md) |
+| Pi payload | `.pi/prompts/{plan,discovery-review,sync-now}.md`, `.pi/extensions/` (guard, lifecycle, context, Beads and specialists), `.pi/nogging/` | copied verbatim; tracked in manifest; locally modified files preserved as `<file>.nogging-new` (or overwritten with `--force`); only relevant if you run the loop from Pi — see [`docs/using-with-pi.md`](using-with-pi.md) |
 | Antigravity payload (experimental) | `.agents/skills/nogging-{plan,discovery-review,sync-now}/`, the `nogging-guard` and `nogging-observability` groups in `.agents/hooks.json`, `scripts/hooks/agy-guard` | skills and guard copied verbatim and tracked in manifest; `.agents/hooks.json` is merged by named group, so your other hooks are kept; only relevant if you run the loop from Antigravity — see [`docs/using-with-antigravity.md`](using-with-antigravity.md) |
 | Rendered | `systemd/nogg-sync-<slug>.service` and `.timer`, `systemd/nogg-orchestrator-<slug>.service`, `systemd/nogg-loops-<slug>.service` and `.timer`, `systemd/nogg-nightly-<slug>.service` and `.timer` | generated with this repo's absolute path; `<slug>` is the sanitized repo directory name |
 
@@ -144,8 +151,9 @@ repository `scripts/test` skips every `*.test.sh` file the manifest records and
 runs only your own `scripts/**/*.test.sh`; `NOGG_SELFTEST=1 scripts/test` runs
 the shipped self-tests as well.
 
-Never touched: `openspec/changes/**`, `.beads/**`,
-`.nogging/{state,locks,reports}`, your `README.md`, your `package.json`.
+Your OpenSpec changes, README and `package.json` remain yours. By default
+`bd init` initializes the tracker. If Beads owns the hooks directory the
+installer can compose hooks there. Review those files before committing.
 
 ### OpenSpec history check in CI
 
@@ -157,8 +165,7 @@ protection. It fetches the current base branch and checks non-merge commits
 against it; run it locally with `scripts/check-openspec-writes <base>`. A PR can
 edit the workflow or checker it runs: require review of workflow changes and
 `scripts/check-openspec-writes` changes (including its dependencies), because a
-required check alone does not prevent weakening the check. Planning or sync
-writer trailers and a single Bead-tagged task tick are accepted. A trailer can be
+required check alone does not prevent weakening the check. The history check recognizes planning and initial install commits and older sync trailers and task ticks. Current execution commits must leave the plan alone. A trailer can be
 typed by anyone: this is a review backstop, not proof of authority. See the
 [security model](security-model.md#openspec-history-backstop).
 
@@ -190,7 +197,7 @@ with the rest of the payload.
 - `--no-beads` — Skip initializing the Beads issue tracker; use this only when
   the tracker is intentionally provisioned separately
 - `--no-hooks` — Skip installing the git hooks
-- `--no-systemd` — Skip rendering the systemd sync unit
+- `--no-systemd` — Skip rendering the systemd units
 - `--verbose` — List every file under its class (default: counts only)
 - `-v`, `--version` — Print the Nogging package version
 - `-h`, `--help` — Show this help
@@ -438,7 +445,7 @@ Installing the Codex orchestrator's trust is your step, not the installer's
 
 ### Upgrading from 3.x: the Console is retired
 
-Nogging 4.0 has no Console and no dashboard, and no `nogg console` or `nogg dashboard` command
+The development branch for 4.0 has no Console or dashboard, and no `nogg console` or `nogg dashboard` command
 to stop them. `update` and `remove` therefore retire an installed `nogg-console-<slug>.service`
 or `nogg-dashboard-<slug>.service` of this checkout themselves:
 
@@ -597,7 +604,7 @@ artifacts. Linux is the supported host.
 
 Optional, reported by the preflight as `optional:` or `WARN`:
 
-- **tmux** (or herdr) — needed for supervised sessions and the orchestrator.
+- **tmux** for supervised sessions and the session orchestrator. Experimental herdr can host workers. T3 threads need neither backend.
 - **systemd** user services — install with `--no-systemd` otherwise.
 - An agent CLI. For the **Claude Code path**: the `claude` CLI and
   authentication. For the **Codex agent path only**: the `codex` CLI and a

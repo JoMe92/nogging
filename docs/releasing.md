@@ -9,7 +9,7 @@ a release candidate or a final release.
 
 | Need | Why | Check |
 | --- | --- | --- |
-| `node` >= 18, `npm` | `npm pack`/`npm sbom`, the CLI itself | `node --version`, `npm --version` |
+| `node` >= 22, `npm` | `npm pack`/`npm sbom`, the CLI itself | `node --version`, `npm --version` |
 | `git` | tagging, `scripts/release-check` | `git --version` |
 | A clean, up-to-date `develop` | the release commit sits on top of it | `git status`, `git fetch` |
 
@@ -35,7 +35,9 @@ a release candidate or a final release.
    missed across three prior releases before `v2.0.1`, leaving the documented
    quick start pointed at a stale tag — don't skip it. Run
    `scripts/release-pins.test.sh`: it reads the version from `package.json` and
-   proves the bump is complete.
+   checks the install pins. Also review release-specific links, the
+   `develop` notes in the guides and the [diagram sources](https://github.com/JoMe92/nogging/tree/develop/maintainers/diagrams).
+   Remove development labels only for behavior that the new tag ships.
 
 5. **Commit** the version bump, changelog, and pin update as
    `chore(release): prepare vX.Y.Z [<Bead ID>]`.
@@ -54,7 +56,7 @@ a release candidate or a final release.
    once the version bump itself is committed.
 
 7. **Verify the documentation site before the tag.** The site builds from
-   `main:/docs`, so what you tag is what goes live. Run the offline site suite
+   `main:/docs`. Publishing a tag alone does not deploy Pages. Run the offline site suite
    and the full site build (Docker and network):
 
    ```bash
@@ -64,7 +66,7 @@ a release candidate or a final release.
 
    The build checks every internal link and anchor in the rendered HTML and
    must report none broken. Optionally add `--screenshots <dir>` for the
-   landing page, a guide, the troubleshooting page and the 404 page at both
+   landing page, diagrams, T3 and session guides, troubleshooting and 404 at both
    widths and in both colour schemes, plus the axe accessibility scan, which
    must report no serious or critical finding.
 

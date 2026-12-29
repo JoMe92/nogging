@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
-# The published docs keep two contracts (test-slimming Decision 7): the privacy
-# block (no private addresses, no owner surname, no real tracking IDs outside
-# the maintainer pages) and the consumer-copied link check (a page copied into a
-# consumer repository links only inside docs/, and every local link resolves).
-# Site cosmetics (theme, colours, descriptions, landing copy) are not tested.
+# Guard privacy in published guides and local links in the installed reference.
+# Consumer pages must resolve all their local links within the shipped docs.
+# Guard rendering regressions, install commands and the editable guide images too.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 python3 - "$root" <<'PY'
 import hashlib
+import json
 from pathlib import Path
 import re
 import sys
@@ -51,6 +50,12 @@ owner_surname_digest = "d6627d040cd79d6f6843ef39994bd931c9bf0e4d925db3e629b4f532
 link_re = re.compile(r"(?<!!)\[([^\]]+)\]\(([^)\s]+)(?:\s+[^)]*)?\)")
 for rel, page in published:
     text = page.read_text()
+    # Kramdown treats a placeholder starting a continuation line as a raw HTML block.
+    # Headings and links in the rest of the page can then disappear without a build error.
+    require(not re.search(r"(?m)^ {0,3}<[a-zA-Z][\w-]*>[^\n]*`", text),
+            f"keep inline command placeholders off the start of a line in {rel}")
+    require(not re.search(r"\[[^\[\]\n]+\n[^\[\]\n]+\]\([^)]*\.md(?:#|\))", text),
+            f"keep relative Markdown link labels on one line in {rel}")
     if rel not in maintainer_pages:
         for found in real_id.findall(text):
             require(found in placeholder_ids, f"real tracking ID {found} in published page {rel}")
@@ -81,7 +86,15 @@ for rel, page in published:
         elif target_path.suffix:
             require(target_path.exists(), f"published link from {rel} points to missing asset: {target}")
 
-# The four guide diagrams (maintainers/diagrams/README.md): the owner-supplied originals stay
+# A pin can be correct while flags differ between the three copyable examples.
+install = (docs / "_data/install.yml").read_text()
+for key in ("bootstrap", "init"):
+    command = re.search(rf"^{key}: (.+)$", install, re.M)
+    for page in (root / "README.md", docs / "installation.md"):
+        require(command and command[1] in page.read_text().splitlines(),
+                f"{page.name} must show the exact {key} command from install.yml")
+
+# The guide diagrams (maintainers/diagrams/README.md): the owner-supplied originals stay
 # byte for byte, every editable source has its rendered asset at 2x, current surfaces point at the
 # corrected assets only and every image and full-size target exists.
 original_digests = {
@@ -94,7 +107,16 @@ for name, digest in original_digests.items():
     original = docs / "brand" / name
     require(original.exists() and hashlib.sha256(original.read_bytes()).hexdigest() == digest,
             f"original diagram docs/brand/{name} was changed or removed")
-diagram_names = ["quick-start", "daily-workflow", "communication-model", "tool-map"]
+diagram_names = ["quick-start", "daily-workflow", "communication-model", "tool-map", "t3-workflow"]
+sources = root / "maintainers/diagrams"
+manifest = json.loads((sources / "rendered.json").read_text())
+expected = {sources / "render.mjs", *(docs / "assets/fonts").glob("poppins-latin-*-normal.woff2"),
+            *sources.glob("*.svg"), *(docs / "brand").glob("guide-*.png")}
+require(set(diagram_names) == {s.stem for s in sources.glob("*.svg")}, "register all guide diagrams")
+require(set(manifest) == {str(p.relative_to(root)) for p in expected}, "render manifest is incomplete")
+for path in expected:
+    require(hashlib.sha256(path.read_bytes()).hexdigest() == manifest.get(str(path.relative_to(root))),
+            f"{path.name} changed: run node maintainers/diagrams/render.mjs")
 diagram_size = {}
 for name in diagram_names:
     source = root / "maintainers" / "diagrams" / f"{name}.svg"

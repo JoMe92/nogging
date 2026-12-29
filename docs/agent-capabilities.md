@@ -77,7 +77,7 @@ container of their own.
 | In-process specialists | Yes: the Task tool over `.claude/agents/` | No; inline, or a separate session | Yes: the `specialist` tool runs bounded child Pi processes; the guard keeps them out of commits and Beads changes | No; a separate session |
 | Specialist as a separate session | Not needed | `session launch --role specialist:<type>` | `session launch --role specialist:<type>`, with the roster text | `session launch --role specialist:<type>` |
 | Planning session | Yes | Yes, with an explicit profile | Yes | Yes, with an explicit profile |
-| Orchestration Agent | Yes, the only runtime today | No | No | No |
+| Session orchestrator | Native control, optional Remote Control | Native control or Happier, command floor retained | No | No |
 
 ## Models and usage
 

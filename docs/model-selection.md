@@ -168,8 +168,7 @@ exception, used only on Product Owner instruction, not routine use.
 - **Pi** receives the tier's provider, model and thinking level as separate
   arguments: `--provider zai --model glm-5.3 --thinking high`. The level travels
   as the wrapper's `--thinking`; a helper lacking the `pi-thinking` capability
-  refuses the launch with an update remedy. An explicit `--model
-  <provider>/<model>` sets both and reaches Pi as `--provider` and `--model`;
+  refuses the launch with an update remedy. An explicit `--model <provider>/<model>` sets both and reaches Pi as `--provider` and `--model`;
   a bare explicit `--model`, or a routing entry's own model without a
   `provider`, keeps the profile's provider. The record stores
   `requested_provider` beside `requested_model`, with
@@ -234,8 +233,7 @@ A launch without `--agent` is routed by the
 [agent routing file](https://github.com/JoMe92/nogging/blob/develop/docs/configuration.md#agent_routing_file): the first entry
 that passes the binary, authority, backend, model and usage checks runs, and
 the launch prints one `routing=` line that names the entry and each skipped
-one. Preview it without launching: `scripts/nogg route --role <role> --bead
-<id> --tier <tier>`. Pass `--agent` only on Product Owner instruction, for an
+one. Preview it without launching: `scripts/nogg route --role <role> --bead <id> --tier <tier>`. Pass `--agent` only on Product Owner instruction, for an
 exact `--resume`, or to use an allow-listed alternative model whose `note`
 condition holds, together with `--tier`, `--model` and `--effort` so
 attribution is preserved. After a provider runtime limit, relaunch at the same

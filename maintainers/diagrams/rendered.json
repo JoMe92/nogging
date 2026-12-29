@@ -1,0 +1,17 @@
+{
+  "maintainers/diagrams/render.mjs": "f91f74bc1835140840064f0523f1bf48c4f31511eaf2f3bfa24b34a5f05743e7",
+  "docs/assets/fonts/poppins-latin-400-normal.woff2": "7d93459d86585bfcdbb7e0376056226adb25821ee54b96236fe2123e9560929f",
+  "docs/assets/fonts/poppins-latin-500-normal.woff2": "cd36de204aca2d5fa263a731f7c20009b5e3d754ba1f1e03c33e93a48f3e7446",
+  "docs/assets/fonts/poppins-latin-600-normal.woff2": "f4e80d9dfd374d02989b87a27b5ed4cb78fbb177c27f1478e9a8b0afb7513149",
+  "docs/assets/fonts/poppins-latin-700-normal.woff2": "9338e65fc077355c7a87ae0d64cc101e23b9bf8ad78ae65f0f319c857311b526",
+  "maintainers/diagrams/communication-model.svg": "b009a3d1e48d7e20f904c1fb7c4c5ffb76c0a270ec932fffb22d7f1e58d150d7",
+  "docs/brand/guide-communication-model.png": "404bf08a90bb0c89edeffe2e14f00bba206d453000625cd1a2af1cbf5b79db62",
+  "maintainers/diagrams/daily-workflow.svg": "189a0ef478966ff338da2f2c657f6fc4605c7b1b652fa515a64f2803388e0e43",
+  "docs/brand/guide-daily-workflow.png": "2b6ffc98e82c6f02ecc39c9897ae0105b5451d502f4195ad6b37a9ad6be1f314",
+  "maintainers/diagrams/quick-start.svg": "d5628778b6becc4c68dca091b94ed3b17b275e59b33fee9810e2bdda255577e1",
+  "docs/brand/guide-quick-start.png": "7dfcfa3de7e8d718f5f3c4132f013111c7cf2e34b15f6b9c8f5a1d416588715b",
+  "maintainers/diagrams/t3-workflow.svg": "910e65db4c3d7605b820d26f18a1577bd2455237f5752469fb3476e1dc7ba7e2",
+  "docs/brand/guide-t3-workflow.png": "05971ab2140d5b645bb9fd345643acbd67db1adf039a9d67e6ecc47332ea4492",
+  "maintainers/diagrams/tool-map.svg": "6905c180fad4ab2d5f933bc64e44c5ab037f706da2ed8f6e05af193296f9951d",
+  "docs/brand/guide-tool-map.png": "3dc13ee7d75b8ab566046d03d77e97b94a9dbd265e8eb16d99cca2ab03b4ba1f"
+}

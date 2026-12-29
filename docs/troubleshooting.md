@@ -110,13 +110,12 @@ and [usage limits](usage-limits.md).
 
 ## Sync is skipped or failing
 
-**Symptom.** Closed Beads are not mirrored into `tasks.md`; `doctor` shows a
-skip note, a partial pass, or a `sync-failure.json` record.
+**Symptom.** `doctor` reports a skipped or partial pass or a `sync-failure.json`
+record. An empty checkbox alone is expected. Read `bd show <id>` for status.
 
-**Cause.** Sync refuses to mirror when the repository is not a safe place to
-commit (protected branch, planning session active, merge in progress,
-detached `HEAD`) — a skip. A repository-wide failure is classified `transient`
-(retried automatically) or `permanent` (needs repair).
+**Cause.** The timer skips a protected branch, an active planning session,
+detached HEAD or a Git operation in progress. A partial audit quarantines affected
+changes. A repository-wide failure can be transient or require repair.
 
 **Fix.** Read the reason `doctor` names. For skips, move off the protected
 branch or finish the in-progress operation; for a `permanent` failure run

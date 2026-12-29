@@ -1,15 +1,16 @@
 # Guides
 
-New here? [Your first change](first-change.md) follows one example, an empty
-search result, from request to reviewed result; the guides below go deeper on each part.
-For a shorter look first, the [product tour](product-tour.md) follows the same change from request to
-review decision in plain text, without signing in.
+Follow [one sample change](product-tour.md) from an empty search result to a
+reviewed fix. For commands and expected output, see [Your first change](first-change.md).
 
-Follow practical guides for running Nogging with supported agents and session
-tools. Start with [Using Nogging with Claude Code](using-with-claude-code.md),
-the default agent, or pick the guide for the agent you run. To prefer Pi for Lead and
-specialist work, see [Pi as the primary runtime](pi-primary.md); to compare what each runtime
-enforces, and with which mechanism, and where OS isolation exists, see
-[agent capabilities by runtime](agent-capabilities.md). For threads and delegated work,
-see [Nogging with T3](using-with-t3.md).
+| I want to… | Start here |
+| --- | --- |
+| Delegate from one parent chat on `develop` | [T3 Code](using-with-t3.md) and its [handoff diagram](guide-diagrams.md#t3-code-workflow) |
+| Keep work running on a Linux host | [Supervised sessions](running-work-in-sessions.md) and [session wake](session-wake.md) |
+| Check what an agent can access | [Agent capabilities](agent-capabilities.md) and [security model](security-model.md) |
+| Pick up a task after a handoff | [Work context](work-context.md), [test control](test-control.md) and [recovery](failure-recovery.md) |
 
+For runtime setup choose [Claude Code](using-with-claude-code.md),
+[Codex](using-with-codex.md), [Pi](using-with-pi.md) or experimental
+[Antigravity](using-with-antigravity.md). To prefer Pi for Leads and
+specialists use the [Pi routing preset](pi-primary.md).

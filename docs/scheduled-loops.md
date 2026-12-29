@@ -2,8 +2,7 @@
 
 Nogging loops put recurring work in a durable definition instead of a timer
 held by one agent conversation. A loop has a schedule, a run mode, and a prompt
-file. The one minute scheduler and run admission are covered by the later
-scheduler tasks; defining a loop does not enable that timer.
+file. The optional [scheduler timer](#the-scheduler-timer) runs `nogg loop tick` every minute. Defining a loop leaves the timer disabled. T3 schedules are separate.
 
 ## Definitions and prompts
 

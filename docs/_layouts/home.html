@@ -32,7 +32,7 @@
       </div>
       <div class="home-actions">
         <a class="btn btn-primary" href="{{ '/installation/' | relative_url }}">Get started</a>
-        <a class="btn btn-outline" href="https://github.com/JoMe92/nogging">View on GitHub</a>
+        <a class="btn btn-outline" href="{{ '/guide-diagrams.html' | relative_url }}">See diagrams</a>
       </div>
     </div>
   </section>
@@ -41,10 +41,10 @@
     <div class="home-container">
       <div class="home-panel">
         <h2 id="home-quickstart-title">Quick start</h2>
-        <p class="home-panel-intro">Pinned to {{ site.data.install.tag | escape }}. Linux with Node.js 22 or newer.</p>
+        <p class="home-panel-intro">Choose one path for Linux. Both install <a href="https://github.com/JoMe92/nogging/tree/{{ site.data.install.tag }}/docs">{{ site.data.install.tag | escape }}</a> without systemd units. The guides below also cover changes on <code>develop</code>, including T3 Code and completion in Beads.</p>
         <ol class="home-steps">
           <li>
-            <p class="home-step-label">Fresh machine: install the toolchain and Nogging</p>
+            <p class="home-step-label">Fresh machine? Install the toolchain and Nogging</p>
             <div class="home-cmd-box">
               <pre><code id="home-cmd-bootstrap">{{ site.data.install.bootstrap | escape }}</code></pre>
               <button type="button" class="home-copy" hidden data-target="home-cmd-bootstrap" data-done="Copied bootstrap command" aria-label="Copy bootstrap command">
@@ -56,7 +56,7 @@
             </div>
           </li>
           <li>
-            <p class="home-step-label">Toolchain already installed: add Nogging to your repository</p>
+            <p class="home-step-label">Already have Node.js 22+ and the toolchain? Run init directly</p>
             <div class="home-cmd-box">
               <pre><code id="home-cmd-init">{{ site.data.install.init | escape }}</code></pre>
               <button type="button" class="home-copy" hidden data-target="home-cmd-init" data-done="Copied init command" aria-label="Copy init command">
@@ -76,32 +76,27 @@
 
   <section class="home-section" aria-labelledby="home-why-title">
     <div class="home-container">
-      <h2 id="home-why-title">Why Nogging?</h2>
+      <h2 id="home-why-title">How a team shares one repository</h2>
       <ul class="home-cards">
         <li class="home-card">
-          <h3>Agents overwrite each other</h3>
-          <p><span class="home-eyebrow">Problem</span>Several agents on one repository overwrite each other and the plan.</p>
-          <p><span class="home-eyebrow">Solution</span>One <a href="{{ '/worktree-workflow/' | relative_url }}">Git worktree</a> and one claimed Bead per agent.</p>
+          <h3>Keep changes separate</h3>
+          <p>Give each Lead one ready task and a <a href="{{ '/worktree-workflow/' | relative_url }}">separate worktree</a> so parallel edits stay on their own branches.</p>
         </li>
         <li class="home-card">
-          <h3>Agents rewrite the spec</h3>
-          <p><span class="home-eyebrow">Problem</span>An agent &ldquo;fixes&rdquo; the specification to match its code.</p>
-          <p><span class="home-eyebrow">Solution</span>Only a planning session writes <code>openspec/</code>; execution roles are fenced out (<a href="{{ '/operating-model/' | relative_url }}">boundaries</a>).</p>
+          <h3>Protect the agreement</h3>
+          <p>The <a href="{{ '/operating-model/' | relative_url }}">planner</a> owns the lock. If the task needs a different requirement, the Lead records a discovery for review.</p>
         </li>
         <li class="home-card">
-          <h3>Runs die, state is lost</h3>
-          <p><span class="home-eyebrow">Problem</span>A run dies and the state is lost.</p>
-          <p><span class="home-eyebrow">Solution</span>Claims, notes and worktree records persist, with <a href="{{ '/failure-recovery/' | relative_url }}">documented recovery</a>.</p>
+          <h3>Resume interrupted work</h3>
+          <p>Use the <a href="{{ '/failure-recovery/' | relative_url }}">recovery guide</a> to find the last commit, task notes and worktree after a session ends unexpectedly.</p>
         </li>
         <li class="home-card">
-          <h3>&ldquo;Done&rdquo; is only a claim</h3>
-          <p><span class="home-eyebrow">Problem</span>&ldquo;Done&rdquo; is a claim, not a record.</p>
-          <p><span class="home-eyebrow">Solution</span>Every closed Bead carries a commit and an evidence note that sync mirrors into OpenSpec.</p>
+          <h3>Follow work in T3 Code</h3>
+          <p>On <code>develop</code>, enter the <a href="{{ '/using-with-t3/' | relative_url }}">planner or Lead chat</a> to answer a question. The orchestrator checks each result.</p>
         </li>
         <li class="home-card">
-          <h3>More than one agent CLI</h3>
-          <p><span class="home-eyebrow">Problem</span>You use more than one agent CLI.</p>
-          <p><span class="home-eyebrow">Solution</span>The same loop for Claude Code, Codex and Pi, with Antigravity (experimental).</p>
+          <h3>Run supervised sessions</h3>
+          <p><a href="{{ '/running-work-in-sessions/' | relative_url }}">Launch and monitor agents</a> on your Linux host. Start with restricted access and review the evidence before integration.</p>
         </li>
       </ul>
     </div>
@@ -110,29 +105,31 @@
   <section class="home-section" aria-labelledby="home-how-title">
     <div class="home-container">
       <h2 id="home-how-title">How it works</h2>
-      <p class="home-section-intro">One plan, one task per agent, and evidence that flows back.</p>
+      <p class="home-section-intro">On develop, OpenSpec holds the agreement, Beads holds progress and Git records the implementation.</p>
 
       <figure class="home-figure">
         <h3>Who decides, plans and builds</h3>
         <div class="home-frame">
-          <img src="{{ '/brand/guide-communication-model.png' | relative_url }}" width="1240" height="1170" loading="lazy" alt="Diagram of roles. The Product Owner decides and approves. The Planning Agent writes OpenSpec and creates Beads. The Lead Agent claims a Bead, implements it, commits and closes it. The code reviewer advises but never commits. A mechanical sync mirrors closed Beads into OpenSpec.">
+          <img src="{{ '/brand/guide-communication-model.png' | relative_url }}" width="1000" height="850" loading="lazy" alt="Diagram of roles. The Product Owner decides and approves. The Planning Agent writes OpenSpec and creates Beads. The Lead Agent claims a Bead, implements it, commits and closes it. The code reviewer advises but never commits.">
         </div>
-        <figcaption>People decide. The Planning Agent writes intent to OpenSpec; the Lead Agent claims one Bead, implements it, commits to Git and closes it. The code reviewer never claims, closes or commits, and execution never writes <code>openspec/</code>. A mechanical sync mirrors the evidence back.</figcaption>
+        <figcaption>The owner approves the plan. The planner writes OpenSpec, the Lead implements one task and the reviewer returns findings.</figcaption>
         <a class="btn btn-outline home-figure-link" href="{{ '/brand/guide-communication-model.png' | relative_url }}">Open full-size diagram (PNG)</a>
         <a class="btn btn-outline home-figure-link" href="{{ '/guide-diagrams.html#communication-model' | relative_url }}">Read it as text</a>
       </figure>
 
       <figure class="home-figure">
         <h3>Day to day</h3>
-        <div class="home-frame home-crop">
-          <img src="{{ '/brand/guide-daily-workflow.png' | relative_url }}" width="1240" height="1742" loading="lazy" alt="Diagram of the daily workflow in five stages: agree the plan, assign work and choose the authority, the Lead builds and proves one Bead, review the result, and mirror the evidence. You decide at four of the five stages.">
+        <div class="home-frame">
+          <img src="{{ '/brand/guide-daily-workflow.png' | relative_url }}" width="1000" height="866" loading="lazy" alt="Plan in a locked worktree, choose a ready Bead, build on a branch, close in Beads and review before integration.">
         </div>
-        <figcaption>Plan, assign, build, review and mirror. You approve the plan, choose the Bead and the authority, review the result and decide when to archive. The preview shows the top of the diagram.</figcaption>
+        <figcaption>Follow one task from plan to review. Closing a Bead leaves the plan unchanged. Review the diff and CI results before merging.</figcaption>
         <a class="btn btn-outline home-figure-link" href="{{ '/brand/guide-daily-workflow.png' | relative_url }}">Open full-size diagram (PNG)</a>
         <a class="btn btn-outline home-figure-link" href="{{ '/guide-diagrams.html#daily-workflow' | relative_url }}">Read it as text</a>
       </figure>
 
       <p class="home-more">
+        <a href="{{ '/guide-diagrams.html#tool-map' | relative_url }}">See the architecture</a>
+        <a href="{{ '/guide-diagrams.html#t3-code-workflow' | relative_url }}">Follow a T3 Code handoff</a>
         <a href="{{ '/concepts/' | relative_url }}">Learn the concepts</a>
         <a href="{{ '/operating-model/' | relative_url }}">Read the operating model</a>
       </p>
@@ -148,7 +145,7 @@
         <li><a class="home-tile" href="{{ '/using-with-pi/' | relative_url }}"><span class="home-tile-name">Pi</span></a></li>
         <li><a class="home-tile" href="{{ '/using-with-antigravity/' | relative_url }}"><span class="home-tile-name">Antigravity</span> <span class="home-pill">Experimental</span></a></li>
       </ul>
-      <p class="home-platform"><strong>Linux only.</strong> Nogging supports Linux hosts only. <a href="{{ '/compatibility/' | relative_url }}">See the compatibility matrix</a></p>
+      <p class="home-platform"><strong>Linux hosts only.</strong> <a href="{{ '/compatibility/' | relative_url }}">See the compatibility matrix</a></p>
     </div>
   </section>
 

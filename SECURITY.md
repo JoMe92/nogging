@@ -5,16 +5,11 @@ read the public [security and threat model](docs/security-model.md). It explains
 installed components, authority levels, vendor-specific limitations, credential
 handling, and safe disable/removal.
 
-Nogging is still in its private pre-release phase. If you have
-access to this repository and find a vulnerability, contact the repository
-owner privately through the contact method associated with their GitHub
-profile. Do not open a public issue containing vulnerability details.
-
-When the repository becomes public, the owner will immediately enable and
-verify GitHub Private Vulnerability Reporting. The canonical reporting entry
-point will then be:
-
-<https://github.com/JoMe92/nogging/security/advisories/new>
+Report a suspected vulnerability privately. Use
+[GitHub’s private reporting form](https://github.com/JoMe92/nogging/security/advisories/new)
+if it is available to you. Otherwise contact the repository owner privately
+through the contact method on their GitHub profile. Keep technical details,
+credentials and logs out of public issues and discussions.
 
 General support belongs in the
 [issue tracker](https://github.com/JoMe92/nogging/issues), but

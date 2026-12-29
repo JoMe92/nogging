@@ -5,13 +5,28 @@ safety rules of the mechanical sync, session supervision and the OpenSpec write
 boundary. It is for contributors and for operators who want to know exactly what
 is enforced and where.
 
-Nogging deliberately separates semantic decisions from mechanical state
-reconciliation. It is not a general-purpose ALM system.
+On `develop` the project separates the plan, task status and implementation.
+The [tool map](https://github.com/JoMe92/nogging/blob/develop/docs/guide-diagrams.md#tool-map)
+illustrates the stores. For the previous sync writer, see the
+[tagged architecture](https://github.com/JoMe92/nogging/blob/v3.69.0/docs/architecture.md).
+
+## Two ways to run work
+
+| Boundary | T3 Code | Supervised Nogging session |
+| --- | --- | --- |
+| Who manages the conversation? | T3. The owner can enter the parent or a child chat. | Nogging records and monitors a named session on tmux or experimental herdr. |
+| Where does a writer work? | A child checks its linked checkout with `t3 setup` and adopts it. | Allocate a planning or implementation worktree with `worktree plan` or `worktree implement`. |
+| How does the result return? | The parent checks `plan return` or `bead return`. | The agent sends a session signal. A restricted Lead hands back a committed branch. |
+| Who cleans up? | Nogging retires the adopted record. T3 owns the directory. | Nogging can remove an integrated, clean Git worktree. |
+
+Both paths use the same canonical planning lock, Beads database and Git history.
+[T3 chat orchestration](using-with-t3.md#orchestrating-in-t3) does not acquire the
+session orchestrator’s singleton lock or use its wake mechanism. The session
+supervision sections below apply to supervised sessions only.
 
 ## Data contracts
 
-Every OpenSpec task has one immutable identifier (`TASK-<AREA>-<NNN>`). Every
-materialized Bead is created with exactly two labels:
+Every OpenSpec task has one immutable identifier (`TASK-<AREA>-<NNN>`). A materialized task Bead carries two mapping labels in addition to its tier and any security label:
 
 ```text
 openspec:change:<change-id>
@@ -34,7 +49,7 @@ commit SHA of the Bead and the validation evidence. A material discovery is
 recorded on the active Bead with the native `discovery` label plus a required
 human-readable note
 (`bd update <id> --add-label discovery --append-notes "..."`); a blocking
-discovery additionally sets the Bead status to `blocked`. The mechanical sync
+discovery additionally sets the Bead status to `blocked`. The discoveries command
 finds pending discoveries by the `discovery` label alone and never parses the
 note. It reads the full Bead status set, not the non-closed default, so a
 discovery closed before a planning session reviews it still surfaces. Each
@@ -50,20 +65,19 @@ worktrees. Legacy IDs merge under a short lock with recovery snapshots and
 atomic replacement; malformed input refuses to overwrite valid state. Preserve
 this durable review history during recovery and worktree cleanup.
 
-Materialization is idempotent: rerunning it creates only missing mapped Beads
-and never duplicates work. Its "already mapped" check reads closed Beads too
-(the same full-status read the sync pass uses), so re-running `materialize` for
-a change whose tasks are partly done does not duplicate the Beads of the
-finished tasks. The planner creates dependencies deliberately with
-`bd dep add <child> <blocking-parent>` after materialization; this keeps their
-meaning explicit rather than guessing from Markdown order.
+A planner validates and commits the plan before `materialize <change>`.
+The command reads open and closed Beads, creates missing records and adds the
+blocking edges named by `Depends on:`. A second run reconciles plan-owned fields
+of open tasks. It preserves closed tasks, reports orphans and keeps extra edges.
+An identical plan can be applied again without duplicating work.
 
 ## State and safety
 
-Changes are `open`, `done`, or `archived`. `done` requires every mapped Bead to
-be closed. `archived` is an explicit Product Owner operation. The sync process
-does not archive, push, close Beads, create requirements, or interpret a
-discovery.
+Changes move from `open` to `done` to `archived`. For `done`, each live task needs exactly
+one closed mapped Bead. Every reachable blocking dependency also has to be
+closed. An unrelated follow-up or an open parent epic alone cannot prevent
+completion. Missing or ambiguous data cannot establish it. The Product Owner
+decides when to archive. Acceptance needs a separate signed report.
 
 ### The CLI launcher
 
@@ -123,39 +137,21 @@ runs.
 
 ### Closed-Bead reconciliation
 
-The sync pass enumerates every mapped Bead whose status is `closed`, alongside
-the non-closed ones, and mirrors each closed Bead to its task checkbox and the
-change's `execution-log.md`. `bd list` scopes to non-closed issues by default,
-so `scripts/nogg` asks for the full status set explicitly; without this a
-closed mapped Bead — the exact thing that should be mirrored — was never seen.
+| Operation | Reads | Writes |
+| --- | --- | --- |
+| `bd close <id>` | The Bead | Its status and closure information in Beads |
+| `task-done <id>` | The closed Bead, mapping, task and any fast-lane limits | Nothing. No index change, broker request or plan edit. |
+| `sync` | Plan tasks and all Bead statuses, including closed tasks | Local health, skip or failure records under `.nogging/state/` |
+| `doctor` | Tracker and project state | Reports readiness. It never archives the change. |
 
-Each execution-log entry carries closure evidence, since an execution agent can
-never write the spec itself: the Bead ID and mapped task, the closure timestamp
-(`closed_at`, falling back to `updated_at`), the implementation commits found by
-scanning `git log` subjects for the enforced `[<bead-id>]` token and by reading
-SHAs out of the Bead note (or an explicit "none found"), and the Bead's
-human-readable note as an indented block, after the note privacy filter
-([Bead notes in tracked evidence](security-model.md#bead-notes-in-tracked-evidence))
-has replaced the sensitive values it recognises. Entries stay
-idempotent across re-runs through a stable `<!-- nogg:<id>:<closed_at> -->`
-event key; a later note amendment moves the timestamp and appends a fresh entry
-rather than rewriting history.
-
-A ticked checkbox records **closure**, not integration. Closure means the Bead
-is closed in Beads and its task line ticked, by `task-done` in the Lead's last
-commit or by this mirror, on the branch where that commit sits. **Integration**
-is that branch reaching `develop` through its pull request, and **release** is
-`develop` reaching `main`. They stay three separate facts: a tick on an
-unmerged branch does not claim the work is integrated, and the hook checks
-that verify a tick do not delay it until integration. Where a reader needs to
-know whether the progress it shows is trustworthy, it uses the progress reader,
-which reports reopened, missing and ambiguous Beads instead of trusting a box.
+Use `bd show <id>` for closure, inspect the pull request for integration into
+`develop` and check the release tag for delivery. A task may be closed while its
+branch still awaits review. For reopening, read the current Bead again.
+No live checkbox or historical execution log establishes current status.
 
 ### Safe-state gate
 
-Before it takes the sync lock, `sync` classifies the repository with
-`repo_sync_state()` and **skips the tick** — no mirroring, no commit — when the
-working tree is not a safe place to write:
+Before taking its lock, `sync` checks `repo_sync_state()`. The timer skips a pass when:
 
 - a fresh `planning.lock` is held (planning and sync must not interleave);
 - a merge, rebase, cherry-pick, or bisect is in progress (`.git/MERGE_HEAD`,
@@ -168,21 +164,12 @@ working tree is not a safe place to write:
 A skip is a **no-op, not a failure**: it prints `sync: skipped (<reason>)`,
 exits 0, writes no `sync-failure.json`, applies no backoff, and leaves
 `last-success.json` untouched, so the next tick simply retries once the reason
-clears. This closes a real failure mode: the timer
-firing every 30 s used to drop a `chore(sync)` commit onto whatever branch
-`HEAD` pointed at, including mid-`git switch` during an integration.
+clears. `sync --now` allows an operator check on a protected branch. It still
+respects a planning lock, detached HEAD and in-progress Git operations.
 
-`sync --now` (operator-invoked, `/sync-now`) passes `on_request=True`, which
-**allows a protected branch** — a deliberate catch-up after working directly on
-`develop` — but still refuses a genuine mid-merge/rebase/cherry-pick/bisect or a
-held planning lock, telling the operator to finish that first.
-
-A successful sync records the branch it committed on in `last-success.json`
-(`{"at", "branch"}`; a legacy `at`-only file still reads) and prints
-`sync: note — mirroring on <new> (last run was on <old>)` when it changes. A
-skipped tick writes `.nogging/state/last-skip.json` (`{"at", "reason"}`,
-cleared by the next real or no-op sync); `doctor` surfaces it as
-`NOTE  last sync skipped: <reason> (<age>)` so a stalled mirror is visible.
+A complete pass records the observed branch and timestamp in `last-success.json`.
+A skipped pass writes `.nogging/state/last-skip.json` with `at` and `reason`.
+`doctor` reports the skip until a subsequent pass clears it.
 
 ### Sync failure handling
 
@@ -210,15 +197,9 @@ and retry with capped exponential backoff until `max_attempts`. Every failure
 is also appended to `.nogging/state/sync-failures.jsonl`. A successful sync
 deletes the active record (the JSONL history is kept). The caller (the timer)
 consults `classification` and `next_retry_after` before re-invoking; `sync`
-itself stays single-shot and never sleeps or loops. Retry is safe because
-execution-log entries have stable event keys.
-
-The sync process sets its own narrowly scoped `NOGGING_WRITER=sync` commit
-environment, and before it commits it records the evidence it just staged
-(checkout, base commit, its own process and the staged blobs) under
-`.nogging/state/sync-commits/`. The installed `pre-commit` hook accepts a sync
-commit only from inside that run and only with exactly that evidence; the
-record is removed once the commit is made or refused (see *pre-commit* below).
+itself stays single-shot and never sleeps or loops. A retry audits current
+mappings again. It cannot append duplicate entries to the plan because the
+audit writes only local health records.
 
 If a planner removes a task whose Bead is active, audit fails closed. The Bead
 is retained and reported as orphaned; nothing is deleted or silently closed.
@@ -389,24 +370,17 @@ an ordinary supervised session — a durable record, an append-only log, listed 
   of the configured `session_backend`. `orchestrator run` launches and adopts
   only on tmux, and `--backend herdr` is refused for this role.
 - **No Bead.** `--role orchestrator` is launched without `--bead`; the record
-  carries `bead_id: null` and `floor_lifted: true`. The session name is the
+  carries `bead_id: null` and the runtime’s `floor_lifted` value. The session name is the
   fixed singleton `nogg-orchestrator-<slug>` (no nonce); `orchestrator run`
   adopts an existing live one rather than failing on the name.
-- **The command floor is lifted — for this role only.** The `orchestrator`
-  profile (`bypassPermissions`, empty deny, `nogging_floor: false`,
-  `nogging_openspec_readonly: false`) is the *single* documented exception to
-  "a fixed command floor cannot be lifted by any profile". `session launch`
-  reads those two keys **only** when the role is `orchestrator`; for every other
-  role they are ignored and the floor is unioned in and `openspec/` fenced
-  exactly as before, so pointing a `lead` session at `--profile orchestrator`
-  still runs it floored. This is not an OS sandbox escape — a `trusted` session
-  can already push and merge. It is a role that was never meant to be fenced,
-  and the safeguards for it are **visibility** (`session list` /  `doctor` show
-  it as `FULL-ACCESS`, the append-only log, the durable record) and the
-  **single-instance lock** (`.nogging/locks/orchestrator.lock`, which records
-  `{pid, host, created_at, pid_start, pid_ns}` and binds staleness to holder
-  liveness across PID namespaces rather than age alone), not a
-  boundary. The orchestrator home is canonical: resolved from the repository's
+- **Authority depends on the runtime.** The Claude orchestrator has
+  `floor_lifted: true` and `FULL-ACCESS`. Its profile uses `bypassPermissions`
+  and denies `AskUserQuestion`. Tracked deny rules still matter. The Codex
+  orchestrator has host access with its command floor retained
+  (`floor_lifted: false`). Neither grants a Lead permission to merge its own
+  work. The canonical singleton lock records `pid`, `host`, `created_at`,
+  `pid_start` and `pid_ns`. It checks holder liveness across PID namespaces
+  instead of relying on age. The orchestrator home is canonical: resolved from the repository's
   main checkout (`canonical_repository_state(ROOT)`). The lock path
   `<main>/.nogging/locks/orchestrator.lock`, the slug `<slug>` derived from the
   main checkout's directory name, the systemd unit `nogg-orchestrator-<slug>.service`,
@@ -415,18 +389,12 @@ an ordinary supervised session — a durable record, an append-only log, listed 
   the main checkout, while `status`, `stop` and `restart` act on the canonical unit
   from any checkout. Any checkout-local `orchestrator.lock` in a linked worktree is
   never read as the lock; `recover` and `doctor` report it as an advisory NOTE with its path.
-  The accepted residual risk is that an always-on god-mode session
-  that auto-resumes its own conversation is a standing prompt-injection target;
-  it is mitigated by delivery-host-only blast radius, full visibility, and the
-  single instance, not eliminated.
-- **Always-on.** A rendered systemd user service
-  (`nogg-orchestrator-<slug>.service`, `Restart=always`,
-  `WantedBy=default.target`) runs `scripts/nogg orchestrator run`, an
-  idempotent supervisor that keeps the one session alive and resumes its
-  conversation with `claude --continue` after a crash or a reboot (with
-  `loginctl enable-linger`). The session registers with Remote Control for
-  phone access. `doctor` reports the service state and linger without failing
-  on its absence — it is opt-in.
+  An always-on process with host access remains a prompt-injection risk.
+- **Opt-in supervision.** The user service runs `scripts/nogg orchestrator run`.
+  Native Claude and Codex resume only the recorded conversation ID when verified.
+  An established Codex/Happier conversation without verified exact resume requires
+  operator intervention. Claude Remote Control and Happier offer different
+  phone access paths. `doctor` reports service state and linger.
 
 ## The OpenSpec write boundary
 
@@ -435,8 +403,8 @@ by three layers plus a CI backstop. Each is independent, and each covers a way
 past the others. Layer 1 is tool-agnostic; layers 2–3 are Git hooks.
 
 **1. The pre-edit boundary (filesystem + per-session sandbox).**
-Outside a planning session, `openspec/changes/` and `openspec/specs/` are closed
-to an execution agent of any tool. Three parts:
+Execution roles stay read-only under `openspec/` even while a planner holds a fresh lock.
+Three checks protect the tree.
 
 - **The sentinel.** `scripts/nogg plan-end` writes
   `.nogging/locks/openspec.readonly` (`{closed_at, by}`); `plan-begin` removes
@@ -444,31 +412,26 @@ to an execution agent of any tool. Three parts:
   first `doctor` run where `core.hooksPath` made the installer skip that step).
   It is local state under `.nogging/locks/` (gitignored) and advisory to the
   guards below — not a file-mode change, so `git switch` / `merge` / `checkout`
-  and the `sync` writer are unaffected by it.
+  are unaffected by it.
   It lives beside the planning lock in the main checkout's `.nogging/locks/`,
   found from the current repository root each time it is written or removed.
-- **The per-session read-only root.** `scripts/nogg session launch` for a
-  non-planning role, when no fresh planning lock is held, adds `openspec/` to
-  the session's effective authority as read-only. A Claude session gets
-  `Edit`/`Write`/`MultiEdit` `deny` rules for `openspec/**` in its per-session
-  effective-settings file (unioned in before the file is written, like the
-  command floor). A Codex session gets `openspec/` as a read-only sandbox root
-  (`--sandbox-state-readable-root` where the installed `codex` exposes it on a
-  plain launch, otherwise the `.codex/rules/` execpolicy deny that
-  `codex-onboarding` ships). A planning-role session, or one launched while a
-  fresh planning lock is held, keeps `openspec/` writable.
+- **The execution fence.** For a supervised Lead or specialist the launch
+  wrapper mounts `openspec/` read-only before starting the runtime. Role and
+  profile determine launch authority. Opening a planning lock in another
+  checkout cannot lift the fence. See the [security model](security-model.md)
+  for the orchestrator profiles and the limits of this mount.
+
 - **The `PreToolUse` guard (Claude Code fast path).**
   `scripts/hooks/pre-tool-use-openspec-guard`, wired into `.claude/settings.json`
   with matcher `Edit|Write`. It reads `.tool_input.file_path` (mechanism
   verified against Claude Code 2.1.237), resolves it under `CLAUDE_PROJECT_DIR`,
-  and exits `2` to block the call when the path is under `openspec/` and the
-  sentinel is present, or `.nogging/locks/planning.lock` is absent, or that
-  lock's `created_at` is older than `planning_lock_ttl_seconds` — the same
-  staleness rule `lock()` applies (this closes an
-  asymmetric hole where a stale lock blocked `plan-begin` yet still permitted
-  edits). It is the fast in-model signal a Claude session sees before the
-  sandbox would surface an `EACCES`; it does nothing for other tools, for `Bash`
-  writes (`sed -i`, redirection, `git apply`), or when `jq` is missing.
+  and exits `2` on a blocked edit. For a protected path the shared guard
+  rejects execution roles, a read-only sentinel, a missing or stale lock and
+  an owner or checkout mismatch. Only the lock owner may write in the
+  planning checkout. A supervised planner must also have a live matching
+  session. The Claude hook covers the matched tools. Shell writes do not
+  pass through this hook.
+
   The guard and the Antigravity guard (`scripts/hooks/agy-guard`) take this
   decision from `scripts/lib/openspec_guard.py`, compiled from source beside
   the hook on each call, never from `scripts/nogg`; the CLI imports the same
@@ -484,7 +447,7 @@ lock present — run plan-end --force)`.
 **2. `pre-commit` (result invariant, Git).**
 `scripts/hooks/pre-commit` rejects a commit (exit `1`) that stages any path
 under `openspec/` (read without rename pairing or path quoting, so a rename out
-of `openspec/` counts) unless one of three verified cases holds. An environment
+of `openspec/` counts) unless one of two verified cases holds. An environment
 string alone confers no authority: `NOGGING_WRITER` only names which check
 `nogg writer-check` runs.
 
@@ -498,33 +461,27 @@ string alone confers no authority: `NOGGING_WRITER` only names which check
   `plan-begin` and `plan-end` apply. Lock presence never delegates to another
   checkout, and a lock an older `plan-begin` took (naming no checkout) is
   refused until `plan-end` and `plan-begin` run again.
-- **Sync writer** (`NOGGING_WRITER=sync`): the commit runs inside a live `nogg
-  sync` process of this checkout that holds a fresh sync lock and recorded the
-  evidence it staged, on the HEAD it recorded. The staged delta, code included,
-  must be exactly that evidence: an `execution-log.md` appended to (or created
-  with its generated header) and `tasks.md` checkbox flips of single-row tasks
-  that a closed Bead maps. Any other staged path or byte is refused.
-- **The task-done tick**: the one execution exception, unchanged
-  (`nogg task-tick-check`). A writer claim that fails its check falls through
-  to it, so a stray claim grants nothing.
+- **Install writer** (`NOGGING_WRITER=install`) permits only the initial regular
+  scaffold additions under `openspec/`, `config.yaml` and `project.md`, when
+  repository history has never contained an OpenSpec tree. A later update
+  cannot use this exemption.
 
-Every refusal leaves the index as it was. The check is local only, not run in
-CI, and `git commit --no-verify` skips it. `writer-check` and `task-tick-check`
-decide in `scripts/lib/writer_check.py` and `scripts/lib/task_tick.py`, which
-the launcher runs compiled from source without compiling `scripts/nogg`;
-`sync`, `task-done` and the tick writer import the same record formats.
+The hook refuses the retired sync writer and any staged task tick. A Lead
+keeps all plan paths out of its commits. A refusal leaves the index intact.
+The local hook checks live authority. History checks can only inspect the
+resulting commit.
 
 **3. `commit-msg` (result invariant, Git).**
 `scripts/hooks/commit-msg` checks the subject line: Conventional Commit shape
-(every commit, planning and sync included), and — unless the commit is a writer
+(including planning and install commits), and — unless the commit is a writer
 commit — a real Beads issue-ID token
 (`\[[A-Za-z][A-Za-z0-9]*-[0-9a-z]+\]`, e.g. `[SPEC-xxx]` or `[myproject-5nql]`; a bare `[]` or `[BEAD-XXX]`
-fails). A commit is a writer commit when `NOGGING_WRITER` is `planning` or
-`sync` **or** its message body carries a `Nogging-Writer: planning` /
-`Nogging-Writer: sync` trailer. The two forms are exact parity: the
-environment variable is convenient locally, the trailer travels inside the
-commit object so CI applies the identical rule from the pushed history alone. A
-writer commit still needs a Conventional subject. A Dependabot dependency
+fails). The message hook recognizes `planning`, `install` and historical
+`sync` writer names through `NOGGING_WRITER` or a `Nogging-Writer:` trailer.
+Only the trailer travels with the commit to CI. This exemption concerns the
+Bead token. It grants no write permission at pre-commit time.
+
+A Dependabot dependency
 update is also exempt from the Beads-ID token: its subject starts with
 `chore(deps` and its body carries Dependabot's own
 `Signed-off-by` trailer naming `dependabot[bot]` (nothing else
@@ -533,18 +490,9 @@ and both exemption forms. For a commit that names a Bead and stages something,
 the hook also runs `nogg fast-lane-check <bead>`, which the launcher serves from
 `scripts/lib/fast_lane.py` without compiling `scripts/nogg`; under the default
 `always-full` mode it decides from the configuration alone and starts no `bd`.
-This is proof at the result: execution work that
-touched `openspec/` cannot land without either a Beads ID that ties it to
-claimed work or the writer exemption the boundary governs. The token is checked
-for shape only — the hook does not confirm the ID exists or is claimed — and
-only the subject line counts. `scripts/hooks/commit-msg.test.sh` (run by
-`scripts/test` and CI) covers the ID, the env exemption and the trailer
-exemption; the `twb-guard` section of `scripts/nogg.test.sh` covers the `PreToolUse` guard
-(openspec/ block, the sentinel, a stale planning lock, a path outside
-`openspec/`); `scripts/hooks/pre-commit.test.sh` covers the task-done tick and
-`scripts/hooks/pre-commit-writer.test.sh` the planning and sync writers through
-installed hooks; `scripts/hooks/commit-checks-poisoned.test.sh` shows the
-installed hooks deciding the same commits when `scripts/nogg` itself cannot run.
+The hook checks the token’s shape in the subject. It cannot establish that the
+Bead exists or was claimed. Tests under `scripts/hooks/` cover writer authority,
+the message format, staged plan changes and installed hooks.
 
 The two hooks answer different questions. `pre-commit` decides at commit time,
 from live state, whether *this* writer may change the plan now. `commit-msg`
@@ -552,8 +500,8 @@ and the CI `invariants` job read only the commit object, so the
 `Nogging-Writer:` trailer stays their history marker: CI cannot prove that a
 planning lock was live when a past commit was made, and does not try to.
 
-`scripts/nogg`'s deterministic sync commit sets both: the
-`NOGGING_WRITER=sync` environment and a `Nogging-Writer: sync` trailer.
+
+
 Planning commits use a Conventional `docs(openspec):` / `chore(openspec):`
 subject plus a `Nogging-Writer: planning` trailer; the non-Conventional
 `plan:` subject prefix is retired.
@@ -568,8 +516,8 @@ into the active hooks directory by `scripts/install-hooks`. Where
 | Layer | Runs | Blocks | Left for the next layer or review |
 | --- | --- | --- | --- |
 | Pre-edit boundary — sentinel + per-session read-only root | before the edit, tool-agnostically (Claude *and* Codex) | a launched execution session of any tool persisting a change under `openspec/changes/` or `openspec/specs/` outside a planning session | an edit by a process outside a launched session (a plain editor, `sed -i` in a bare shell), caught when committed |
-| `PreToolUse` guard | before the edit, Claude Code only | the same as a fast in-model signal, and a stale planning lock | Bash writes, non–Claude-Code edits, a missing `jq` |
-| `pre-commit` | before the commit | staged `openspec/` paths without verified planning ownership of this checkout, a running sync's exact evidence or the task-done tick | `--no-verify` or an uninstalled hook: the commit lands Bead-less and visible to review |
+| `PreToolUse` guard | before the edit, Claude Code only | the same as a fast in-model signal, and a stale planning lock | Bash writes and non–Claude-Code edits |
+| `pre-commit` | before the commit | staged `openspec/` paths without verified planning ownership of this checkout or the initial install scaffold | `--no-verify` or an uninstalled hook: CI and review inspect the resulting commit |
 | `commit-msg` | before the commit | an execution commit naming no real Beads ID | `--no-verify`: caught by the CI `invariants` job, then review |
 | CI `invariants` job | on every pull request | a non-conforming head branch, or any introduced non-merge commit that fails the `commit-msg` rule | a branch pushed with no PR yet; a deliberate history rewrite before review |
 
@@ -584,10 +532,8 @@ The fence makes a Lead's own `git rebase` unsafe: git checks files out in path
 order and stops at the first read-only `openspec/` path, leaving upstream bytes
 written with `HEAD` and the index unmoved and no operation state. Nogg
 therefore splits the work. `nogg worktree rebase` runs the engine on the side
-that can write `openspec/`: directly for an unfenced caller, or through the
-sandbox broker, which accepts a second closed request shape
-(`{action: "rebase", checkout, mode: start|continue|abort, session}`; the
-`{bead_id, checkout}` task-done shape is unchanged) and advertises the
+that can write `openspec/`: directly for an unfenced caller, or through the sandbox broker, which accepts
+`{action: "rebase", checkout, mode: start|continue|abort, session}` and advertises the
 `rebase-broker` contract feature. The engine owns the refusals, the journal
 (`.nogging/state/rebase/`), the backup ref (`refs/nogg/rebase-backup/`) and the
 conflict policy; it never resolves conflicts or resets. A pure read-only
@@ -608,7 +554,10 @@ introduces (`git rev-list --no-merges origin/<base>..HEAD`, each
 `git show -s --format=%B` piped to the hook). It reuses the two rule scripts
 rather than re-encoding them, and the `Nogging-Writer:` trailer is what makes
 the writer exemption reproducible server-side. A violation fails the PR naming
-the branch, or the commit by SHA and subject.
+the branch, or the commit by SHA and subject. CI also runs
+`scripts/check-openspec-writes` and `scripts/check-test-integrity --enforce`.
+Historical sync trailers and old task ticks that pass the history check do
+not qualify as current writer authority.
 
 ### Limitations
 
@@ -643,8 +592,8 @@ the branch, or the commit by SHA and subject.
 
 1. Task IDs are unique.
 2. Every mapped Bead points to one existing task.
-3. A task is checked only when its mapped Bead is closed.
-4. A change cannot be done while a mapped Bead is not closed.
+3. Beads owns live task status. Closing a task leaves its plan unchanged.
+4. Completion requires each approved task and its blocking dependency closure to be closed.
 5. Execution agents do not alter `openspec/`.
 
 Invariant 5 is enforced in depth by three layers (see *The OpenSpec write

@@ -237,7 +237,7 @@ Each token-processing turn appends an `event_msg` whose
   `used_percent` (float) and epoch-seconds `resets_at`.
 - `secondary`: 7-day rolling window (`window_minutes: 10080`), same fields.
 
-Nogging selects the newest such event of the current day. Output shape:
+Nogging selects the newest quota event by timestamp across rollout dates. Each window stays usable until its reset. The result includes these fields.
 
 ```json
 {

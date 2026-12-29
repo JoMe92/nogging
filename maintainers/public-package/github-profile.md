@@ -7,7 +7,7 @@ read-only `gh repo view`.
 
 ## About line (decision D1)
 
-Live now (160 characters):
+Snapshot from 2026-12-12
 
 > Structure for a team of agents: role boundaries, planning and Git-evidenced execution for Claude Code, Codex, Pi and Antigravity, built on OpenSpec and Beads.
 
@@ -27,12 +27,12 @@ needs no new claim. Proof: README introduction (tagged), `docs/compatibility.md#
 
 ## Homepage (decision D2)
 
-Live: `https://jome92.github.io/nogging/` (HTTP 200 on 2026-12-12). Recommendation: keep.
+Snapshot from 2026-12-12 — `https://jome92.github.io/nogging/` (HTTP 200 on 2026-12-12). Recommendation: keep.
 Revisit only if the landing page changes path (TASK-NPG-004 keeps the pipeline).
 
 ## Topics (decision D3)
 
-Live (20, the GitHub maximum): `agentic-development`, `ai-agents`, `beads`, `developer-tools`,
+Snapshot from 2026-12-12 (20 topics) — `agentic-development`, `ai-agents`, `beads`, `developer-tools`,
 `openspec`, `agentic-coding`, `ai-coding`, `claude-code`, `cli`, `codex`, `coding-agents`,
 `devtools`, `git`, `llm`, `multi-agent`, `openai-codex`, `orchestration`,
 `software-engineering`, `spec-driven-development`, `workflow-automation`.
@@ -42,7 +42,7 @@ limit, so any addition needs a removal. Optional swap, only if the owner wants r
 `devtools` (duplicates `developer-tools`) and `openai-codex` (duplicates `codex`). No candidate
 replacement was checked against GitHub's topic popularity, so none is recommended. Do not add
 `antigravity`: experimental (C4). The older five-topic list in `docs/public-cutover.md` is
-superseded by the live set.
+superseded by that snapshot.
 
 ## Social preview card (decisions D4, D5)
 

@@ -34,7 +34,7 @@ In addition to the usual target-repo prerequisites (`bd`/Beads, `python3`,
 | --- | --- |
 | `.codex/hooks.json` | **Preserved, never clobbered.** If `bd init` wrote it (the `SessionStart` / `UserPromptSubmit` / `PreCompact` / `PostCompact` → `bd codex-hook` entries), those entries are kept exactly. Nogging appends one `SessionStart` entry of its own, once: `./scripts/nogg bead context --hook codex`, which hands a supervised session its Bead brief at start, resume and compaction ([the work context](work-context.md#the-brief-arrives-by-itself)). Without a `bd`-written file it creates one holding only that entry, and a later `bd setup codex` keeps it. Codex runs the file only with `[features] hooks = true` in `.codex/config.toml`, which `bd init` writes. `remove` takes the Nogging entry away again. |
 | `.codex/rules/nogging.rules` | The **execpolicy command floor** (shipped verbatim, refreshed on every `init`/`update`). |
-| `.codex/prompts/{plan,discovery-review,sync-now}.md` | The **workflow prompts** — Codex-format equivalents of the Claude `.claude/commands/` files. |
+| `.codex/prompts/{plan,discovery-review,sync-now,orchestrate}.md` | The **workflow prompts** — Codex-format equivalents of the Claude `.claude/commands/` files. |
 
 A user's own `.codex/AGENTS.md` or `.codex/config.toml` is never touched.
 
@@ -218,11 +218,12 @@ requirement is behavioural — the file can be rewritten without a spec change.
 | `/plan` | `.claude/commands/plan.md` | `.codex/prompts/plan.md` |
 | `/discovery-review` | `.claude/commands/discovery-review.md` | `.codex/prompts/discovery-review.md` |
 | `/sync-now` | `.claude/commands/sync-now.md` | `.codex/prompts/sync-now.md` |
+| `/orchestrate` | `.claude/commands/orchestrate.md` | `.codex/prompts/orchestrate.md` |
 
-The persona and step text are identical; only the invocation surface differs.
+The commands share a workflow across runtimes.
 Each is a thin wrapper over `scripts/nogg` — the mechanical steps
 (`plan-begin` → discovery review → author → `validate` → commit as the
-`planning` writer → `materialize` → wire dependencies → integrate →
+`planning` writer → `materialize` (including `Depends on:` edges) → integrate →
 `plan-end` from the planning worktree → `worktree cleanup` from the surviving
 canonical checkout; `discoveries` /
 `--ack`; `sync --now`) are agent-neutral. `plan-end` always precedes worktree
@@ -252,9 +253,7 @@ either:
   doctor` prints a NOTE when the prompts are present but unlinked; or
 - run the `scripts/nogg` steps directly (the prompt files are just the
   script sequence plus a persona); or
-- use the auto-loaded `.agents/skills/` OpenSpec skills (see *Skills*) — the
-  upstream-aligned way to run the same flows, and unaffected by the prompt-scope
-  gap.
+- use the Nogging skills under `.agents/skills/` (see [Skills](#skills)).
 
 ## Resuming a run after a tool switch
 
@@ -416,22 +415,16 @@ that file, so installing it removes the sandbox as a boundary on that host.
 
 ## Specialists
 
-Codex has **no in-process subagent mechanism** — there is no Codex equivalent
-of Claude Code's Task tool, the code reviewer (`.claude/agents/code-reviewer.md`) is not
-ported, and there is no MCP bridge. A Codex Lead Agent therefore either:
+The Nogging CLI uses a separate supervised session for a Codex reviewer.
+The Lead implements the task itself. To request an observable review on an
+already claimed Bead, use the code reviewer role.
 
-- does the isolated implementation or review slice **inline**, under the same
-  specialist constraints; or
-- when the operator wants a separate observable process, starts one with:
+```bash
+scripts/nogg session launch --agent codex --role specialist:code-reviewer --bead <id>
+```
 
-  ```bash
-  scripts/nogg session launch --agent codex \
-    --role specialist:<type> --bead <id>
-  ```
-
-Either way every specialist boundary rule holds: exactly one already-claimed
-Bead, no `openspec/` writes, no claim/close/commit, and plan-relevant findings
-are reported back to the Lead Agent as discoveries.
+The reviewer returns findings without claiming, closing, committing or
+editing `openspec/`. The Lead records plan-relevant discoveries.
 
 ## Skills
 
@@ -526,18 +519,14 @@ The per-runtime notes that `AGENTS.md` points here for.
   sentinel + the commit hooks); `plan-begin` / `plan-end` toggle it. The
   command floor is `.codex/rules/nogging.rules` (execpolicy `prefix_rule`
   lines), loaded once the project's `.codex/` layer is trusted.
-- **Specialists.** Codex has no in-process subagent mechanism. A specialist run
-  is a **separate supervised session**:
-  `scripts/nogg session launch --agent codex --role specialist:<type>
-  --bead <id>`, under every specialist boundary rule of `AGENTS.md`. The six
-  `.claude/agents/*.md` are Claude-Code-only and are not ported to Codex; there
-  is no MCP bridge. Where a separate session is overkill, the Lead Agent does
-  the work inline under the same constraints.
-- **Operator entry points.** `.codex/prompts/{plan,discovery-review,sync-now}.md`
+- **Specialists.** A supervised Codex Lead can request a [code review](#specialists).
+  The reviewer’s only output is findings for the Lead.
+
+- **Operator entry points.** `.codex/prompts/{plan,discovery-review,sync-now,orchestrate}.md`
   (same persona and steps as the Claude commands). On a Codex build that reads
   custom prompts only from `~/.codex/prompts/`, symlink or copy them there, or
   run the `scripts/nogg` steps directly. Codex auto-loads the repo's
-  `.agents/skills/**/SKILL.md`, so the OpenSpec skills are available as-is.
+  `.agents/skills/**/SKILL.md`, so the Nogging skills are available. Install OpenSpec skills separately if needed.
 - **Long commands.** Give `exec_command` a `yield_time_ms` that covers the
   run. If it still returns before the command ends, wait with one
   `write_stdin` call with empty input and a yield of several minutes — never

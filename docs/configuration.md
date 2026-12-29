@@ -33,7 +33,7 @@ multi-machine, agent state and work sizing. The commands that read them are desc
 | `sync_max_attempts` | integer | `5` | How many consecutive transient failures the sync retries before it stops retrying and waits for you. |
 | `sync_retry_base_seconds` | integer | `sync_interval_seconds` | First retry delay. Each further failure doubles it. |
 | `sync_retry_cap_seconds` | integer | `1800` | Upper bound of the retry delay. |
-| `sync_protected_branches` | array of strings | `["main", "develop"]` | Branches on which the timer-driven sync refuses to commit a mirror. `sync --now` is allowed on them; a merge, rebase, detached `HEAD` or fresh planning lock still skips. The first entry is also the default for `recover_base_branch`. |
+| `sync_protected_branches` | array of strings | `["main", "develop"]` | Branches on which the timer skips the mapping audit. `sync --now` is allowed on them; a merge, rebase, detached `HEAD` or fresh planning lock still skips. The first entry is also the default for `recover_base_branch`. |
 | `recover_base_branch` | string | first entry of `sync_protected_branches`, else `main` | Branch that `recover` measures commits-since-fork and `LIMBO` Beads against. |
 | `claim_stale_seconds` | integer | `14400` | A claimed Bead with no commit older than this is reported by `recover` as stale. Reported for attention only; it never changes the exit code on its own. |
 | `state_dir` | path | `.nogging/state` | Directory under the main checkout that holds the worktree and rebase records. |
@@ -46,7 +46,7 @@ behind them.
 
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `session_agent` | string | `claude` | Agent a launch uses when you pass no `--agent`. |
+| `session_agent` | string | `claude` | Fallback when there is no explicit `--agent` and no route list for the role. |
 | `session_limits` | object | absent (no ceiling) | Most sessions of one agent that may run at once for this project on this host. See [the block below](#session_limits). |
 | `pi_extensions` | array of strings | `[]` | Names of the optional Nogging Pi extensions under `.pi/nogging/extensions/` that every `session launch --agent pi` loads, after the guard and in this order, for example `["glm-usage"]`. A name must be kebab-case, unique and have an `index.ts` in the launch working directory; otherwise the launch refuses before any side effect, naming the key and the value, and `validate` and `doctor` report a FAIL. The session record stores the loaded names and the launch output prints `pi-extensions=<names>`. An empty or absent list changes nothing, and other agents ignore the key. `init` scaffolds `[]` and `update` keeps your value. See [Pi extensions](pi-extensions.md) and [Using Nogging with Pi](using-with-pi.md). |
 | `pi_specialists.timeout_seconds` | integer | `1800` | Wall time in seconds of one in-process Pi specialist, a child Pi process the `specialist` tool of `.pi/extensions/nogging-specialists.ts` runs. When it runs out, the child's process group gets SIGTERM, then SIGKILL after 5 seconds, and the tool reports the timeout with the child's usage so far. A whole number from 1 to 86400; any other value, or none, means 1800. The extension reads the key from the configuration of the checkout that launched the session. Other agents ignore it. See [Using Nogging with Pi](using-with-pi.md#specialists). |
@@ -68,10 +68,13 @@ behind them.
 | `session_submit_verify_delay_seconds` | number | `0.5` | Polling interval while a send verifies that the message was submitted. Accepted range above 0 to 5. |
 | `session_delivery_timeout_seconds` | number | `15` | Timeout for verified message delivery. Accepted range 1 to 120. |
 | `session_checks_stale_seconds` | integer | `1800` | Age after which a cached pull-request check observation counts as stale. |
-| `session_launch_profile` | path | `.nogging/launch-profiles/trusted.json` | Launch profile used when `--profile` is not given. A configured value wins over the directory default. |
-| `session_launch_prompt` | path | `.nogging/launch-prompts/autonomous.md` | Launch prompt used when `--prompt` is not given. A configured value wins over the directory default. |
+| `session_launch_profile` | path | `.nogging/launch-profiles/restricted.json` | Claude profile fallback. An explicit profile takes precedence. `--full-access` selects `trusted` by default. |
+| `session_launch_prompt` | path | `.nogging/launch-prompts/no-autonomous-claim.md` | Default prompt when none is selected or configured. `--full-access` selects `autonomous` by default. |
 | `session_launch_profile_dir` | path | `.nogging/launch-profiles` | Directory searched for a profile named on the command line. |
 | `session_launch_prompt_dir` | path | `.nogging/launch-prompts` | Directory searched for a prompt named on the command line. |
+| `orchestrator_happier_timeout_seconds` | number | `15` | Timeout for the Happier CLI. |
+| `orchestrator_happier_stop_checks` | integer | `3` | Number of status checks after requesting a stop. |
+| `orchestrator_happier_stop_check_seconds` | number | `1` | Delay between stop checks. |
 | `orchestrator_lock_ttl_seconds` | integer | `86400` | Age after which another host's orchestrator lock counts as stale. |
 | `orchestrator_poll_seconds` | number | `5` | Seconds between the supervisor's checks that the orchestrator session is still alive. |
 
@@ -163,9 +166,9 @@ An optional object. Every key is optional, and the defaults are:
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
 | `enabled` | boolean | `true` | `false` turns admission off. |
-| `cap_percent` | number | `92` | A launch is refused when a known window is already over this percentage. |
-| `estimate_percent` | number or object | `5` | Expected cost of one launch. An object sets it per agent (`claude`, `codex`, `pi`, `antigravity`) with an optional `default`. |
-| `stale_seconds` | number | `600` | Age after which an observation counts as unknown. For Pi it also sets how long the `pi-zai.json` snapshot is used before a probe refreshes it. |
+| `cap_percent` | number | `92` | Admission checks observed usage plus reservations and the launch estimate against this cap. |
+| `estimate_percent` | number or object | `5` | Fallback launch cost when a learned median is unavailable. An object sets it per agent (`claude`, `codex`, `pi`, `antigravity`) with an optional `default`. |
+| `stale_seconds` | number | `600` | Age threshold for stale observations. Codex windows remain usable until their individual resets. For Pi it also sets how long the `pi-zai.json` snapshot is used before a probe refreshes it. |
 | `on_unknown` | string | `warn` | `warn` launches with a warning when usage is unknown; `deny` refuses with exit 75. Pi usage is known when a Z.ai key is configured in Pi, so this applies to Pi whenever that quota is unknown; see [Pi via Z.ai](usage-limits.md#pi-via-zai). |
 | `size_multipliers` | object | `{"small": 0.5, "medium": 1, "large": 2}` | Scale for the estimate of a Bead labelled `size:<name>`. |
 | `exclude_roles` | array of strings | `["planning", "orchestrator"]` | Roles that skip the gate: any of `lead`, `specialist`, `planning`, `orchestrator`, `loop`. The internal `loop` role (scheduled loop runs) is gated unless listed. |
@@ -333,15 +336,14 @@ effect is in the [Multi-machine](#multi-machine) table above.
 ### `sync_protected_branches`
 
 An array of branch names, `["main", "develop"]` by default. The timer-driven
-sync never commits a mirror while `HEAD` is on one of them; an explicit
-`sync --now` may. An empty array protects nothing.
+sync skips the audit while `HEAD` is on one of them. An explicit `sync --now` may audit them. An empty array protects nothing.
 
 ### `agent_state_roots`
 
 An object whose keys are agents (`claude`, `codex`, `pi`, `antigravity`) and
 whose values are arrays of absolute or `~/` paths. Each path must be an
 existing directory below your home directory, never the home directory itself.
-A Bead gets a grant only through the `agent-state:<agent>` label.
+Request the grant with `--agent-state` or the Bead label `agent-state:<agent>`.
 
 ```json
 "agent_state_roots": {"antigravity": ["~/.gemini/antigravity-cli"]}

@@ -244,7 +244,7 @@ with tempfile.TemporaryDirectory(prefix="nogg bead context ") as directory:
         number = line.split(".", 1)[0]
         assert f"Hard rule {number} (AGENTS.md:{at}): " in out, (number, at, out)
     assert ("Hard rule 1 (AGENTS.md:%d): Execution agents (Main Worker and specialists) must not edit "
-            "`openspec/`; only rule 3's `task-done` ticks a box." % numbered[0][0]) in out, out
+            "`openspec/` because task status lives in Beads." % numbered[0][0]) in out, out
     assert "Hard rule 2 (AGENTS.md:%d): Work only on a Bead that has been claimed by the Main Worker." % (
         numbered[1][0]) in out, out
 

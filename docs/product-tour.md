@@ -6,6 +6,10 @@ nothing when a search finds no match, and the request to show "No results found"
 Everything here can be read without images. To run the example yourself, start with the
 [installation guide](installation.md).
 
+For the same example on `develop`, [see the five stages](guide-diagrams.md#daily-workflow).
+In [T3 Code](using-with-t3.md) you can open the Lead chat directly to ask about
+a failing test. The session commands below are for the supervised route.
+
 ## The tour in reading order
 
 Each step names what you see and what you decide. The same steps, with their
@@ -17,7 +21,7 @@ expected terminal output, are in [Your first change](first-change.md).
 2. **The plan.** In `/plan` a planner turns the request into a change with one task,
    "Show a message for an empty search", and a check for the criterion. *You decide*
    whether to approve the plan; nothing runs before you do. The planner materializes
-   the task into a Bead.
+   the task into a Bead under the change epic.
 3. **The task has an owner.** A Lead Agent claims the one Bead and works in its
    own worktree and branch. You watch it with `./scripts/nogg session list` and
    `session log <name> --follow`, and send guidance with `session send`.

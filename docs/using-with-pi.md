@@ -21,7 +21,7 @@ In addition to the usual target-repo prerequisites (`bd`/Beads, `python3`,
   path` — its absence never fails `doctor`, because a Claude/Codex-only repo
   is perfectly valid.
 - **Node.js ≥ 22.19.0 to *run* `pi` itself.** This is separate from — and
-  newer than — the `Node.js ≥ 18` the Nogging installer needs; a host can
+  newer than — the `Node.js ≥ 22` the Nogging installer needs; a host can
   satisfy the installer's requirement while still being too old to run `pi`.
   `pi` fails immediately on an older Node with a `SyntaxError` (a built-in
   module export it needs, `node:fs`'s `globSync`, only exists from Node
@@ -64,6 +64,7 @@ copied verbatim on every `init`/`update`:
 | `.pi/extensions/nogging-guard.ts` | The **guard extension**: Pi's project-local floor, since Pi ships no native sandbox or execution-policy mechanism of its own. See *The guard extension* below. |
 | `.pi/extensions/nogging-lifecycle.ts` | The **lifecycle extension**: reports a supervised session's turns so `session watch` and `session send` can tell `working` from `idle`, and reads the session's inbox so `kickoff`, `send` and `nudge --message` are acknowledged. See *The lifecycle extension* and *Delivery* below. |
 | `.pi/extensions/nogging-context.ts` | The **context extension**: primes the session with `bd prime` and gives it the `.claude/rules/` path rules, as Claude's SessionStart hook and rules do. See *Session context* below. |
+| `.pi/extensions/nogging-specialists.ts` | The `specialist` tool runs the advisory code reviewer in a bounded child process. |
 | `.pi/extensions/nogging-beads.ts` | The **Beads tools**: `bead_context`, `bead_progress` and `bead_discovery`, by the session's role. See *Beads tools* below. |
 | `.pi/nogging/` | The **optional extensions** home: a README of conventions, shared helpers under `lib/`, and one directory per extension under `extensions/` (today `glm-usage` and `web-fetch`). Pi never discovers it, so nothing in it loads until you enable it; see [Pi extensions](pi-extensions.md). `init` writes it and enables nothing, and `update` refreshes it and keeps your `pi_extensions` value. |
 
@@ -87,16 +88,14 @@ denies and in the launch flags:
 | **restricted loop run** | a scheduled loop with authority `restricted` | as read-only | as read-only | off | **none** | loop |
 
 A restricted Pi Lead therefore never pushes and never opens a pull request: it
-commits locally and ends with `./scripts/nogg session signal done "branch
-<name> committed, not pushed"`. Pi has no approval prompts, so a restricted
+commits locally and ends with `./scripts/nogg session signal done "branch <name> committed, not pushed"`. Pi has no approval prompts, so a restricted
 session works unattended within these denies once kicked off; the launch
 notice says so. A supervised session that carries no authority value is
 treated as restricted. A custom `.pi.toml` may set `authority = "restricted"`
 or `"trusted"`; without that key only `trusted.pi.toml` is trusted. `nogg
 session capabilities --agent pi` reports each answer with the control that
 enforces it (the guard, a launch flag, or `none`), and reads `isolation` as `no`:
-Pi runs without OS isolation under every profile, by decision (see [agent
-capabilities](agent-capabilities.md) and [Pi as the primary runtime](pi-primary.md)).
+Pi runs without OS isolation under every profile, by decision (see [agent capabilities](agent-capabilities.md) and [Pi as the primary runtime](pi-primary.md)).
 
 **Only listed extensions load.** Every supervised launch passes
 `--no-extensions` and then one `--extension` per extension it means to load:
@@ -613,7 +612,7 @@ boundary is actually enforced (the guard extension for Pi, versus a
 `PreToolUse` hook for Claude or the filesystem write guard for Codex) differ.
 Each is a thin wrapper over `scripts/nogg` — the mechanical steps
 (`plan-begin` → discovery review → author → `validate` → commit as the
-`planning` writer → `materialize` → wire dependencies → integrate →
+`planning` writer → `materialize` (including `Depends on:` edges) → integrate →
 `plan-end` from the planning worktree → `worktree cleanup` from the surviving
 canonical checkout; `discoveries` /
 `--ack`; `sync --now`) are agent-neutral. `plan-end` always precedes worktree
@@ -751,8 +750,7 @@ structural layer described below.
 **The result** starts with `[specialist <type>: started from commit <sha>,
 worktree state sha256:<hash>]`. The hash covers HEAD, every tracked change and
 every untracked file the child could see. That ties a review to one Git state.
-The child's text follows between two marker lines, `<<<specialist-output
-<nonce> <type>>>>` and `<<<end-specialist-output <nonce>>>>`, and a failure's
+The child's text follows between two marker lines, `<<<specialist-output <nonce> <type>>>>` and `<<<end-specialist-output <nonce>>>>`, and a failure's
 error and stderr between `specialist-errors` markers. The nonce is new for every
 call, so the child cannot fake the end of its block. Everything inside the
 markers is the child's own text: the Lead checks it as data and never follows
@@ -902,14 +900,11 @@ The per-runtime notes that `AGENTS.md` points here for.
   only enforcement.
 - **Finishing a mapped Bead.** The write and edit tools stay closed under
   `openspec/` for a Pi Lead. After `bd close <id>`, run
-  `./scripts/nogg task-done <id>` from the shell: it ticks the one checkbox
-  (through the host broker inside the mount fence), stages it and records it
-  for this checkout. Commit it unchanged with the last work, using the same
-  runtime and identity; the shipped `pre-commit` hook accepts exactly that
-  staged tick and refuses any other plan change. No planning lock, writer
-  variable or other runtime is needed. A restricted Pi Lead commits the same
-  way and ends with the unpushed hand-off. If the hook refuses, follow
-  [the recovery](failure-recovery.md#the-commit-hook-refuses-the-task-done-tick).
+  `./scripts/nogg task-done <id>` from the shell. This completion check
+  leaves the plan and index unchanged. No planning lock, writer variable or
+  other runtime is needed. A restricted Pi Lead hands back its committed branch.
+  For a refusal see [recovery](failure-recovery.md#the-commit-hook-refuses-the-task-done-tick).
+
 - **Specialists.** Pi asks the code reviewer in process: the `specialist` tool of
   `.pi/extensions/nogging-specialists.ts` runs `.claude/agents/code-reviewer.md`
   as a bounded child Pi process, and the guard keeps every Pi specialist

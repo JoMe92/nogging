@@ -1,7 +1,7 @@
 title: Nogging
 description: >-
   Nogging gives teams of AI coding agents clear roles, OpenSpec plans and
-  Git-evidenced work for Claude Code, Codex and Pi. Antigravity is experimental.
+  Beads tasks linked to Git commits. Use T3 threads or supervised sessions.
 url: https://jome92.github.io
 baseurl: /nogging
 lang: en
@@ -83,7 +83,7 @@ defaults:
     values:
       layout: home
       nav_exclude: true
-      description: Nogging gives teams of AI coding agents clear roles, OpenSpec plans and Git-evidenced work for Claude Code, Codex and Pi. Install it and run your first change.
+      description: Plan a change in OpenSpec, assign Beads to coding agents and review Git evidence. Choose T3 threads or supervised sessions.
   - scope:
       path: "404.md"
     values:
@@ -160,12 +160,19 @@ defaults:
       nav_order: 5
       description: Compare Nogging with spec-kit, OpenSpec alone, Beads alone and plain Claude Code subagents to decide which fits your team and repository.
   - scope:
+      path: "guide-diagrams.md"
+    values:
+      parent: Concepts
+      nav_order: 6
+      permalink: /guide-diagrams.html
+      description: Five diagrams with text equivalents covering setup, daily work, roles, architecture and the T3 Code workflow.
+  - scope:
       path: "guides.md"
     values:
       title: Guides
       has_children: true
       nav_order: 3
-      description: Task guides for running Nogging with Claude Code, Codex, Pi, Antigravity and herdr, choosing models, and managing supervised agent sessions.
+      description: Choose a T3 Code or supervised workflow, compare runtimes, select models and follow a change through review.
   - scope:
       path: "using-with-claude-code.md"
     values:
@@ -189,7 +196,7 @@ defaults:
     values:
       parent: Guides
       nav_order: 3.2
-      description: Plan and delegate Nogging work in T3 threads.
+      description: Set up T3 Code worktrees, delegate to planner and Lead chats, record results and check what has been verified.
   - scope:
       path: "pi-primary.md"
     values:
@@ -249,37 +256,25 @@ defaults:
     values:
       parent: Guides
       nav_order: 15
-      description: The task brief of nogg bead context - one read-only, sourced view of a Bead's task, requirements, dependencies, discoveries, rules, progress and test runs for every runtime, and what it says when it cannot know.
+      description: Read a task, dependencies, progress, evidence and test results with nogg bead context. Spot missing data before handing work to another runtime.
   - scope:
       path: "product-tour.md"
     values:
       parent: Guides
       nav_order: 18
-      description: A short tour of one sample change from request to review decision, as plain text.
+      description: Follow a sample search fix from request to approval, with a choice of T3 Code or supervised sessions.
   - scope:
       path: "agent-capabilities.md"
     values:
       parent: Guides
       nav_order: 16
-      description: What a supervised Lead of Claude Code, Codex, Pi or Antigravity may do, which control enforces each answer, and where OS isolation exists - reported, never enforced.
-  - scope:
-      path: "pi-primary.md"
-    values:
-      parent: Guides
-      nav_order: 17
-      description: Make Pi the preferred runtime for Lead and specialist work beside Claude Code and Codex, what differs per runtime, and why Pi runs without OS isolation.
+      description: Compare Claude Code, Codex, Pi and Antigravity controls, privileges and isolation for supervised work.
   - scope:
       path: "pi-extensions.md"
     values:
       parent: Guides
       nav_order: 12
       description: Optional Pi extensions for Nogging - the .pi/nogging layout, writing and testing an extension, enabling it, and the glm-usage Z.ai quota footer.
-  - scope:
-      path: "agent-capabilities.md"
-    values:
-      parent: Guides
-      nav_order: 16
-      description: Compare what Claude Code, Codex, Pi and Antigravity enforce in Nogging and with which mechanism - write boundary, command floor, restricted authority, OS isolation, context, supervision, specialists, model providers and web access.
   - scope:
       path: "testing-policy.md"
     values:

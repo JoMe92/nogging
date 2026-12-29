@@ -19,8 +19,13 @@ def require(rel, *phrases):
         if phrase.casefold() not in value.casefold():
             bad.append(f"{rel}: missing {phrase!r}")
 
-# The launch prompts and the security model are the contract; other guidance
-# prose is not tested.
+# Keep the authority in published guidance consistent with launch and planning.
+require("docs/architecture.md", "Execution roles stay read-only under `openspec/` even while a planner holds a fresh lock",
+        "Only the lock owner may write in the planning checkout")
+require(".nogging/launch-prompts/orchestrator.md", "FULL-ACCESS", "HOST-ACCESS", "command floor retained")
+require("docs/using-with-t3.md", "`Nogging-Writer: planning` trailer", "reachable from local `develop`")
+for rel in (".claude/commands/plan.md", ".codex/prompts/plan.md", ".pi/prompts/plan.md"):
+    require(rel, "only in a plain terminal outside T3 and Nogging sessions", "points to a missing task")
 require("docs/security-model.md", "`search_web`", "`read_url_content`",
         "restricted requires approval", "sanitized reasons")
 
@@ -51,7 +56,7 @@ require(".nogging/launch-prompts/orchestrator.md", "never fall back to direct `c
 require("docs/security-model.md", "## A leftover Console state",
         "A trusted Codex is not fenced from a leftover Console state at all: residual risk",
         "**A restricted Codex (`workspace-write`) can read the secret**",
-        "`./scripts/nogg update` retires", "not a sandbox")
+        "`npx github:JoMe92/nogging#<tag> update` retires", "not a sandbox")
 
 # TASK-TCO-003: the T3 orchestrator role names the hand-off and return commands, the child fields and
 # the rules that keep it orchestrate-only, and points to the rest instead of copying it; the guide
@@ -83,17 +88,24 @@ for copied in ("Hard rule", "hard rules of", "Never echo a credential"):
     if copied in text("templates/t3/roles/orchestrator.md"):
         bad.append(f"templates/t3/roles/orchestrator.md: copies {copied!r} from AGENTS.md")
 
-# The verified task-done tick (repair-lead-completion §1): every Lead instruction
-# set names the one generated checkbox as the only OpenSpec change it commits,
-# and Pi guidance commits it without another runtime or writer.
+# Closing a Bead must never send a Lead back to the retired plan writer.
+for rel in ("AGENTS.md", "templates/agents-block.md", "templates/skills/nogging-lead-workflow/SKILL.md"):
+    require(rel, "Task status lives in Beads", "`bd close <id>`", "`./scripts/nogg task-done <id>`",
+            "This completion check changes no file and stages nothing", "`openspec/`")
+    if re.search(r"ticks (a box|and stages)|stages exactly that checkbox", text(rel)):
+        bad.append(f"{rel}: still instructs a Lead to tick the plan")
 for rel in ("AGENTS.md", "templates/agents-block.md"):
-    require(rel, "only rule 3's `task-done` ticks a box", "it ticks and stages the checkbox",
-            "the one `openspec/` change your last commit carries", "on a refusal follow its reason")
-require("templates/skills/nogging-lead-workflow/SKILL.md", "stages exactly that checkbox",
-        "Never edit or re-stage the row by hand", "a real mismatch in the plan is a discovery")
+    require(rel, "must not edit `openspec/`", "on a refusal follow its reason")
+require("templates/skills/nogging-lead-workflow/SKILL.md", "Never edit `openspec/`",
+        "a real mismatch in the plan is a discovery")
+for rel in (".claude/commands/plan.md", ".codex/prompts/plan.md", ".pi/prompts/plan.md",
+            ".nogging/launch-prompts/planning.md", "templates/skills/nogging-planning/SKILL.md",
+            "templates/antigravity/skills/nogging-plan/SKILL.md"):
+    require(rel, "`Depends on:`", "materialize")
 require("docs/using-with-pi.md", "The write and edit tools stay closed under `openspec/` for a Pi Lead",
-        "accepts exactly that staged tick", "No planning lock, writer variable or other runtime is needed")
-require("docs/failure-recovery.md", "task-tick-check: refused:", "Never set `NOGGING_WRITER` or skip the hook")
+        "leaves the plan and index unchanged", "No planning lock, writer variable or other runtime is needed")
+require("docs/failure-recovery.md", "task-tick-check: refused:", "Never set `NOGGING_WRITER` or skip the hook",
+        "stages nothing", "A later sync cannot commit the tick")
 
 # Generic routing guidance (configurable-agent-routing Decision 9): the procedure, not a fixed
 # Codex model, and no Product Owner Codex cost policy in any shipped prompt, command or doc.

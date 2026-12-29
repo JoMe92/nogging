@@ -7,6 +7,11 @@ the delivery loop. For the vision see
 [Vision and architecture](https://jome92.github.io/nogging/vision-and-architecture/); for the data contracts
 see [Architecture](architecture.md).
 
+Choose [T3 Code chats](using-with-t3.md) for parent and child threads or the
+supervised route below for named sessions with logs and signals. On `develop`,
+task status lives in Beads on both routes. The [v3.69.0 guide](https://github.com/JoMe92/nogging/blob/v3.69.0/docs/operating-model.md)
+covers the earlier completion protocol.
+
 ## Supervised session authority
 
 Nogging starts Lead and specialist sessions on the delivery host (tmux or herdr),
@@ -15,21 +20,20 @@ with durable records under `.nogging/state/sessions/` and append-only logs.
 does not authorize work: claim only what the operator directs, not self-assigned
 `bd ready` work. Restricted sessions cannot push, sync Dolt remotely or use
 destructive shell operations. Trusted `--full-access` sessions may commit and
-push only their authorized change; all other boundaries still apply. The command
-floor applies to every profile except the documented Orchestration Agent exception.
+push only their authorized change; all other boundaries still apply. Only the Claude session orchestrator can lift the command floor.
 Never echo credentials or pass them on a command line.
 
 ## Roles
 
 - **Product Owner:** describes desired outcomes, decides ambiguities, accepts and archives changes.
-- **Orchestration Agent:** an always-on session above Planning and the Lead Agent that drives the delivery loop — reads the whole state and launches, steers and stops Planning and Lead sessions. Orchestrate-only by default; see *Orchestration* below.
+- **Orchestration Agent:** an optional T3 parent chat or supervised session that coordinates work — reads the whole state and launches, steers and stops Planning and Lead sessions. Orchestrate-only by default; see *Orchestration* below.
 - **Planning Agent:** works only in a deliberate planning session; writes OpenSpec and creates/reconciles Beads.
-- **Main Worker:** the role name of the **Lead Agent**, the session that implements a change. It selects `bd ready`, delegates isolated implementation work, validates, commits, records evidence and closes Beads. This page says Lead Agent from here on.
-- **Specialists:** work only on a claimed Bead and report results to the Lead Agent.
-- **Sync timer:** polls every 30 seconds and mirrors facts only.
+- **Main Worker:** the role name of the **Lead Agent**, the session that implements a change. It claims an authorized ready Bead, implements it, tests, commits, records evidence and closes it. This page says Lead Agent from here on.
+- **Code reviewer:** the one specialist reviews a claimed Bead and returns findings to the Lead.
+- **Sync timer:** optionally audits mappings every 30 seconds and records local health.
 
-The role hierarchy is **Product Owner → Orchestration Agent → {Planning Agent,
-Lead Agent} → Specialists**. Planning and the Lead Agent still connect only
+The role hierarchy is **Product Owner → optional orchestrator → planner or Lead**.
+Only the Lead requests a specialist review. Planning and the Lead Agent still connect only
 through the shared OpenSpec/Beads state; the Orchestration Agent is the agent
 that holds the loop the Product Owner would otherwise hold by hand.
 
@@ -76,7 +80,7 @@ there. For each Bead the Lead Agent follows this path:
    never poll it: every poll re-sends the agent's whole context, so waiting
    costs tokens without doing work. Then `bd close <id>`, `./scripts/nogg
    task-done <id>` and the evidence note: the checks that ran and anything open.
-   The sync timer then mirrors the closure into `execution-log.md`.
+   The check reads the closed Bead and leaves the plan and index unchanged.
 
 When a direct `bd` claim or write waits during multi-machine sync, run it once
 as a single blocking call with a generous timeout. Silence does not establish
@@ -99,46 +103,34 @@ multi-machine mode retain the required `bd dolt pull` before reading Beads and
 `bd dolt push` after a Bead write. Where practical, schedule that push outside
 a burst of claims; do not skip either sync point.
 
-A specialist owns none of steps 2, 8, or 9: claiming, closing, status changes,
-the evidence note, and the commits stay with the Lead Agent. See *Specialist
-delegation* and the Claude Code *Tool notes* in `AGENTS.md` and the definitions in `.claude/agents/`.
+A specialist only returns findings: claiming, closing, status changes,
+the evidence note, and the commits stay with the Lead Agent. See the Claude Code *Tool notes* in `AGENTS.md` and the definitions in `.claude/agents/`.
 
 The code reviewer in `.claude/agents/` is a **Claude Code** mechanism — it is a
 Task-tool subagent and is not ported to Codex, and there is no MCP bridge
-exposing it. A **Codex** Lead Agent has no in-process subagent mechanism, so
-it either does the isolated work inline under the same constraints, or — when
-the operator wants a separate observable process — starts one with
+exposing it. For a separate observable review, a supervised **Codex** Lead starts a reviewer with
 `scripts/nogg session launch --agent codex --role specialist:<type>
---bead <id>`. Either way every specialist boundary rule still holds: one
+--bead <id>`. Every specialist boundary rule still holds: one
 already-claimed Bead, no `openspec/` writes, no claim/close/commit, plan-relevant
 findings reported to the Lead Agent as discoveries. `AGENTS.md` *Tool notes*
 states the same.
 
 ## Commands
 
-Three slash commands under `.claude/commands/` are the operator's entry points
-into the workflow. Each is a thin, declarative wrapper over `scripts/nogg`
-plus a persona instruction — they orchestrate existing primitives, they do not
-reimplement the planning lock, discovery sorting, or sync.
+Claude Code and Codex ship four entry points. Pi ships the first three.
+See [Claude Code](using-with-claude-code.md), [Codex](using-with-codex.md)
+and [Pi](using-with-pi.md) for the corresponding commands and prompts.
 
-| Command | May do | May **not** do |
+| Entry point | Action | Boundary |
 | --- | --- | --- |
-| `/plan` (`plan.md`) | Allocate `plan/<planning-id>/<description>` from updated `origin/develop`, then in that isolated worktree run `plan-begin` → discovery review → conditional archive (if `doctor` reports a change ready — `openspec archive <change>`, review the merged `specs/`, `validate`, commit as `planning`) → design dialogue → author/revise → `validate <change>` → commit `openspec/` as the `planning` writer → `materialize <change>` → wire Beads dependencies explicitly → fast-forward integrate into `develop` → `plan-end` from the planning worktree → `worktree cleanup` from the surviving canonical checkout (`plan-end` always precedes worktree retirement; validation is `./scripts/nogg validate <change>` plus `openspec validate <change> --strict --no-interactive`). If cleanup refuses, the planner reports the hand-off — `./scripts/nogg session stop <name>`, then `./scripts/nogg worktree cleanup <record>` from the canonical checkout — and stops, which is the normal end for a Codex planner. A supervised planner (`session launch --role planning --planning-id <id> --description <desc>`) gets its worktree at launch, stays idle until kickoff and acquires the canonical, session-owned planning lock itself. The commit precedes `materialize`, so a crash between them never leaves Beads without a committed spec (`materialize` is idempotent). Ask architecture questions in the design dialogue and `planning-interview`. | Write planning artifacts in the shared checkout; force or release a planning lock another session holds; pre-acquire the lock for a child planner; claim an associated Bead; clean a dirty or unintegrated planning worktree; do execution work; or auto-delete an orphaned Bead. |
-| `/discovery-review` (`discovery-review.md`) | Run `scripts/nogg discoveries` and render its index unchanged (blocking first); show the notes under review with `scripts/nogg discoveries --show <id>...`, at most ten IDs per call. Per discovery, offer: carry into a `/plan` session, acknowledge via `scripts/nogg discoveries --ack <id>`, or leave pending. | Acquire the planning lock. Create or modify any file under `openspec/`. |
-| `/sync-now` (`sync-now.md`) | Run `scripts/nogg sync --now`: signal a resident sync daemon if one exists, else run one reconciliation pass directly. | Retry, loop, or `--force` when the 30-second timer holds the sync lock — report the contention and stop. |
+| `/plan` | Review discoveries, discuss the change, validate and commit the plan, then materialize the tasks. | Use the planner’s own locked worktree. Only archive ready work with owner approval. |
+| `/discovery-review` | List discoveries, inspect up to ten notes at a time, carry work into planning or acknowledge it. | Leave the plan untouched. |
+| `/sync-now` | Run `scripts/nogg sync --now` for an immediate mapping audit. | Report contention and stop. No forced retry or change to the plan. |
+| `/orchestrate` | Coordinate authorized planning and Lead sessions. | Keep decisions and acceptance with the owner. |
 
-`AGENTS.md` keeps a one-line pointer to these files and the equivalent manual
-`scripts/nogg` sequence, so a non-Claude tool can run the same steps by
-hand. A Codex session invokes the same three commands from
-`.codex/prompts/{plan,discovery-review,sync-now}.md`; see
-[`using-with-codex.md`](using-with-codex.md) for the Codex specifics (the
-`.codex/` payload, the execpolicy floor, the out-of-process specialist model,
-and the known limitations). A Pi session invokes them from
-`.pi/prompts/{plan,discovery-review,sync-now}.md`; see
-[`using-with-pi.md`](using-with-pi.md) for the Pi specifics (the guard
-extension, the out-of-process specialist model, and the explicit limitation
-that Pi's `restricted` level is floor-only with no network or filesystem
-sandbox).
+The supervised orchestrator uses tmux. A [T3 parent](using-with-t3.md#orchestrating-in-t3)
+instead hands work to a planner with `plan delegate` and to a Lead with `bead delegate`.
+It checks the corresponding returns in the main checkout.
 
 ### Planning only
 
@@ -150,8 +142,7 @@ A bare launch stays idle; an optional `--bead` is context only and is never clai
 the planner runs `plan-begin` itself. That takes the canonical planning lock in the main checkout,
 owned by that session. Nobody acquires the lock on its behalf, and a second planner reports the
 named owner and stops. It then writes or revises OpenSpec, runs validation, commits the change as the
-`planning` writer, and materializes Beads. It wires Beads dependencies explicitly and does not infer
-them from task order. It fast-forward integrates the planning branch into `develop`, then runs
+`planning` writer, and materializes Beads. Materialization applies the explicit `Depends on:` fields. Task order implies no dependency. It fast-forward integrates the planning branch into `develop`, then runs
 `./scripts/nogg plan-end` from the planning worktree (`plan-end` always precedes worktree
 retirement) and, as the very last command, retires the clean, integrated worktree with
 `./scripts/nogg worktree cleanup <record>` from the surviving canonical checkout. If cleanup
@@ -164,6 +155,11 @@ idempotent and the committed spec is the source of truth). Stop, cleanup and rec
 release another session's planning lock. A held planning lock never makes `openspec/` writable for
 an execution role. If an active Bead loses its task mapping, stop and resolve the orphan
 explicitly; do not delete it.
+
+Outside supervision, adopt a linked worktree before planning. A T3 thread
+identified by `T3CODE_THREAD_ID` runs `./scripts/nogg plan-begin`. A terminal
+without a session or thread uses `./scripts/nogg plan-begin --owner <label>`
+with a kebab-case name. A Lead cannot become a planner by setting a writer variable.
 
 ## Task sizing
 
@@ -350,25 +346,14 @@ why it is fast. The steps:
    outgrows a limit, stop and hand the task back with `needs-spec`.
 4. The Lead validates, commits and closes as for every Bead: each commit
    carries the `[<bead-id>]` token and the Bead closes with an evidence note.
-   `./scripts/nogg task-done <bead-id>` ticks nothing for a fast-lane Bead and
-   exits zero. There is no execution-log entry, because there is no change to
-   mirror into.
+   `./scripts/nogg task-done <bead-id>` checks the fast-lane limits.
 
-For any closed Bead, `task-done` ticks a uniquely mapped task; a valid standalone
-or change follow-up has no checkbox and succeeds without writing. It refuses
-unreadable tracker data, incomplete or ambiguous mappings, and ambiguous or
-disabled fast-lane labels. Fast-lane size checks still apply before success.
-Restricted sessions use the checkout-aware broker for the same checks.
-A tick changes exactly one byte of the task row. `task-done` first refuses
-other uncommitted changes to that file, a changed index entry or mode, and a
-checkout registered for another change. It then stages the tick and records
-it, bound to the checkout, Bead, base commit and blobs, under
-`.nogging/state/task-ticks/`. The shipped `pre-commit` hook runs
-`nogg task-tick-check`, which accepts that one staged change in the Lead's
-commit after rechecking it against HEAD and the tracker, and refuses every
-other `openspec/` change, a specialist and a stale record. After the commit,
-a repeated `task-done` is a no-op; if HEAD moved before it, run `task-done`
-again to re-verify the pending tick.
+For any closed Bead, `task-done` checks the tracker and mapping, then exits
+without writing a file, staging a change or calling a sandbox broker. A valid
+standalone Bead, epic or follow-up needs no task line. An archived or absent
+task produces a diagnostic. An open Bead, unreadable tracker, conflicting labels,
+duplicate task or disabled fast lane causes a refusal. Follow the reason and
+[record a discovery](#discoveries) for a plan mismatch.
 
 `validate`, `materialize`, `sync`, the completion check and the archive
 readiness treat a fast-lane Bead as an unmapped Bead: they report no defect for
@@ -401,9 +386,10 @@ The **Orchestration Agent** is a third session persona, above the Planning Agent
 and the Lead Agent. It runs always-on as a supervised
 `nogg-orchestrator-<slug>` tmux session (the Orchestration Agent is pinned to
 tmux and always runs on tmux, even if herdr is configured as the default backend) that a rendered systemd **user service**
-keeps alive across a crash or a host reboot, resuming its own conversation with
-`claude --continue`. The launched session registers with Remote Control, so the
-Product Owner can read and drive it from a phone with no SSH. Exactly one runs
+keeps alive. Native Claude and Codex can resume the verified, recorded
+conversation. Codex/Happier cannot automatically resume an established
+conversation without that verification. Claude Remote Control and the Happier
+app provide phone access on their respective paths. Exactly one supervisor runs
 at a time, guarded by `.nogging/locks/orchestrator.lock` (which records
 `{pid, host, created_at, pid_start, pid_ns}`; staleness is bound to holder
 process liveness across PID namespaces rather than age alone, independent of
@@ -425,7 +411,7 @@ does **not** edit implementation code. When a spec change is needed it starts or
 directs a planning session; when a change is ready it launches a Lead session
 and steers it through the log and `attach`. It never does the sub-session's Bead
 work itself, and the sub-sessions it launches keep their normal
-`restricted` / `trusted` profiles — only the conductor is unfenced. When
+`restricted` / `trusted` profiles — the Codex orchestrator retains its command floor. When
 `doctor` reports a `NOTE change ready to archive: <change>`, it directs a
 planning session to run `/plan`'s archive step for that change — starting one
 if none is running, or naming the change to one already running — and never
@@ -713,10 +699,9 @@ exemption: the local `commit-msg` hook and CI honour it identically, so a
 planning commit needs no Beads ID token but still needs the Conventional
 subject.
 
-The timer makes local commits only when there is a tracked execution-log
-update; it never pushes. Its mirror commit is
-`chore(sync): mirror Beads execution evidence` with a `Nogging-Writer: sync`
-trailer.
+The timer audits Bead mappings and records health under `.nogging/state/`.
+It never commits or pushes. The historical `Nogging-Writer: sync` trailer
+still identifies older commits.
 
 ## Test integrity
 
@@ -738,8 +723,8 @@ Without `--enforce` the script prints its findings and exits 0. With it, the scr
 exits 1 while a finding is uncleared. It runs in the `nogg test` bead stage. A base
 that does not resolve exits 2.
 
-CI enforcement is an opt-in a maintainer adds to the workflow: a step in a job that
-fetches the full history and the base ref (as the `invariants` job does), for example
+This repository’s `invariants` job enforces the rule on pull requests.
+A consumer workflow with full history and the base ref can use the same step.
 
 ```yaml
       - name: No test is deleted, skipped or weakened without a Test-Integrity trailer
@@ -920,8 +905,7 @@ known gap, and states the `Bash(*)` merge consequence for `restricted` Claude
 sessions in a repository that tracks that allow.
 
 The **single exception** is the `orchestrator` profile combined with
-`--role orchestrator`. That profile runs `bypassPermissions` with an empty deny
-list and carries `nogging_floor: false` / `nogging_openspec_readonly:
+`--role orchestrator`. That Claude profile runs `bypassPermissions` with an `AskUserQuestion` deny and carries `nogging_floor: false` / `nogging_openspec_readonly:
 false`; those two keys are read **only** for `--role orchestrator`, and for that
 role only the floor merge and the per-session `openspec/**` deny are skipped —
 so the Orchestration Agent runs with full command access and `openspec/`
@@ -959,9 +943,9 @@ From any plain SSH shell (no `TERM`, no tmux client needed). This table is parti
 | `session stop <name> [--reason <text>]` | interrupt the agent, terminate the backend session after the grace period, record `stopped` with `ended_at`/`exit_reason`. Idempotent. |
 | `session reap` | move every active-state record whose backend session is gone to `failed` (a live one is untouched), so `cleanup` can retire it. |
 | `session cleanup [<name>] [--reap]` | remove a lingering backend session, archive-rotate the log (including rotated `.1..N` files), retire the record. **Refuses** a `starting`/`running`/`idle` record — stop or `--reap` it first. Stops the shared tmux server only when its own listing succeeds and is empty. |
-| `orchestrator run` | the idempotent supervisor the systemd unit runs: acquire the orchestrator lock, adopt or start the `nogg-orchestrator-<slug>` session (pinned to tmux; `claude --continue` when a prior conversation exists), block until it exits, release the lock, exit non-zero. Takes `--force` to reclaim a stale lock. |
+| `orchestrator run` | the idempotent supervisor the systemd unit runs: acquire the orchestrator lock, adopt or start the `nogg-orchestrator-<slug>` session (pinned to tmux; verified exact resume on native Claude and Codex), block until it exits, release the lock, exit non-zero. Takes `--force` to reclaim a stale lock. |
 | `orchestrator status [--json]` | the unit's enabled/active state, whether user lingering is on, the lock holder, the selection and its exact-trust preflight, the live session with its agent, authority label (`FULL-ACCESS` for Claude, `HOST-ACCESS (command floor retained)` for Codex) and retained-floor status, conversation and Happier IDs, readiness, whether exact resume is verified for the selection, usage attribution, model and last log lines; `--json` is the versioned document of `schemas/orchestrator-status/v1`. `session list`, `doctor` and `recover` print the same line. Read-only. |
-| `orchestrator stop` \| `restart [--supervisor-only]` | stop-and-disable the unit (ending the session and releasing the lock; idempotent), or restart it (terminating the live session to relaunch Claude with updated prompt/settings while resuming transcript; `--supervisor-only` restarts the supervisor without ending the tmux session). |
+| `orchestrator stop` \| `restart [--supervisor-only]` | stop-and-disable the unit (ending the session and releasing the lock; idempotent), or restart it (terminating the live session to relaunch the selected runtime with updated settings and verified resume where available; `--supervisor-only` restarts the supervisor without ending the tmux session). |
 
 ### Relationship to Task-tool specialists
 

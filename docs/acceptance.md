@@ -3,7 +3,7 @@
 This is the reproducible end-to-end procedure that validates the **whole**
 Nogging toolkit against a fresh target repository: install → readiness →
 planning session → materialize → a simulated execution with specialist
-delegation → mechanical sync → discovery review → `doctor` / `audit` → a dated,
+delegation → mapping audit → discovery review → `doctor` / `audit` → a dated,
 signed acceptance report.
 
 Each step is tagged:
@@ -22,7 +22,7 @@ change the other, and keep the step order and tags in step.
 | Need | Why | Check |
 | --- | --- | --- |
 | `git` >= 2.30 | throwaway repo, commits, `git diff` assertions | `git --version` |
-| `node` >= 18 | runs the installer (`bin/cli.js`) | `node --version` |
+| `node` >= 22 | runs the installer (`bin/cli.js`) | `node --version` |
 | `bash`, coreutils | the harness and `scripts/test` | — |
 | `bd` (Beads) + `dolt` | real-backend run only ([A] + full [M]); the `--mechanical` subset stubs both | `bd version`, `dolt version` |
 | An **isolated** Beads workspace | so acceptance Beads never mix with real work | run in a throwaway repo, or a dedicated `.beads` |
@@ -160,7 +160,7 @@ no network. That subset also runs in the `checks` CI job.
   `git -C "$target" branch -d plan/acceptance/example`.
 - **Expected:** `planning session lock released`; the lock file is gone; the
   example change is on the target's default branch.
-- **Why here:** the mechanical sync refuses to mirror while a planning session
+- **Why here:** the scheduled audit skips its pass while a planning session
   is open or while `HEAD` is on a protected branch (the sync-safety guard), so the
   runbook ends planning and moves onto a change branch before the sync
   round-trip — matching the operating model, where execution and the
