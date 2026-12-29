@@ -109,7 +109,11 @@ report is committed, treat neither as fact.
 
 ### Open the orchestrator chat
 
-The Product Owner opens it by hand, once, in T3: in the project folder, titled `Orchestrator`, in
+From [ordinary project chat](project-chat.md), keep the current conversation as orchestrator or
+return to its verified counterpart. Use the existing provider and permissions. If delegation is
+unavailable, prepare the hand-off here. The following explicit Claude setup is optional.
+
+To choose that profile, the Product Owner opens a chat in the project folder titled `Orchestrator` in
 **Full access** with the default interaction mode (T3 then runs the worktree setup script for the
 children), on Claude Opus 5.6 with high effort, with the first message `Follow
 .nogging/templates/t3/roles/orchestrator.md`. From a shell this is `t3 thread start . --title
@@ -140,9 +144,9 @@ never `shared`, and the orchestrator never edits a child's worktree.
 
 ### Models per tier
 
-Every task keeps its tier tag. The orchestrator chooses the `delegate_task` `target` from the table
-in its role file and copies the tier and the target into the Bead note; there is no `nogg route` or
-`routing=` line in a T3 chat. Children use the Claude provider.
+Every task keeps its tier tag. In the optional Claude profile, choose the `delegate_task` `target` from the table
+in the role file. Copy the tier and target into the Bead note. There is no `nogg route` or
+`routing=` line in a T3 chat. For an unverified provider, prepare a manual hand-off.
 
 | Tier | Model | Effort |
 | --- | --- | --- |
@@ -150,7 +154,7 @@ in its role file and copies the tier and the target into the Bead note; there is
 | `standard` | Claude Sonnet 5.6 | high |
 | `complex`, every planner, the orchestrator chat | Claude Opus 5.6 | high |
 
-A retry after a failure resumes the same child once, one tier up, with its model set by `t3 thread
+An authorized retry in that profile resumes the same child once, one tier up, with its model set by `t3 thread
 configure`; the Product Owner can also change a running chat's model in T3. A Codex chat is not used for a child until that live run shows that T3's
 Codex adapter loads `.codex/rules/nogging.rules`.
 
@@ -174,6 +178,13 @@ review without a blocking finding and green CI. The review is a separate `delega
 `role: "review"` and its own worktree, never the Lead's own chat, or the pull-request review; a pull
 request that needs the Product Owner's judgement is theirs to merge. Acceptance stays with the Product Owner: the orchestrator never fills `Signed-off-by:`.
 
+### Keep the human conversations available
+
+Apply [the worker check](project-chat.md#when-a-child-returns) on a return, integration event or
+next contact. Keep this chat and planner threads reachable. Use `t3_thread_organize` on the verified
+child ID for `settle` or `archive` only after that check. Use `unarchive` before a follow-up to an
+archived worker. Check T3's own automatic organization settings separately.
+
 ### A child that asks, fails or does not return
 
 - **It asks.** The child asks in its own chat. The orchestrator answers with `t3_thread_send` only
@@ -181,7 +192,7 @@ request that needs the Product Owner's judgement is theirs to merge. Acceptance 
   which child asks what, as plain numbered text, and they answer here or in the child. Whether an
   `async` child's question wakes the parent is not proven yet.
 - **It fails or is interrupted.** The orchestrator reads the child's last messages, records a
-  `progress:` line with `nogg bead progress <id> "<text>"` and tells the Product Owner. It sets the model
+  `progress:` line with `nogg bead progress <id> "<text>"` and tells the Product Owner. With permission it sets the model
   one tier up with `t3 thread configure` and resumes the same child once with `t3_thread_send`, so
   committed work in that worktree is kept; a second failure goes to the Product Owner.
 - **It never returns.** Nothing times out. When the Product Owner asks for the status, the

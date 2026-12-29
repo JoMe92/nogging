@@ -98,6 +98,11 @@ The full reference is in [docs/installation.md](docs/installation.md).
 
 ## Use it day to day
 
+In [project chat](docs/project-chat.md), describe a change in your own words. At the first
+suitable task, choose automatic coordination for this clone, coordination on request, or decide
+later. `./scripts/nogg workflow` shows your choice. Skills can help in any mode. Ask for planning
+or implementation when you want it. The manual steps below remain available.
+
 [![Daily workflow diagram: agree the plan, assign work, the Lead builds and proves one Bead, review the result, mirror the evidence. You decide at four of the five stages.](docs/brand/guide-daily-workflow.png)](docs/brand/guide-daily-workflow.png)
 
 [Full-size image](docs/brand/guide-daily-workflow.png) · [the same stages as text](docs/guide-diagrams.md#daily-workflow).

@@ -19,6 +19,19 @@ import bead_cli as cli  # noqa: E402
 
 
 class DelegateReturnTest(unittest.TestCase):
+    def test_locked_refresh_guards_a_just_closed_planning_brief_but_allows_lead_returns(self):
+        import bead_writes
+        with tempfile.TemporaryDirectory() as root:
+            host = mock.Mock(ORCHESTRATOR_HOME=Path(root))
+            host.bead_context_show.return_value = ({"status": "closed"}, None)
+            with mock.patch.object(cli, "bead_writes_module", return_value=bead_writes), \
+                    mock.patch.object(cli, "bead_write_record") as write, mock.patch.object(sys, "stdout", io.StringIO()):
+                with self.assertRaisesRegex(bead_writes.Refused, "closed"):
+                    cli.record_return(host, "SPEC-abc", "return: example", "plan return")
+                write.assert_not_called()
+                cli.record_return(host, "SPEC-abc", "return: example", "bead return")
+                write.assert_called_once()
+
     def test_return_validation(self):
         import bead_writes
         text = "Commits: abcdef123\nTests: changed passed\nOpen points: none\nPR: none: branch demo committed, not pushed"
@@ -74,6 +87,21 @@ class DelegateReturnTest(unittest.TestCase):
             facts.task = None
             with self.assertRaisesRegex(RuntimeError, "mapping"):
                 cli.bead_delegate_cmd(host, argparse.Namespace(bead_id="SPEC-abc"))
+            facts.acceptance = []
+            with self.assertRaisesRegex(RuntimeError, "acceptance"):
+                cli.bead_delegate_cmd(host, argparse.Namespace(bead_id="SPEC-abc"))
+            import ceremony
+            host.ceremony_module.return_value = ceremony
+            facts.issue["title"] = "Fix CSV export"
+            facts.acceptance = ["Export only authorized orders", "CSV header", "Empty result"]
+            output = io.StringIO()
+            with mock.patch.object(sys, "stdout", output):
+                cli.bead_delegate_cmd(host, argparse.Namespace(bead_id="SPEC-abc"))
+            self.assertIn("Export only authorized orders", output.getvalue())
+            self.assertIn("worktree implement", output.getvalue())
+            self.assertIn("Fix CSV export", output.getvalue())
+            self.assertIn("<type>/fast-spec-abc", output.getvalue())
+            self.assertIn("unregistered Git or T3 worktree", output.getvalue())
 
 
 PLAN_RETURN = ("Change: t3x-thing\nCommits: aaaaaaa1 bbbbbbb2\nBeads: SPEC-one SPEC-two\n"

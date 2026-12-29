@@ -1,17 +1,20 @@
 # Nogging agent instructions
 
-One instruction file for every agent tool. See [README](README.md), [operating
-model](docs/operating-model.md), [architecture](docs/architecture.md),
-[capabilities](docs/agent-capabilities.md). Where Beads' own guidance (`bd prime`, its managed
-blocks) differs, these rules apply. Project facts that other sessions need go to `bd remember`; the
-runtime's own memory is not banned.
+See [README](README.md), [model](docs/operating-model.md), [architecture](docs/architecture.md), [capabilities](docs/agent-capabilities.md).
+Where Beads' own guidance (`bd prime`, managed blocks) differs, these rules apply.
+Shared project facts go to `bd remember`. Runtime memory is allowed.
+
+In ordinary chat, answer questions directly. Use helpful skills proactively, without requiring them.
+For a feature, risky change or related tasks, run `./scripts/nogg workflow` and follow `docs/project-chat.md`.
+Offer the repo choice once when unset. In auto, say why and reuse the orchestrator or current chat. Implementation needs separate authorization.
+Assigned roles stay in role. Keep planners and the orchestrator reachable. Check `./scripts/nogg workflow worker` before host cleanup.
 
 ## Hard rules
 
 1. Execution agents (Main Worker and specialists) must not edit `openspec/`; only rule 3's
    `task-done` ticks a box. `openspec/` is writable only in a planning session holding the canonical
    `.nogging/locks/planning.lock`.
-2. Work only on a Bead that has been claimed by the Main Worker.
+2. Work only on a Bead that has been claimed by the Main Worker. This governs execution. Advice needs no Bead.
 3. Each commit is a Conventional Commit containing the Bead ID (e.g. `[SPEC-abc]`) and holds the
    tests for the code it changes. Locally run `./scripts/nogg test changed` while working and
    `./scripts/nogg test commit` before each commit; `./scripts/nogg test bead` runs in CI, or
@@ -49,23 +52,20 @@ fixes only; a task that would add a feature to them is a blocking discovery.
 
 ## Roles and sessions
 
-**Product Owner → Orchestration Agent → {Planning, Lead} → Specialists.** On every session start run
-`./scripts/nogg recover` before selecting work with `bd ready` and resolve what it reports by
-[failure recovery](docs/failure-recovery.md) (a one-Bead session only reports findings on other
-Beads); never re-implement committed work, and leave a Bead marked `owned by session <name>` alone.
-A Lead implements its claimed Bead itself and may hand the diff to the code reviewer with the Bead ID and the task and
-spec excerpts. Claiming, closing, committing and the evidence note stay with the Lead, which reads OpenSpec but never
-writes it. For a screen, its screenshot review or a failure a Lead reads `nogging-ui`, `nogging-design-review` or
-`nogging-debugging`. The Planning Agent works in its own worktree, runs `plan-begin` itself, commits before
-`materialize`, and runs `plan-end` before `worktree cleanup`. The Orchestration Agent (Claude Code or Codex) is
-orchestrate-only by default. With `"multi_machine": true` a `trusted` or orchestrator session runs `bd dolt pull` at
-start and `bd dolt push` after a Bead write.
+**Product Owner → Orchestration Agent → {Planning, Lead} → Specialists.** On every session start run `./scripts/nogg recover` before
+selecting work with `bd ready` and resolve what it reports by [failure recovery](docs/failure-recovery.md) (a one-Bead session only
+reports findings on other Beads); never re-implement committed work, and leave a Bead marked `owned by session <name>` alone. A Lead
+implements its claimed Bead itself and may hand the diff to the code reviewer with the Bead ID and task and spec excerpts. The Lead
+owns claim, commits, close and evidence. OpenSpec stays read-only. For decisions see `planning-interview`. For failures, UI or review
+see `templates/skills/` (`nogging-debugging`, `nogging-ui`, `nogging-design-review`, `source-review`). The Planning Agent works in
+its own worktree, runs `plan-begin` itself, commits before `materialize`, and runs `plan-end` before `worktree cleanup`. The
+Orchestration Agent (Claude Code or Codex) is orchestrate-only by default. With `"multi_machine": true` a `trusted` or orchestrator
+session runs `bd dolt pull` at start and `bd dolt push` after a Bead write.
 
 ## Working without a Nogging session
 
-End with a final message in `nogg bead return` format and a pushed pull request or named committed
-branch, not `session signal`. Keep evidence notes and `progress:` breadcrumbs. Only the planning
-lock's owner writes `openspec/`; execution agents never write it, including with shell commands.
+A Lead ends in `nogg bead return` format with a pushed pull request or named committed
+branch, not `session signal`. Keep evidence notes and `progress:` breadcrumbs. Only the planning lock's owner writes `openspec/`; execution agents never write it, including with shell commands.
 
 ## Tool notes
 

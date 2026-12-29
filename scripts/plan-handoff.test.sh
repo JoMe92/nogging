@@ -125,6 +125,10 @@ with tempfile.TemporaryDirectory(prefix="nogg plan handoff ") as directory:
     path = scratch / "return.txt"
     path.write_text(good)
     log.write_text("")
+    replay = run("return", "SPEC-brief", "--file", str(path))
+    check("file replay of stdin does not write again", replay.returncode == 0 and
+          "already recorded" in replay.stdout and not updates() and notes("SPEC-brief") == before + "\nreturn:\n" + good.strip(), replay)
+    path.write_text(good.replace("Which model for the planner?", "What is the next step?"))
     from_file = run("return", "SPEC-brief", "--file", str(path))
     check("a return read from a file is recorded too", from_file.returncode == 0 and len(updates()) == 1, from_file)
 

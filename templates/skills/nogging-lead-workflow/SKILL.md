@@ -22,7 +22,7 @@ The hard rules in `AGENTS.md` always apply; this is the order of work around the
 
 ## Work
 
-- Implement only in `./scripts/nogg worktree implement <bead-id> <type/slug>`;
+- Reuse the assigned or adopted worktree, else `./scripts/nogg worktree implement <bead-id> <type/slug>`,
   integrate upstream only with `./scripts/nogg worktree rebase`.
 - Commit Conventional Commits with `[<bead-id>]`, each with the tests for its code.
 - Run `./scripts/nogg test changed` while working and `./scripts/nogg test commit`
@@ -51,10 +51,10 @@ The hard rules in `AGENTS.md` always apply; this is the order of work around the
 
 ## Done
 
-The branch is pushed, a pull request into `develop` is open, and
-`./scripts/nogg session signal done "PR #<n> open"` ran, or
+Outside supervision return `nogg bead return` headings and a PR or committed branch.
+Supervised with a PR into `develop`, run
+`./scripts/nogg session signal done "PR #<n> open"` or
 `./scripts/nogg session signal blocked "<why>"`. A refusal that names an allowed
 alternative: use it once; none: signal blocked at once. A `restricted` session
 commits and signals `done "branch <name> committed, not pushed"`. Never commit
-to a protected branch, force-push, merge into `develop` or merge your own pull
-request.
+to a protected branch, force-push, merge into `develop` or merge your own pull request.

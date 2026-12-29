@@ -1,12 +1,12 @@
 ---
 name: nogging-ui
-description: Build or change a user interface on top of what the project already has - existing components, styles and tokens, the four states, two viewports, keyboard and labels. Read it before you touch a screen, a form or a stylesheet on a claimed Bead.
+description: Help design or implement a screen, form or stylesheet using the project's components, states, accessibility and layout conventions.
 ---
 
 # UI work: build on what is there
 
-For a Lead on one claimed Bead. The hard rules in `AGENTS.md` and the order of work in
-`nogging-lead-workflow` still apply; this skill is only about the screen itself.
+For advice, suggest checks without editing. Implementation and evidence steps are for
+the authorized Lead on a claimed Bead (`nogging-lead-workflow`).
 
 ## Before you change anything
 
@@ -36,7 +36,7 @@ For a Lead on one claimed Bead. The hard rules in `AGENTS.md` and the order of w
 - The change reuses existing components, styles and tokens, or the commit says why not.
 - The four states and the two viewports work, by test or by a screenshot you took.
 - Keyboard use and labels still work.
-- `nogging-design-review` ran on the result and its report is in the evidence note.
+- The evidence note reports visual checks and gaps. `nogging-design-review` can help.
 - `./scripts/nogg test commit` passed, and no dependency was added without the task naming it.
 - The evidence note names the checks that ran and anything open:
   `bd update <id> --append-notes "<checks that ran, anything open>"`.

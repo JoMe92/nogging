@@ -13869,6 +13869,9 @@ def main():
     ch = sub.add_parser("credential-helper", help="mint an in-memory GitHub App credential for Git")
     ch.add_argument("slug")
     ch.add_argument("operation", choices=("get", "store", "erase"))
+    wf = sub.add_parser("workflow", help="project chat preference or one worker hand-off decision")
+    wf.add_argument("action", nargs="?", default="status", choices=("status", "auto", "manual", "reset", "worker"))
+    wf.add_argument("--json", action="store_true", help="machine-readable output (worker always uses JSON)")
     rs = sub.add_parser("repo-state", help="print canonical repository state without writes")
     rs.add_argument("--cwd", default=str(ROOT))
     tu = sub.add_parser("token-usage", help="local token consumption accounting (no cost or quota percent)")
@@ -14231,6 +14234,8 @@ def main():
                                              args.json, CFG.get("usage_gate"), model=args.model)
             except ValueError as exc:
                 raise RuntimeError(f"invalid usage_gate in .nogging/config.json: {exc}") from exc
+    elif args.command == "workflow":
+        _lib_import("project_workflow").command(args, canonical_repository_state(ROOT), atomic_json_state)
     elif args.command == "repo-state":
         print(json.dumps(canonical_repository_state(args.cwd), sort_keys=True))
     elif args.command == "bead":

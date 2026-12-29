@@ -26,6 +26,26 @@ do not call it by hand.
 
 **Read more.** [Agent identities](agent-identities.md).
 
+## workflow
+
+**Purpose.** Read or change this user's project chat choice for all worktrees of this clone.
+An unset choice is `ask`. Only save the user's explicit preference. Skills remain optional.
+
+**Common forms.**
+
+```bash
+./scripts/nogg workflow status --json
+./scripts/nogg workflow auto
+./scripts/nogg workflow manual
+./scripts/nogg workflow reset
+./scripts/nogg workflow worker < verified-facts.json
+```
+
+**Used by.** Project chats and operators. Only the orchestrator submits verified worker facts.
+Each non-keep result reserves one host action. The command never controls a chat or pane itself.
+
+**Read more.** [Project chat and worker facts](project-chat.md).
+
 ## repo-state
 
 **Purpose.** Print the canonical repository state (branch, worktree, planning
@@ -95,11 +115,11 @@ hand-off is flagged as a late commit. `bead handoff` appends a prose `handoff:` 
 reference, open criteria, evidence, failed attempts, next step) so another runtime continues from
 the brief; only the holding Lead or the operator writes it. See [Work context](work-context.md).
 
-`delegate` prints a bounded, read-only hand-off for an open mapped Bead, including the task,
-requirements, child rules and return format. Give it as one text to the child. `return` reads a
+`delegate` prints a bounded, read-only hand-off for an open mapped Bead or a fast-lane Bead.
+It includes the task and requirements or title and acceptance criteria, child rules and return format. Give it as one text to the child. `return` reads a
 UTF-8 file (or standard input with `-`), checks the `Commits:`, `Tests:`, `Open points:` and
 `PR:` headings, rejects serialized data, and verifies each listed commit and its Bead token before
-appending one `return:` note. It uses the same caller and directory checks as `progress` and
+appending one `return:` note. A repeat of the same return skips the write. It uses the same caller and directory checks as `progress` and
 writes nothing on refusal.
 
 `progress` appends `progress: <text>`; `discovery` adds the `discovery` label and the prose, and
@@ -112,8 +132,8 @@ A refusal exits 2 before `bd` runs; a `bd` failure exits 1. Raw `bd update` stay
 
 ## plan
 
-**Purpose.** The two ends of a planning hand-off to a T3 `delegate_task` planner child: the text
-the child gets, and the check and record of what it returns. Neither command takes the planning
+**Purpose.** Prepare the planning brief for a planner in its own worktree, then check and record the
+return. T3 can pass the same brief through `delegate_task`. Neither command takes the planning
 lock or touches `openspec/`.
 
 **Common forms.**
